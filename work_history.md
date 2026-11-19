@@ -13687,3 +13687,28 @@ The owner chose to release with part 262's known issue.
 
 1. Owner: push main, then the publish line above.
 2. The release RPMs on the laptop, `sudo initconvert init --yes`, a reboot.
+
+## 2026-11-20, part 264: 0.5.0 on the owner's machine, s6 boot checked
+
+As in part 263's second next step, the owner installed the 0.5.0 release RPMs (0.5.0-1.20261113070431.g4cbcb7c; standalone fdstore, journal-relay and notify 0.2.0, linkwatch 0.3.0; skarnet RPMs 202611192246) on their own machine. This is bare metal: Fedora 45 Workstation, kernel 7.3.4-300.fc45, AMD Ryzen 5 230, NVMe, Wi-Fi; `systemd-detect-virt` gives `none`. The RPMs went in on 2026-11-19 22:48. The owner then ran `initconvert init` (23:59) with `--default-s6`, `--boot-only-s6=yes`, `JOURNAL=no` (rsyslog), `BUS=broker` and `RESOLVED=no`, and rebooted into the s6 entry. Claude checked it 3 minutes after boot. The checks were read-only, and the owner ran the root-only ones.
+
+- **Boot:** PID 1 is `s6-svscan -X3 -- /run/service`. The cmdline has `init=/usr/sbin/init-selinux plymouth.enable=0 rd.plymouth=0`. `initconvert --version` shows every core tool on one build.
+- **Units:** `systemctl is-system-running` gives `running`, with no failed units, system or `--user`. There are 44 active services, 188 entries in `s6-rc -a list` and 311 service directories in /run/service. All of uinitconverter's own s6 services are up (`uinitconverterd`, `-devices`, `-fdstore`, `-linkwatch`, `dbus`, `udevd`, `syslog`, `journal-relay`, `resolv`), and so are the sysinit oneshots. `udevd-tries` and `dbus-broker-tries` are both 1.
+- **Session:** gdm, and the owner's login on tty2 (session 2) with `user@1000` running `systemd --user` (manager session 3, `running`); gnome-session and uresourced are on the system bus. `pkexec s6-rc -a list` worked through GNOME's graphical polkit agent.
+- **Network:** NetworkManager on Wi-Fi. `/etc/resolv.conf` has a nameserver written by NetworkManager, not the resolved stub (`RESOLVED=no`), and names resolve.
+- **Expected states, no change made:**
+  - `systemd-journald` and `dbus.service` are inactive because of `JOURNAL=no` and `BUS=broker`.
+  - vboxservice, vmtoolsd, vgauthd, livesys and livesys-late are up in s6-rc but have no process: their conditions are false. systemctl gives `inactive dead`, ConditionResult `no`, Result `success`, as on systemd.
+  - thermald and intel_lpmd (both `Type=dbus`, enabled) passed their conditions (`ConditionVirtualization=no`) and exited, with Result `success`, nothing in their s6-log, and only their loggers up. Both are Intel-only and this CPU is AMD. Disabling them is up to the owner and isn't a uinitconverter matter.
+- **Logs** (`grep -i 'error|fatal'` over /var/log/uinitconverter/*/current):
+  - stratisd and dnf5daemon-server matched only on DEBUG lines ("0 errors", "not a Stratis device").
+  - accounts-daemon warned three times: `couldn't list homed users: ... Could not activate remote peer 'org.freedesktop.home1': activation request failed: unit is invalid`. systemd-homed is not enabled on Fedora Workstation. Not checked: whether the systemd boot logs the same warning with other wording.
+- Not checked: shutdown and reboot from this boot; the GNOME session beyond being logged in.
+
+### Current state
+
+0.5.0 (4cbcb7c) boots on the owner's bare-metal machine with no failed units. Nothing changed in the code.
+
+### Next steps
+
+1. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot of this machine, to see whether the home1 warning is the same there. If only the s6 boot has it, look at how the bus's activation of a unit that isn't there is answered.
