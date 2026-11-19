@@ -13704,6 +13704,7 @@ As in part 263's second next step, the owner installed the 0.5.0 release RPMs (0
   - stratisd and dnf5daemon-server matched only on DEBUG lines ("0 errors", "not a Stratis device").
   - accounts-daemon warned three times: `couldn't list homed users: ... Could not activate remote peer 'org.freedesktop.home1': activation request failed: unit is invalid`. systemd-homed is not enabled on Fedora Workstation. Not checked: whether the systemd boot logs the same warning with other wording.
 - Not checked: shutdown and reboot from this boot; the GNOME session beyond being logged in.
+- **Stabilizing (owner asked what to do):** the scope is frozen and earlier parts' unverified items are closed, so the work left is part 262's two known issues and real-world use. The TESTING pair has a new section, "Daily use" (after "Making s6 the default boot"). It has an end-of-day check (the system state, failed units, AVC denials, the catch-all log, and initconvert's memory as one summed line, since there is one runner per service) and rows for events: a package update with a before/after `s6-svstat -o up,pid` diff of /run/service and a grep for the two known issues' lines ("not applied to the running system", gen's "installing the set failed"), suspend, logout, a second user, USB, network change, reboot and power off, a day's timers, a kernel update. It says to run `collect-diagnostics.sh` before rebooting, because /run/uncaught-logs is lost at reboot. The `sh -c` loop passes `sh -n`; the unprivileged commands were run on this machine. Not run: the rows themselves.
 
 ### Current state
 
@@ -13711,4 +13712,6 @@ As in part 263's second next step, the owner installed the 0.5.0 release RPMs (0
 
 ### Next steps
 
-1. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot of this machine, to see whether the home1 warning is the same there. If only the s6 boot has it, look at how the bus's activation of a unit that isn't there is answered.
+1. Owner: a week of the TESTING pair's "Daily use" on this machine, one work_history entry for the results; above all how often a package update's reload hits known issue 2.
+2. Known issue 2 upstream: a report to skarnet (s6-ftrigrd's SEGV in s6-rc-update, reproduced 3 of 4 times by `tests/vm-s6-boot.sh upgrade` from 0.4.0), the owner's decision.
+3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot of this machine, to see whether the home1 warning is the same there. If only the s6 boot has it, look at how the bus's activation of a unit that isn't there is answered.
