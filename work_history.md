@@ -13772,3 +13772,22 @@ As part 265; this entry is the only change.
 ### Next steps
 
 As part 265, without its step 2 (no upstream report).
+
+## 2026-11-30, part 267: part 265 committed after shellcheck and rustfmt
+
+The owner installed ShellCheck and rustfmt and asked to run the checks part 265 couldn't and commit.
+
+- `shellcheck -S warning tests/vm-s6-boot.sh`: clean. `bash -n`: clean.
+- `cargo fmt --all -- --check`: one difference, in part 265's own test `update_stops_from_s6rc_lines` (an `assert_eq!` rustfmt puts on one line). Applied; the check then passes for the whole workspace. The rest of the workspace was already formatted.
+- `cargo test --workspace --no-fail-fast`: 170 passed, 0 failed, after the format change. The sandbox and the VM were not re-run: the only change after part 265's runs is that one line's formatting.
+- Committed as b70e0a4 (code, test, CHANGELOG pair, TESTING pair, work_history parts 265 and 266). This machine has no git identity configured; the commit uses the owner's identity from the earlier commits through `git -c`, and the git config was not changed.
+
+### Current state
+
+Everything from part 265 is committed (b70e0a4). Not pushed: the owner pushes.
+
+### Next steps
+
+1. Owner: push; whether to add a note to the published 0.5.0 release about its corrected second known issue (part 265).
+2. Owner: a week of the TESTING pair's "Daily use" on the s6 boot (part 264, step 1), one work_history entry for the results; after package updates, grep for `stopped by the update`.
+3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot (part 264, step 3).
