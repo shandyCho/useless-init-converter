@@ -13715,3 +13715,60 @@ As in part 263's second next step, the owner installed the 0.5.0 release RPMs (0
 1. Owner: a week of the TESTING pair's "Daily use" on this machine, one work_history entry for the results; above all how often a package update's reload hits known issue 2.
 2. Known issue 2 upstream: a report to skarnet (s6-ftrigrd's SEGV in s6-rc-update, reproduced 3 of 4 times by `tests/vm-s6-boot.sh upgrade` from 0.4.0), the owner's decision.
 3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot of this machine, to see whether the home1 warning is the same there. If only the s6 boot has it, look at how the bus's activation of a unit that isn't there is answered.
+
+## 2026-11-20, part 265: no rescan of ours inside a reload (known issue 2, part 1)
+
+The owner asked to work on known issue 2 (part 262) on uinitconverter's side, without touching skarnet's code. s6 2.15.1.1 is still the latest release, and nothing after it mentions ftrigr or a crash (skarnet.org and its cgit log, read 2026-11-20). So a newer version is no way out.
+
+- **Read in the sources (s6 2.15.1.1, s6-rc 0.8.0.2, not changed):**
+  - s6-svscan with no `-t` (rc.init's `-X3`) scans only when told to.
+  - `s6rc_servicedir_manage` passes every directory of the new live directory to `s6_supervise_link_names`. That function subscribes to each unsupervised directory's fifodir first, links it, and sends `a` only after the loop.
+  - So for an event to come before a later subscription (part 262's condition for the crash), something else must start supervisors inside the loop, and a rescan does that. Two senders exist:
+    - s6-rc-update itself: `s6rc_servicedir_unsupervise` → `s6_supervise_unlink_names` writes `an` before the switch, which is upstream.
+    - initconvertd: a dynamic instance's `s6-svlink` (its own `a`), and `dyn_remove`'s link removal with `an`. Neither took a lock that the reload holds (dynamic.rs never takes s6.lock).
+  - The failure paths of `s6_supervise_link_names`:
+    - A failed subscription (`err`, killopts 0) unlinks the names linked so far; a later scan, or an `an`, ends their supervisors.
+    - A failed `ftrigr_wait_and` after the `a` (`errsa`, killopts 3) writes `xd` to every name's supervisor, which stops all services. That isn't what the VM showed (two services), so the crash is in a subscription, as part 262 said.
+- **Change:** `s6::State::scan`, a `tokio::sync::RwLock<()>`. `reload_db` holds it for writing across the gen run (after s6.lock and the reloading flag). Two things hold it for reading: `dyn_start_longrun` around `s6-svlink`, and `dyn_remove` around the link removal and `an`. Nothing else is taken while it is held, so there is no lock-order cycle. tokio's RwLock is fair, so a waiting reload also holds back new readers. This covers both windows: our rescan inside the linking loop, and our `an` between a failed update and gen's relink. s6.lock was not used, because every s6-rc change holds it and an `Accept=yes` connection would then wait behind ordinary starts.
+- This is a hypothesis to test. That the VM's upgrade runs had a dynamic instance start or stop during the reload is not established.
+- Tests (on the owner's Fedora machine, booted on s6): `cargo build` clean; `cargo test --workspace --no-fail-fast` 169 passed, 0 failed; sandbox (`tests/sandbox.sh DIR && tests/check.sh DIR`) 396 passed, 0 failed. `cargo fmt` is not installed on this machine, so formatting was not checked. Not run: `SANDBOX_JOURNAL=no`/`SANDBOX_FDSTORE=no` (those parts are untouched), and the VM. This machine has no `~/uinitconverter-vm`; the VM is on the Artix machine.
+- CHANGELOG pair not changed yet: an entry follows once the VM shows the effect.
+
+- **VM results (this machine, the VM set up here: `tests/gnome-vm.sh fetch/provision`, about 8 minutes; the published v0.4.0 core RPMs from the GitHub release, `sha256sum -c` OK).** 16 runs of `tests/vm-s6-boot.sh upgrade`, alternating the 0.5.0 release RPMs (b1-b8) and this tree with the lock (f1-f8, `build-rpms.sh --test`, 0.5.0-1.20261120011203.g70fca1c.dirty). About 1-2 minutes per run, not the 10 estimated. The test got one diagnostic line in the essential step that always prints: how many times linking failed, and how many times s6-ftrigrd died, in the reload's part of the catch-all log. Before, a crash showed only when a service had changed. Results:
+  - **The crash:** baseline 6 of 8, with the lock 4 of 8. The lock doesn't prevent it, and the difference is within chance. initconvertd's rescans are not the trigger; the remaining candidate is s6-rc-update's own `an` (upstream).
+  - **hostnamed "restarted":** in 2 of 10 crash runs (b1, f4) and in 2 of 6 runs without a crash (b7, f6). **localed down (exitcode 0):** in 5 of 10 crash runs and in all 6 runs without one. Both are independent of the crash: they are the idle exits of on-demand D-Bus services (localed exits 0, and hostnamed comes back under a new PID through a bus activation). **Correction to parts 261-263:** hostnamed's restart and localed's stop were not caused by s6-ftrigrd's crash. Part 262's 4 of 4 was a coincidence of small numbers, with the crash in most runs anyway. The release notes pair's sentence about running services stopped or restarted, and the test's `KNOWN` rule, rest on it.
+  - b7 (release RPMs) and f6 failed "applied live and restarted: systemd-hostnamed.service" without any crash. The essential step's restart check is flaky with or without this change, because it counts an idle exit followed by a reactivation as a restart.
+  - Every run: 41 passed, 0 failed after the reboot; no service but those three changed.
+
+- **The owner chose next steps 1-3 (same day).**
+  1. **The lock is reverted** (dynamic.rs, mod.rs and s6.rs are back to 70fca1c).
+  2. **gen** runs s6-rc-set-install with `-v2`, and its direct s6-rc-update retry too. Both pass the verbosity to the `s6-rc` of s6-rc-update's down transition (s6-rc 0.8.0.2: set-install passes `-v`, and s6-rc-update passes its own on). That `s6-rc` prints `s6-rc: info: service NAME: stopping` for each service it stops. `update_stops()` parses those lines and skips the dry run's, and a live install that stopped any reports one reload change, `stopped by the update: NAMES`, which initconvertd logs as `initconvertd: set NAME: ...`. This is s6's own record of what a live update stopped (rule 1), and before this nothing showed it. Test: `update_stops_from_s6rc_lines`.
+  3. **The test** (`tests/vm-s6-boot.sh`, essential step) no longer judges by service PIDs alone, and the `KNOWN` rule is gone. A service that was up counts as hit when gen logged it as stopped by the update, or when its `s6-supervise` PID changed, i.e. it was ended in the update (the mechanism part 262 supposed). Any other change is listed as the service's own. No static rule tells the idle exits apart: unit type fails (hostnamed is `notify`, NetworkManager is `dbus`), the enabled state fails (polkit is `static`), and the boot bundle's closure fails (hostnamed is in it). The diagnostic line stays.
+  4. **The CHANGELOG pair has an Unreleased section:** Changed (the new log line), and Fixed (0.5.0's second known issue was wrong about running services). The TESTING pair's "Daily use": the package-update row now greps for the log line instead of diffing PIDs, and the known-issues paragraph is corrected. The docs pair already said it right ("the reload retries and recovers, and a core file is left"). The published 0.5.0 release notes are unchanged: the owner's call.
+- **Checked:** `cargo build`; `cargo test --workspace --no-fail-fast` 170 passed, 0 failed; sandbox 396 passed, 0 failed; `bash -n` on the test (shellcheck and cargo fmt are not installed on this machine). VM: 6 runs (v1-v6) with RPMs of this tree (0.5.0-1.20261120023937.g70fca1c.dirty) and the new test. Each run: the crash (linking failed once, s6-ftrigrd died once), `PASS applied live, stopping no running service`, no supervisor changed, 41/0 after the reboot. In v3 and v5, hostnamed had a new PID under the same supervisor (an idle exit and a respawn). So across 22 runs the crash never stopped a service; in these 6 that includes supervisors. Not exercised outside the unit test: a live update that does stop a service and logs the new line (by design a live reload stops none).
+
+### Current state
+
+Not committed: gen's `-v2` and `update_stops`, the test, the CHANGELOG pair, the TESTING pair, and this entry. The VM is set up on this machine (~/uinitconverter-vm, with core-0.4.0 and core-0.5.0-release).
+
+### Next steps
+
+1. Owner: commit; whether to add a note about the corrected known issue to the published 0.5.0 release.
+2. The crash, upstream: a write-up for the owner (reproduction: the upgrade from 0.4.0 crashed s6-ftrigrd in 16 of 22 runs here and 3 of 4 on the Artix VM; the source reading in this part and part 262; the cost: a log line, a core file and gen's retry). The owner decides on a report to skarnet.
+3. Part 2 (gen restarting services after a failed update) is dropped: no run left a service down.
+
+## 2026-11-21, part 266: a Korean retrospective deck (no code change)
+
+The owner asked for a Korean .pptx for a ~30-minute retrospective talk, with short explanations for people new to Linux: the boot up to PID 1, systemd and s6, D-Bus. 23 slides with speaker notes, built from this file: background (boot, PID 1, systemd vs s6, the s6 tools, D-Bus), the project (goal, the two translations, the timeline, the numbers), three bug stories (the linkwatch race, part 6; the rfkill trace, parts 225-230; sudo's 2 minutes, the /run/nologin lockout of part 222 and the 4-of-4 correction of part 265), and what was learned (part 205's line counts, the six rules, measuring callers, part 222's misreported test run). Saved as `~/uinitconverter-retrospective-ko.pptx`, outside the repository. Figures used: 543 commits and 34 days (git log), 265 parts, ~39,500 lines of Rust with tests (`cat` over crates and standalone), 396/396 sandbox (part 265), the memory median -23 MiB (part 86, 0.2.0). The chart's "other" bar (9,200) is part 205's 36,000 minus the three measured parts, an approximation; the notes say so. Built with python-pptx in a scratchpad venv (no node on this machine).
+
+Same day, at the owner's request: a 24th slide, "한계: 지속 불가능한 개발", before the current-state slide. The owner names unsustainable development as the project's limit: following systemd's, GNOME's and s6's changes can't keep up with their release cycles, even with the implementation left to an AI. The slide's evidence is from this file: EnqueueUnitJobMany still unimplemented (part 216), the s6 user manager made not recommended and then removed because systemd's and GNOME's changes can't be followed (parts 203, 205), and the s6 workarounds tied to s6 2.15's behaviour, with skarnet RPMs built by hand (parts 6, 262). Its conclusion is the owner's: the bottleneck is finding what changed and checking it on real machines, not writing the code.
+
+Same day: **the owner will not report the s6-ftrigrd crash (part 262, part 265) to skarnet.** The deck's next-steps item about it and its note were removed. This answers part 265's next step 2: no upstream report; the crash stays a known issue handled on uinitconverter's side (gen's log line and retry).
+
+### Current state
+
+As part 265; this entry is the only change.
+
+### Next steps
+
+As part 265, without its step 2 (no upstream report).

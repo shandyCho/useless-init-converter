@@ -591,6 +591,10 @@ fn commit_and_install(
             // -K: the replaced database stays, as compiled.previous.
             .arg("-K")
             .arg("--no-snapshot")
+            // -v2 reaches the s6-rc of s6-rc-update's down transition:
+            // its "service NAME: stopping" lines say what the update
+            // stopped (update_stops).
+            .arg("-v2")
             .args(extra)
             .arg(&cfg.set_name))
     };
@@ -639,10 +643,16 @@ fn commit_and_install(
         .map(|(name, dir)| (name.clone(), dir.join(name)));
     let mut attempt = 0;
     let mut first: Option<String> = None;
-    let mut res = install(&[]).map(|_| ());
+    let mut res = install(&[]);
     loop {
         let e = match res {
-            Ok(()) => return Ok(true),
+            Ok(out) => {
+                let stopped = update_stops(&out);
+                if !stopped.is_empty() {
+                    changes.push(format!("stopped by the update: {}", stopped.join(" ")));
+                }
+                return Ok(true);
+            }
             Err(e) => e,
         };
         // A failed rollback leaves a running service's directory in the
@@ -682,18 +692,19 @@ fn commit_and_install(
                 run(Command::new(tools::path("s6-rc-update"))
                     .arg("-b")
                     .arg("-e")
+                    .arg("-v2")
                     .arg("-l")
                     .arg(&cfg.live_dir)
                     .arg(path))
-                .and_then(|_| swap_symlink(name, &cfg.boot_db()))
+                .and_then(|out| swap_symlink(name, &cfg.boot_db()).map(|_| out))
             }
             Some((_, path)) => {
                 if fs::canonicalize(cfg.boot_db()).ok() != fs::canonicalize(path).ok() {
                     let _ = fs::remove_dir_all(path);
                 }
-                install(&[]).map(|_| ())
+                install(&[])
             }
-            None => install(&[]).map(|_| ()),
+            None => install(&[]),
         };
     }
 }
@@ -770,6 +781,19 @@ fn dry_run_stops(out: &str) -> Vec<String> {
                 .or_else(|| l.split_once(" -d -- change "))
         })
         .flat_map(|(_, names)| names.split_whitespace().map(str::to_string))
+        .collect()
+}
+
+/// The services an update stopped, from the -v2 output of the s6-rc that
+/// s6-rc-update runs (`s6-rc: info: service NAME: stopping`; a dry run's
+/// lines say `dry run:` and are not these). A restart is a stop then a start.
+fn update_stops(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| {
+            l.strip_prefix("s6-rc: info: service ")?
+                .strip_suffix(": stopping")
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -1033,6 +1057,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// What a live update's -v2 output says it stopped: s6-rc's own
+    /// "stopping" lines, not its starts, its "successfully" lines, a dry
+    /// run's lines or s6-rc-update's.
+    #[test]
+    fn update_stops_from_s6rc_lines() {
+        let out = "s6-rc-update: info: computing state adjustments\n\
+                   s6-rc: info: service colord.service: stopping\n\
+                   s6-rc: info: service colord.service successfully stopped\n\
+                   s6-rc: info: service colord.service: starting\n\
+                   s6-rc: info: dry run: service gdm.service: stopping\n\
+                   s6-rc: info: service colord.service.log: stopping\n\
+                   s6-rc-update: info: successfully switched to new database\n";
+        assert_eq!(update_stops(out), ["colord.service", "colord.service.log"]);
+        assert!(update_stops("s6-rc-update: info: computing state adjustments\n").is_empty());
+    }
 
     /// After s6-rc-update's failed linking, only directories that still
     /// have a supervisor get their link back.

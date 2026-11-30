@@ -592,7 +592,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 
 | 사건 | 할 일 | 기대 결과 |
 |---|---|---|
-| 패키지 업데이트 | 전에: `sudo sh -c 'for d in /run/service/*/; do echo "${d%/} $(s6-svstat -o up,pid "$d")"; done' > ~/svc-before.txt`; `sudo dnf upgrade`; 같은 명령을 `~/svc-after.txt`로; `diff ~/svc-before.txt ~/svc-after.txt`; `sudo grep -h -E 'not applied to the running system\|installing the set failed' /run/uncaught-logs/current` | diff에는 패키지가 업데이트된 서비스만 있음; grep 출력 없음. `not applied to the running system`: 알려진 문제 1(업데이트는 다음 부팅을 기다림; 곧 재부팅하세요). `installing the set failed`와 함께 diff에 다른 서비스가 있으면: 알려진 문제 2; 바뀐 서비스를 적고 압축 파일을 보내 주세요 |
+| 패키지 업데이트 | `sudo dnf upgrade`, 그다음 `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | `stopped by the update` 줄 없음(0.5.0 다음 릴리스부터 기록됨; 6단계의 chronyd처럼 패키지 업데이트 자체가 재시작하는 서비스는 해당하지 않음). `not applied to the running system`: 알려진 문제 1(업데이트는 다음 부팅을 기다림; 곧 재부팅하세요). `installing the set failed`: 알려진 문제 2; 횟수를 세세요. `stopped by the update` 줄은 버그입니다: 압축 파일을 보내 주세요 |
 | 절전 | `systemctl suspend`(또는 덮개를 닫기), 깨우고 잠금 해제; 그다음 `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | 잠금이 풀림; `running`; 몇 초 안에 `connected`; 세션이 그대로 있음 |
 | 로그아웃 후 다시 로그인 | GNOME에서 로그아웃하고 다시 로그인; 1분 뒤 `loginctl list-sessions`와 `findmnt -n /run/user/$UID \| wc -l` | 이전 세션이 사라짐(`closing`으로 남은 것 없음); `1` |
 | 다른 사용자 | GNOME 메뉴에서 두 번째 사용자로 로그인, 로그아웃, 그다음 원래 사용자로 | 두 세션 모두 동작; 두 번째 세션은 로그아웃할 때 끝남 |
@@ -602,10 +602,13 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 | 하루 가동 | `systemctl list-timers` | 지금까지 돌 차례였던 타이머(`dnf-makecache`, `logrotate`)의 `LAST`가 채워져 있음 |
 | 커널 업데이트 | [s6 부팅을 기본값으로 설정하기](#s6-부팅을-기본값으로-설정하기)와 같이 | 새 커널이 s6로 부팅됨 |
 
-알려진 문제(0.5.0 릴리스 노트): 실행 중인 서비스를 재시작하게 될 리로드는 다음 부팅까지 보류되고,
-그때까지 새 데이터베이스에만 있는 유닛은 시작할 수 없습니다; s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에
-가끔 크래시하고, 그러면 gen이 다시 연결하기 전에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
-있습니다. 두 번째가 실제 머신에서 얼마나 자주 일어나는지가 이 일주일 동안 알아낼 것입니다.
+알려진 문제: 실행 중인 서비스를 재시작하게 될 리로드는 다음 부팅까지 보류되고, 그때까지 새
+데이터베이스에만 있는 유닛은 시작할 수 없습니다; s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에 가끔
+크래시하고, gen이 서비스를 다시 연결하고 재시도합니다. 크래시의 비용은 로그 한 줄과 코어 파일이고,
+멈추는 서비스는 없습니다. 0.5.0 릴리스 노트는 그 때문에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
+있다고 하지만, 틀렸습니다(CHANGELOG: Unreleased). hostnamed와 localed 같은 주문형 D-Bus 서비스는
+유휴 상태에서 스스로 종료하고, 관찰된 것은 그것입니다. 크래시가 실제 머신에서 얼마나 자주 일어나는지가
+이 일주일 동안 알아낼 것입니다.
 
 ## systemd 없이 부팅하기
 

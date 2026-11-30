@@ -5,6 +5,25 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+`work_history.md`, parts 265-.
+
+### Changed
+- **A live reload logs what the update stopped:** gen runs s6-rc-set-install
+  with `-v2` and passes s6-rc's own "stopping" lines on as one reload change
+  (`initconvertd: set NAME: stopped by the update: ...`). A reload that
+  applies live stops nothing, so the line shows only if that is broken.
+
+### Fixed
+- **0.5.0's second known issue was wrong about running services.** When
+  s6 2.15.1.1's s6-ftrigrd crashes during a reload, gen relinks and retries;
+  no running service is stopped or restarted by it. The changes seen in the
+  test VM (hostnamed with a new PID, localed down) are those on-demand D-Bus
+  services exiting when idle, which happened as often in reloads without a
+  crash (16 runs). The crash costs a log line, a core file and the retry.
+  `tests/vm-s6-boot.sh` no longer counts those idle exits as restarts.
+
 ## 0.5.0 (2026-11-13)
 
 Changes since 0.4.0: rule 5 (the Unix philosophy) inside the tools, isolate's

@@ -488,52 +488,51 @@ essential)
         for f in /run/uncaught-logs/current /var/log/messages; do echo "   $f: $(grep -c "not applied" "$f" 2>&1)"; done
         echo "   journal: $(journalctl -b --no-pager -o cat 2>&1 | grep -c "not applied")"
     }
-    # The supervised services that are up, with their PIDs: a reload that
-    # applies live must not restart any of them.
+    # The supervised services that are up, with their PIDs, and each
+    # service's supervisor (s6-supervise NAME): a reload that applies live
+    # must not stop any of them. What the update stopped is s6-rc's own
+    # record, which gen logs ("stopped by the update: ..."); a supervisor
+    # with another PID afterwards was ended in the update. A service that
+    # changed otherwise exited by itself: on-demand D-Bus services exit when
+    # idle (localed, malcontent-timerd) and come back through the bus or
+    # their supervisor with another PID (hostnamed), crash or no crash
+    # (work_history part 265).
     ups() { for d in /run/service/*/; do p=$(s6-svstat -o up,pid "$d" 2>/dev/null) && case $p in true\ *) echo "$(basename "$d") ${p#true }" ;; esac; done | sort; }
-    u0=$(ups)
+    sups() { ps -C s6-supervise -o pid=,args= | awk '{print $3, $1}' | sort; }
+    u0=$(ups); s0=$(sups)
     echo "   up before the reload: $(echo "$u0" | grep -E 'hostnamed|localed|timerd' | tr '\n' ' ')"
-    n0=$(wc -l </run/uncaught-logs/current)
+    n0=$(wc -l </run/uncaught-logs/current); t0=$(date +%s)
     timeout 180 systemctl daemon-reload && ok "a reload without it" || bad "the reload without it failed"
-    # Restarted: up before and after, with another PID. A service that is
-    # down after it may have exited by itself in the meantime (hostnamed,
-    # localed: on idle), so those are only listed.
-    u1=$(ups)
-    restarted=$(join <(echo "$u0") <(echo "$u1") | awk '$2 != $3 {printf "%s ", $1}')
+    u1=$(ups); s1=$(sups)
+    changed=$(join <(echo "$u0") <(echo "$u1") | awk '$2 != $3 {printf "%s ", $1}')
     gone=$(join -v1 <(echo "$u0") <(echo "$u1") | cut -d' ' -f1 | tr '\n' ' ')
+    since=$({ tail -n +"$((n0 + 1))" /run/uncaught-logs/current; journalctl --since "@$t0" --no-pager -o cat 2>/dev/null; })
+    # Whether s6-rc-update's linking failed in this reload (known issue 2:
+    # s6-ftrigrd's crash, upstream; gen relinks and retries).
+    echo "   in this reload: linking failed $(grep -c 'manage new service directories' <<<"$since") times, s6-ftrigrd died $(grep -c 's6-ftrigrd.*abnormally' <<<"$since") times"
+    stopped=$(sed -n 's/.*stopped by the update: //p' <<<"$since" | tr ' ' '\n' | grep . | sort -u)
+    resup=$(join <(echo "$s0") <(echo "$s1") | awk '$2 != $3 {print $1}')
+    hit=$(cut -d' ' -f1 <<<"$u0" | grep -Fxf <(printf '%s\n' $stopped $resup) | tr '\n' ' ')
     if [ "$current" = yes ]; then
         [ "$(live)" = "$(readlink -f /var/lib/uinitconverter/compiled)" ] && ok "applied live again" || bad "live $(live), boot $(readlink -f /var/lib/uinitconverter/compiled)"
-        echo "   restarted by the reload's time: ${restarted:-none}; down since: ${gone:-none}"
+        echo "   stopped by the update: ${hit:-none}; changed by themselves: ${changed:-none}; down since: ${gone:-none}"
     else
         # The live database was older (an update without a reboot): each
         # reload is held back if installing it live would restart a running
         # service, and applies live if it restarts none.
         echo "   the reloads' results on this boot:"
-        logs | grep -E "not applied to the running system" | cut -c1-240 | sed 's/^/     /'
+        logs | grep -E "not applied to the running system|stopped by the update" | cut -c1-240 | sed 's/^/     /'
         if [ "$(live)" = "$l0" ]; then
             ok "still held back until the reboot (the live database was older)"
         else
-            for n in $gone $restarted; do
-                echo "   changed by the reload's time: $n ($(s6-svstat "/run/service/$n" 2>&1)); its log:"
-                tail -6 "/var/log/uinitconverter/$n/current" 2>/dev/null | cut -c1-200 | sed 's/^/     /'
+            for n in $gone $changed; do
+                echo "   changed by the reload's time: $n ($(s6-svstat "/run/service/$n" 2>&1))"
             done
-            if [ -n "$gone$restarted" ]; then
+            if [ -n "$hit" ]; then
                 echo "   the catch-all log since the reload, without s6-supervise's chdir lines:"
                 tail -n +"$((n0 + 1))" /run/uncaught-logs/current | grep -v 'unable to chdir' | cut -c1-300 | sed 's/^/     /' | head -60
-                echo "   their lines before the reload:"
-                head -n "$n0" /run/uncaught-logs/current | grep -E "$(echo $gone $restarted | tr ' ' '|')" | tail -10 | cut -c1-300 | sed 's/^/     /'
             fi
-            # s6-rc-update failing after its switch (s6 2.15.1.1's s6-ftrigrd
-            # crash: s6_supervise_link_names unlinks the names it linked,
-            # running services' too, and a scan before gen relinks them stops
-            # or restarts some): the known issue (work_history part 262).
-            if [ -z "$restarted" ]; then
-                ok "applied live, restarting nothing"
-            elif tail -n +"$((n0 + 1))" /run/uncaught-logs/current | grep -q 'manage new service directories'; then
-                echo "KNOWN applied live and restarted $restarted after s6-rc-update failed (s6-ftrigrd's crash, upstream); gen retried"
-            else
-                bad "applied live and restarted: $restarted"
-            fi
+            [ -z "$hit" ] && ok "applied live, stopping no running service" || bad "applied live and stopped: $hit"
         fi
     fi
     s=$(timeout 30 systemctl is-system-running 2>&1)

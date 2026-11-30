@@ -657,7 +657,7 @@ per running service; write both down).
 
 | Event | What to do | Expected |
 |---|---|---|
-| Package update | before: `sudo sh -c 'for d in /run/service/*/; do echo "${d%/} $(s6-svstat -o up,pid "$d")"; done' > ~/svc-before.txt`; `sudo dnf upgrade`; the same into `~/svc-after.txt`; `diff ~/svc-before.txt ~/svc-after.txt`; `sudo grep -h -E 'not applied to the running system\|installing the set failed' /run/uncaught-logs/current` | the diff lists only services whose package was updated; no grep output. `not applied to the running system`: known issue 1 (the update waits for the next boot; reboot soon). `installing the set failed` with other services in the diff: known issue 2; note which services changed and send the archive |
+| Package update | `sudo dnf upgrade`, then `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | no `stopped by the update` line (logged from the release after 0.5.0 on; a service the package update itself restarts, as chronyd in stage 6, is not one). `not applied to the running system`: known issue 1 (the update waits for the next boot; reboot soon). `installing the set failed`: known issue 2; count it. A `stopped by the update` line is a bug: send the archive |
 | Suspend | `systemctl suspend` (or close the lid), wake it, unlock; then `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | the screen unlocks; `running`; `connected` within a few seconds; your session still there |
 | Log out and in | log out from GNOME, log in again; after a minute `loginctl list-sessions` and `findmnt -n /run/user/$UID \| wc -l` | the old session gone (none left `closing`); `1` |
 | Another user | log in as a second user from GNOME's menu, log out, then back to yours | both sessions work; the second one's session ends at its logout |
@@ -667,11 +667,14 @@ per running service; write both down).
 | A day of uptime | `systemctl list-timers` | `LAST` filled in for the timers due by now (`dnf-makecache`, `logrotate`) |
 | Kernel update | as in [Making s6 the default boot](#making-s6-the-default-boot) | the new kernel boots into s6 |
 
-Known issues (0.5.0's release notes): a reload that would restart running
-services is held back until the next boot, and until then units that only
-the new database has can't start; s6 2.15.1.1's `s6-ftrigrd` sometimes
-crashes during a reload, and then a few running services can be stopped or
-restarted before gen relinks them. How often the second happens on a real
+Known issues: a reload that would restart running services is held back
+until the next boot, and until then units that only the new database has
+can't start; s6 2.15.1.1's `s6-ftrigrd` sometimes crashes during a reload,
+and gen relinks the services and retries. The crash costs a log line and a
+core file, and stops no service. 0.5.0's release notes say a few running
+services can be stopped or restarted by it; that was wrong (CHANGELOG:
+Unreleased). On-demand D-Bus services such as hostnamed and localed exit
+when idle, and that is what was seen. How often the crash happens on a real
 machine is what this week should show.
 
 ## Booting with no systemd at all
