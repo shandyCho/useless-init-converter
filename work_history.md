@@ -13791,3 +13791,21 @@ Everything from part 265 is committed (b70e0a4). Not pushed: the owner pushes.
 1. Owner: push; whether to add a note to the published 0.5.0 release about its corrected second known issue (part 265).
 2. Owner: a week of the TESTING pair's "Daily use" on the s6 boot (part 264, step 1), one work_history entry for the results; after package updates, grep for `stopped by the update`.
 3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot (part 264, step 3).
+
+## 2026-11-30, part 268: a correction note for the 0.5.0 release notes
+
+The owner asked for a correction note for the published 0.5.0 release (part 267's next step 1), and then for it to go into the repository's release notes pair too.
+
+- `packages/release-notes/0.5.0.md` and `0.5.0-us.md` keep their original text. A paragraph "Correction (2026-11-30), second known issue" / "정정 (2026-11-30), 두 번째 알려진 문제" goes after the known issues, before the CHANGELOG link. It says the s6-ftrigrd crash stops or restarts no running service. The figures are from part 265: the crash in 16 of 22 upgrades from 0.4.0, hostnamed and localed's changes as often without a crash (idle exits), and no supervisor replaced in the 6 runs that watched supervisors. The supervisor claim is limited to those 6 runs because the first 16 didn't track supervisors. It also says the `unable to chdir` lines and the crash remain, and points to the Unreleased log line.
+- The GitHub release itself is not changed: this machine has no GitHub credentials. The owner adds the note (`gh release view v0.5.0 --json body` → append → `gh release edit v0.5.0 --notes-file`).
+- No code change; no tests run.
+
+### Current state
+
+As part 267, plus the release notes pair's correction (this commit). Not pushed.
+
+### Next steps
+
+1. Owner: push; add the correction to the GitHub v0.5.0 release.
+2. Owner: a week of the TESTING pair's "Daily use" on the s6 boot (part 264, step 1), one work_history entry for the results; after package updates, grep for `stopped by the update`.
+3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot (part 264, step 3).
