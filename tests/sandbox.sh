@@ -376,6 +376,30 @@ ExecStart=/bin/sh -c 'trap "echo reloaded >> $R/reload.out" HUP; while :; do sle
 ExecReload=/bin/kill -HUP \$MAINPID
 EOF
 
+# Marked restarts follow After=, like tuned-ppd (needs TuneD on the bus)
+# after tuned: mk-after exits unless mk-slow is ready, and it sorts first.
+cat > "$U/mk-slow.service" <<EOF
+[Unit]
+Description=Marked, slow to be ready
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'rm -f $R/mk-slow.ready; sleep 1; touch $R/mk-slow.ready; $NOTIFY --ready; exec sleep 1000'
+ExecStopPost=/bin/rm -f $R/mk-slow.ready
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > "$U/mk-after.service" <<EOF
+[Unit]
+Description=Marked, needs mk-slow ready
+Requires=mk-slow.service
+After=mk-slow.service
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'sleep 0.3; [ -e $R/mk-slow.ready ] || { echo failed >> $R/mk-after.out; exit 1; }; $NOTIFY --ready; exec sleep 1000'
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # Like user@.service: the reload is done when READY=1 follows RELOADING=1.
 cat > "$U/notreload.service" <<EOF
 [Unit]
@@ -994,7 +1018,7 @@ disable *
 EOF
 
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path bad.service after-bad.service stopper.service stopcond.service snap.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"

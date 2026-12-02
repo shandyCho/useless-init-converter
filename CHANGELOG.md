@@ -24,6 +24,12 @@
   스스로 종료한 것이고, 크래시가 없는 재적재에서도 같은 빈도로 일어났습니다(16회 실행).
   크래시의 비용은 로그 한 줄, 코어 파일, 재시도입니다. `tests/vm-s6-boot.sh`는
   이제 그 유휴 종료를 재시작으로 세지 않습니다.
+- **패키지 업데이트의 재시작이 `After=`/`Before=` 순서를 따릅니다.** `systemctl
+  enqueue-marked`(dnf 트랜잭션 끝의 systemd-update-helper)는 표시된 유닛을 모두
+  한꺼번에 재시작했습니다. tuned 2.29.0 업데이트 때 tuned-ppd(`After=tuned.service`)가
+  tuned가 버스에 없는 동안 시작해 종료했고("TuneD not found on the DBus"), 스크립틀릿이
+  "Job for tuned-ppd.service failed"를 출력했습니다. 이제 표시된 유닛은 systemd의
+  트랜잭션처럼 그 순서대로 재시작하고, 서로 관계없는 유닛은 여전히 동시에 재시작합니다.
 
 ## 0.5.0 (2026-11-13)
 

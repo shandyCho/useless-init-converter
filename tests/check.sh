@@ -319,6 +319,20 @@ new=$(prop hello.service Service MainPID)
 expect_eq "needs-reload ran ExecReload" "$(cat "$R/reload.out" 2>/dev/null)" "reloaded"
 expect_state once.service inactive/dead
 expect_eq "Markers cleared" "$(prop hello.service Unit Markers)" "0"
+# In After= order, as systemd's transaction (work_history part 269).
+expect_state mk-after.service active/running
+old=$(prop mk-after.service Service MainPID)
+rm -f "$R/mk-after.out"
+call SetUnitProperties 'sba(sv)' mk-after.service true 1 Markers as 1 +needs-restart
+call SetUnitProperties 'sba(sv)' mk-slow.service true 1 Markers as 1 +needs-restart
+call EnqueueMarkedJobs
+sleep 3
+new=$(prop mk-after.service Service MainPID)
+expect_state mk-after.service active/running
+[ "$old" != "$new" ] && [ "$new" != 0 ] && ok "mk-after restarted ($old -> $new)" || bad "mk-after: $old -> $new"
+# Started beside mk-slow, it found it not ready and exited (s6-supervise
+# then starts it again, so being up afterwards proves nothing).
+expect_eq "marked restarts in After= order" "$(cat "$R/mk-after.out" 2>/dev/null)" ""
 
 section "errors"
 $B call $MGR StartUnit ss nope.service replace 2>&1 | grep -q "not found" && ok "unknown unit error" || bad "unknown unit error"

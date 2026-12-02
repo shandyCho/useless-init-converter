@@ -13809,3 +13809,24 @@ As part 267, plus the release notes pair's correction (this commit). Not pushed.
 1. Owner: push; add the correction to the GitHub v0.5.0 release.
 2. Owner: a week of the TESTING pair's "Daily use" on the s6 boot (part 264, step 1), one work_history entry for the results; after package updates, grep for `stopped by the update`.
 3. Owner, optional: `journalctl -b -u accounts-daemon` on the systemd boot (part 264, step 3).
+
+## 2026-12-03, part 269: a package update's marked restarts follow After=
+
+At a `dnf update` on the owner's machine (s6 boot, daily-use week, 0.5.0 release RPMs; 36 packages, tuned 2.28.0 → 2.29.0), the scriptlet output had "Job for tuned-ppd.service failed because the control process exited with error code."
+
+- **Cause.** tuned's packages only mark their units (`systemd-update-helper mark-restart-system-units`); at the end of the transaction the helper runs `systemctl enqueue-marked`. `enqueue_marked` (jobs.rs) ran every marked job at once (`join_all`). tuned-ppd (`Type=dbus`, `Requires=`/`After=tuned.service`) calls `bus.get_object("com.redhat.tuned", ...)` at start and exits 1 when nobody owns the name; its log has `TuneD not found on the DBus, ensure that it is running.` at 00:08:11.93, so its restart ran while tuned was off the bus. systemd builds one transaction and starts tuned-ppd after tuned's job is done. Both were running at 00:08:12 and afterwards; no failed units. Caller (scope rule): systemd-update-helper → `EnqueueMarkedJobs`, Fedora's tuned/tuned-ppd units.
+- **Change.** `order_waves()` puts the marked units in waves by `After=`/`Before=` among themselves (any of a unit's names); `enqueue_marked` runs the waves one after another, the units of a wave side by side as before. Units in an ordering cycle go together into the last wave rather than hang. Not done: systemd also stops in reverse order before starting (tuned-ppd stopped before tuned); here each job is still a whole restart (`s6-svc -r`), so the old tuned-ppd runs while tuned restarts. tuned-ppd's restart then finds tuned ready, which is what failed.
+- **Tests.** Unit test `marked_jobs_run_in_order` (tuned-ppd after tuned, Before= from the other side, a cycle, empty). Sandbox: `mk-slow.service` (notify, ready after 1 s, its ready file removed at stop and start) and `mk-after.service` (`Requires=`/`After=` mk-slow, sorts first, exits 1 and writes `mk-after.out` if mk-slow isn't ready), both enabled in the db; check.sh marks both needs-restart and expects mk-after restarted, active, and no failed start. With the old `join_all` (one wave, rebuilt): 397 passed, 3 failed (mk-after `failed/failed`, `mk-after.out` = `failed`). With the fix: 400 passed, 0 failed.
+- **A mistake on the way, for the record.** `tests/sandbox.sh` builds only the standalone tools; the core needs `cargo build` first. The first comparisons ("unordered" passing) all ran the fixed daemon, and two wrong explanations came from them (name order, an s6-supervise restart delay). Only the runs after a rebuild count.
+- Checked: `cargo fmt --all -- --check` clean; `cargo test --workspace --no-fail-fast` 171 passed, 0 failed; `bash -n` and `shellcheck -S warning` on sandbox.sh and check.sh clean. Not run: `SANDBOX_JOURNAL=no`/`SANDBOX_FDSTORE=no` (untouched parts), the VM, and a real package update with the fix (the next tuned update, or `dnf reinstall tuned tuned-ppd` on the s6 boot with RPMs of this tree).
+- Docs: CHANGELOG pair (Unreleased, Fixed), the docs/etc pair's package-update paragraph.
+
+### Current state
+
+Committed (jobs.rs, sandbox.sh, check.sh, the CHANGELOG pair, the docs/etc pair, this entry); not pushed. The owner's machine still runs the 0.5.0 release RPMs (without the fix).
+
+### Next steps
+
+1. Owner: push.
+2. Owner, optional: check it for real: RPMs of this tree (`packages/build-rpms.sh --test DIR`), then `sudo dnf reinstall tuned tuned-ppd` on the s6 boot: no "Job for tuned-ppd.service failed", and tuned-ppd's log without "TuneD not found".
+3. As part 268: add the correction to the GitHub v0.5.0 release; the daily-use week (part 264, step 1) with one work_history entry at its end.

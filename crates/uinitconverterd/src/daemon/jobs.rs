@@ -586,12 +586,17 @@ impl Daemon {
             )
             .await;
         }
-        futures_util::future::join_all(
-            queued
-                .iter()
-                .map(|(job, id, unit, jtype)| self.execute_job(*job, id, unit, jtype, "fail")),
-        )
-        .await;
+        // In After=/Before= order, as systemd's one transaction runs them:
+        // tuned-ppd (After=tuned.service, Type=dbus) restarted beside tuned
+        // found no TuneD on the bus and failed (work_history part 269).
+        let units: Vec<&Unit> = queued.iter().map(|(_, _, unit, _)| unit).collect();
+        for wave in order_waves(&units) {
+            futures_util::future::join_all(wave.into_iter().map(|i| {
+                let (job, id, unit, jtype) = &queued[i];
+                self.execute_job(*job, id, unit, jtype, "fail")
+            }))
+            .await;
+        }
         Ok(())
     }
 
@@ -727,9 +732,48 @@ pub(super) const JOB_MODES: &[&str] = &[
     "ignore-requirements",
 ];
 
+/// `units` as waves by their After=/Before= among themselves: each wave
+/// runs after the ones before it, its units side by side. Units in an
+/// ordering cycle go together into the last wave.
+pub(super) fn order_waves(units: &[&Unit]) -> Vec<Vec<usize>> {
+    let names: Vec<BTreeSet<String>> = units
+        .iter()
+        .map(|u| {
+            let mut n: BTreeSet<String> = u.names.iter().cloned().collect();
+            n.insert(u.id.clone());
+            n
+        })
+        .collect();
+    let refers =
+        |i: usize, key: &str, j: usize| units[i].deps(key).iter().any(|d| names[j].contains(d));
+    // before[j]: the units that must finish before j.
+    let n = units.len();
+    let before: Vec<BTreeSet<usize>> = (0..n)
+        .map(|j| {
+            (0..n)
+                .filter(|&i| i != j && (refers(j, "After", i) || refers(i, "Before", j)))
+                .collect()
+        })
+        .collect();
+    let mut done = BTreeSet::new();
+    let mut waves = Vec::new();
+    while done.len() < n {
+        let wave: Vec<usize> = (0..n)
+            .filter(|j| !done.contains(j) && before[*j].is_subset(&done))
+            .collect();
+        if wave.is_empty() {
+            waves.push((0..n).filter(|j| !done.contains(j)).collect());
+            break;
+        }
+        done.extend(wave.iter().copied());
+        waves.push(wave);
+    }
+    waves
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{check_isolate, not_managed_why};
+    use super::{check_isolate, not_managed_why, order_waves};
     use uinitconverter_base::loader::{LoadState, Unit};
     use uinitconverter_base::unit::UnitFile;
 
@@ -745,6 +789,39 @@ mod tests {
             load_error: None,
             file,
         }
+    }
+
+    fn named(id: &str, text: &str) -> Unit {
+        Unit {
+            id: id.into(),
+            names: vec![id.into()],
+            ..unit(text)
+        }
+    }
+
+    /// A package update's marked restarts (systemd-update-helper's
+    /// enqueue-marked) run in After=/Before= order: tuned-ppd after tuned.
+    #[test]
+    fn marked_jobs_run_in_order() {
+        let ppd = named(
+            "tuned-ppd.service",
+            "[Unit]\nRequires=tuned.service\nAfter=tuned.service\n",
+        );
+        let tuned = named("tuned.service", "[Unit]\nAfter=dbus.service\n");
+        let other = named("cups.service", "[Unit]\nDescription=x\n");
+        assert_eq!(
+            order_waves(&[&ppd, &tuned, &other]),
+            vec![vec![1, 2], vec![0]]
+        );
+        // Before= on the other side orders the same way.
+        let a = named("a.service", "[Unit]\nBefore=b.service\n");
+        let b = named("b.service", "[Unit]\nDescription=x\n");
+        assert_eq!(order_waves(&[&b, &a]), vec![vec![1], vec![0]]);
+        // A cycle doesn't hang: its units go together last.
+        let c = named("c.service", "[Unit]\nAfter=d.service\n");
+        let d = named("d.service", "[Unit]\nAfter=c.service\n");
+        assert_eq!(order_waves(&[&c, &d, &b]), vec![vec![2], vec![0, 1]]);
+        assert!(order_waves(&[]).is_empty());
     }
 
     /// systemd's two refusals for the isolate mode; other modes pass.

@@ -23,6 +23,13 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   services exiting when idle, which happened as often in reloads without a
   crash (16 runs). The crash costs a log line, a core file and the retry.
   `tests/vm-s6-boot.sh` no longer counts those idle exits as restarts.
+- **A package update's restarts follow `After=`/`Before=`.** `systemctl
+  enqueue-marked` (systemd-update-helper, at the end of a dnf transaction)
+  restarted all marked units at once. At the tuned 2.29.0 update, tuned-ppd
+  (`After=tuned.service`) started while tuned was off the bus, exited ("TuneD
+  not found on the DBus") and the scriptlet printed "Job for
+  tuned-ppd.service failed". The marked units now restart in their order, as
+  in systemd's transaction, and unrelated ones still side by side.
 
 ## 0.5.0 (2026-11-13)
 
