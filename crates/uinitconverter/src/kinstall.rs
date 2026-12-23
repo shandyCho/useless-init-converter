@@ -15,7 +15,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
+use uinitconverter_base::config::LIBEXEC;
+
 use crate::early::{output, run};
+use crate::paths::{BOOT_DEFAULT_FILE, BOOT_ONLY_S6_FILE, BOOT_OPTIONS};
 
 const TITLE: &str = "Fedora (s6 + uinitconverter)";
 
@@ -37,27 +40,15 @@ impl Paths {
     fn from_env() -> Paths {
         Paths {
             entries: env_or("UINITCONVERTER_BLS_DIR", "/boot/loader/entries").into(),
-            opts: env_or(
-                "UINITCONVERTER_BOOT_OPTIONS",
-                "/etc/uinitconverter/boot-options",
-            )
-            .into(),
+            opts: env_or("UINITCONVERTER_BOOT_OPTIONS", BOOT_OPTIONS).into(),
             // "s6" here (initconvert init --default-s6) keeps the s6 entry
             // the default.
-            default: env_or(
-                "UINITCONVERTER_BOOT_DEFAULT",
-                "/etc/uinitconverter/boot-default",
-            )
-            .into(),
+            default: env_or("UINITCONVERTER_BOOT_DEFAULT", BOOT_DEFAULT_FILE).into(),
             editenv: env_or("UINITCONVERTER_GRUB_EDITENV", "grub2-editenv"),
-            only_s6: env_or(
-                "UINITCONVERTER_BOOT_ONLY_S6",
-                "/etc/uinitconverter/boot-only-s6",
-            )
-            .into(),
+            only_s6: env_or("UINITCONVERTER_BOOT_ONLY_S6", BOOT_ONLY_S6_FILE).into(),
             mkinitramfs: env_or(
                 "UINITCONVERTER_MKINITRAMFS",
-                "/usr/libexec/uinitconverter/mkinitramfs",
+                &format!("{LIBEXEC}/mkinitramfs"),
             ),
             boot: env_or("UINITCONVERTER_BOOT_DIR", "/boot").into(),
         }

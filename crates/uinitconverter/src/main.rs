@@ -13,6 +13,7 @@ mod early;
 mod init;
 mod initramfs;
 mod kinstall;
+mod paths;
 mod rc;
 mod svc;
 

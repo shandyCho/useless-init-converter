@@ -11,10 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{exit, Command};
 
-use uinitconverter_base::config::Config;
-
-const LIBEXEC: &str = "/usr/libexec/uinitconverter";
-const CONF: &str = "/etc/uinitconverter/uinitconverter.conf";
+use uinitconverter_base::config::{Config, DEFAULT_CONFIG as CONF, DEFAULT_RUN_DIR, LIBEXEC};
 
 fn say(name: &str, msg: &str) {
     eprintln!("{name}: {msg}");
@@ -83,7 +80,7 @@ fn oom_score_adj(v: i32) {
 /// A try counter in RUN_DIR: how many starts in a row (within `window`
 /// seconds of the last, if given) the service has had in this boot.
 fn count_try(file: &str, window: Option<i64>) -> u32 {
-    let _ = fs::create_dir_all("/run/uinitconverter");
+    let _ = fs::create_dir_all(DEFAULT_RUN_DIR);
     let up = fs::read_to_string("/proc/uptime")
         .ok()
         .and_then(|s| s.split('.').next().and_then(|n| n.parse::<i64>().ok()))
@@ -120,7 +117,7 @@ fn dbus() -> ! {
     let conf = fs::read_to_string(CONF).unwrap_or_default();
     let bus = cmdline_value(&cmdline(), "uinitconverter.bus").or_else(|| conf_word(&conf, "BUS"));
     let _ = fs::create_dir_all("/run/dbus");
-    let _ = fs::create_dir_all("/run/uinitconverter");
+    let _ = fs::create_dir_all(DEFAULT_RUN_DIR);
     // systemd creates it for dbus.socket with its file_contexts label
     // (system_dbusd_var_run_t); the socket inherits it, and confined services
     // may only connect to a socket with that label.
@@ -128,7 +125,7 @@ fn dbus() -> ! {
     if bus.as_deref() == Some("broker") {
         // A launcher that keeps exiting (s6 runs this again each time) gives
         // way to dbus-daemon after three tries in this boot.
-        let n = count_try("/run/uinitconverter/dbus-broker-tries", None);
+        let n = count_try(&format!("{DEFAULT_RUN_DIR}/dbus-broker-tries"), None);
         let why = if !has("dbus-broker-launch") {
             Some("dbus-broker is not installed".to_string())
         } else if n > 3 {
@@ -235,13 +232,14 @@ fn syslog() -> ! {
             let ng = ["-F", "-f", "/etc/uinitconverter/syslog-ng.conf"];
             if Path::new("/run/systemd/system").is_dir() {
                 std::env::set_var("UINITCONVERTER_DEVLOG", "systemd-syslog()");
+                let initconvert = format!("{LIBEXEC}/initconvert");
                 let mut a = vec![
                     "-m",
                     "-b0",
                     "-a",
                     "0666",
                     "/dev/log",
-                    "/usr/libexec/uinitconverter/initconvert",
+                    &initconvert,
                     "svc",
                     "listen-exec",
                     "--restorecon",
@@ -278,7 +276,7 @@ fn udevd() -> ! {
         .split_whitespace()
         .any(|w| w == "uinitconverter.udev=plain")
         .then(|| "uinitconverter.udev=plain".to_string());
-    let n = count_try("/run/uinitconverter/udevd-tries", Some(60));
+    let n = count_try(&format!("{DEFAULT_RUN_DIR}/udevd-tries"), Some(60));
     if n > 3 {
         plain = Some(format!("udevd exited {} times in a row", n - 1));
     }
@@ -490,7 +488,7 @@ fn fdstore() -> ! {
     // Where initconvertd and the runner look for it: RUN_DIR/fdstore.
     let run_dir = Config::load(None)
         .map(|c| c.run_dir)
-        .unwrap_or_else(|_| "/run/uinitconverter".into());
+        .unwrap_or_else(|_| DEFAULT_RUN_DIR.into());
     let sock = run_dir.join("fdstore");
     exec(
         &bin,

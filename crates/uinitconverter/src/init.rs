@@ -30,14 +30,11 @@ use options::*;
 use report::*;
 use s6::S6LI_BASE;
 
+use crate::paths::{BOOT_DEFAULT_FILE, BOOT_ONLY_S6_FILE, BOOT_ONLY_S6_OFF_FILE, BOOT_OPTIONS};
+use uinitconverter_base::config::LIBEXEC;
+
 const TITLE: &str = "Fedora (s6 + uinitconverter)";
-const LIBEXEC: &str = "/usr/libexec/uinitconverter";
 const SHARE: &str = "/usr/share/uinitconverter";
-const BOOT_OPTIONS: &str = "/etc/uinitconverter/boot-options";
-const BOOT_DEFAULT_FILE: &str = "/etc/uinitconverter/boot-default";
-const BOOT_ONLY_S6_FILE: &str = "/etc/uinitconverter/boot-only-s6";
-/// An explicit --boot-only-s6=no (auto would otherwise decide again).
-const BOOT_ONLY_S6_OFF_FILE: &str = "/etc/uinitconverter/boot-only-s6.off";
 /// The kernel-install plugin, from the uinitconverter package.
 const KI_PLUGIN: &str = "/usr/lib/kernel/install.d/90-uinitconverter.install";
 /// The copy the old setup-fedora.sh put in /etc, which would hide the

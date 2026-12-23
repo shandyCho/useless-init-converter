@@ -16,6 +16,12 @@ pub const DEFAULT_LOG_DIR: &str = "/var/log/uinitconverter";
 /// RUN_DIR's default.
 pub const DEFAULT_RUN_DIR: &str = "/run/uinitconverter";
 
+/// STATE_DIR's default.
+pub const DEFAULT_STATE_DIR: &str = "/var/lib/uinitconverter";
+
+/// Where the packages install the tools.
+pub const LIBEXEC: &str = "/usr/libexec/uinitconverter";
+
 /// The marker `initconvert rc shutdown` writes in RUN_DIR as the system
 /// goes down; gen and initconvertd then start nothing new
 /// (Config::shutting_down).
@@ -33,7 +39,7 @@ pub fn tool_path(name: &str) -> PathBuf {
             return p;
         }
     }
-    PathBuf::from("/usr/libexec/uinitconverter").join(name)
+    PathBuf::from(LIBEXEC).join(name)
 }
 
 #[derive(Debug, Clone)]
@@ -298,7 +304,7 @@ impl Config {
                 PathBuf::from("/etc/uinitconverter/s6"),
                 PathBuf::from("/etc/s6/sources"),
             ],
-            state_dir: PathBuf::from("/var/lib/uinitconverter"),
+            state_dir: PathBuf::from(DEFAULT_STATE_DIR),
             repo_dir: PathBuf::from("/var/lib/s6-rc/repository"),
             store_dir: None,
             set_name: "current".into(),
@@ -579,7 +585,7 @@ impl Config {
         }
         self.runner
             .parent()
-            .unwrap_or(Path::new("/usr/libexec/uinitconverter"))
+            .unwrap_or(Path::new(LIBEXEC))
             .join(NAME)
     }
 

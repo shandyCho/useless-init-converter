@@ -14,7 +14,7 @@ use uinitconverter_base::config;
 
 use crate::early::{cmdline, output, quiet, run, user_sessions};
 
-const STATE: &str = "/var/lib/uinitconverter";
+use config::DEFAULT_STATE_DIR as STATE;
 const LOG_DIR: &str = "/var/log/uinitconverter";
 const SHUTDOWN_MARK: &str = "uinitconverter: shutdown starts";
 /// dist's first early step (dist/s6/mount-api): /proc, /sys, /dev and /run
