@@ -13895,3 +13895,44 @@ main: 234f1f4 (part 270), to push. Branch `refactor-maintenance`: three refactor
 1. Owner: push main.
 2. Owner: RPMs of the branch (`packages/build-rpms.sh --test DIR`), install, `sudo initconvert init --yes`, reboot to s6, then the day's check and a reboot or power off (the shutdown marker). A kernel update would exercise kinstall's paths. Or run `tests/vm-s6-boot.sh ~/uinitconverter-vm default` with `CORE_RPMS=DIR/rpms`. Then merge the branch.
 3. A release (0.5.1) with parts 265-271, the owner's decision.
+
+## 2026-12-23, part 272: the VM boot tests of refactor-maintenance
+
+The owner asked for the branch's RPMs and the VM boot tests (part 271's next step 2, its VM alternative). No code change.
+
+- RPMs of b904323: `packages/build-rpms.sh --test ~/uinitconverter-vm/rpmbuild/core`, 0.5.0-1.20261223230212.gb904323, about 5 minutes. The standalone RPMs are those of 2026-11-20 (70fca1c).
+- `tests/vm-s6-boot.sh default`: 41 passed, 0 failed on the first s6 boot, and 41/0 again after a reboot from the s6 boot.
+- `tests/vm-s6-boot.sh upgrade` (from 0.4.0): 10/0 after `dnf upgrade` and `initconvert init --yes`, 10/0 at the reload step, 41/0 after the reboot. s6-ftrigrd died once in that reload (the known issue); no essential service was hit.
+- No AVC denials on the three boots checked for them. The only failed system unit on every boot was mcelog.service.
+- The two modes ran at the same time (about 2.5 minutes together). `upgrade` had a DIR of its own: symlinks to `base.qcow2`, `id_ed25519` and `rpmbuild`, so the overlay, ports and pid file are separate. That needs memory for two 4 GiB VMs.
+- What this covers of part 271: the services' start (svc.rs) and a reboot from the s6 boot (rc.rs); no check looks at the shutdown marker itself. Not covered: a kernel package's install (kinstall.rs), and real hardware.
+
+### Current state
+
+As part 271: main (234f1f4) to push; `refactor-maintenance` not merged, now tested in the VM.
+
+### Next steps
+
+1. Owner: push main.
+2. Owner: the branch's RPMs on the real machine (part 271, step 2), with a reboot or power off and, when one comes, a kernel update; then merge the branch.
+3. A release (0.5.1) with parts 265-272, the owner's decision.
+
+## 2026-12-23, part 273: refactor-maintenance on the real machine
+
+Part 272's next step 2, except the kernel update. No code change. On the bare-metal machine of part 264 the owner installed the core RPMs of b904323 (0.5.0-1.20261223230212.gb904323; standalone RPMs unchanged, 4cbcb7c), ran `sudo initconvert init --yes` and rebooted at 23:28 from the s6 boot.
+
+- **This boot** (kernel 7.3.10, SELinux enforcing, checked about 2 minutes after boot): `running`, no failed units (system or `--user`), no core dumps today, network connected, sessions 2 (tty2) and 3 (manager) only, one /run/user mount. initconvert memory: 41 processes, 199,520 KiB; initconvertd 17,860 KiB (part 270: 41, 207,860 and 23,984). `ausearch -m AVC -ts boot`: no matches.
+- **The shutdown before it** ran the branch's rc.rs (rc.shutdown executes the installed `initconvert`, replaced at 23:11): both last-shutdown logs are from 23:28, 0 denials, and none of `unable to rename`, `Failed to activate`, `stopping ... took`, `still not down`. The marker itself was not looked at; it is gone on the new boot, as it should be.
+- **Catch-all log:** the last 20 lines matching `fatal|failed|...` are condition skips and the known `vtcon` lines. That output was cut at 20 lines; a second grep of the whole log without those two kinds of line printed nothing.
+- Not covered: kinstall.rs. Kernel 7.3.10 was installed at 12:34, before these RPMs.
+
+### Current state
+
+`refactor-maintenance` is tested in the VM (part 272) and on the real machine, and main is fast-forwarded to it with this entry (the owner's word). main is to push. The owner's machine runs b904323.
+
+### Next steps
+
+1. Owner: push main.
+2. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
+3. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
+4. A release (0.5.1) with parts 265-273, the owner's decision.
