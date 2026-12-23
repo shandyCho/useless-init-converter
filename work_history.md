@@ -13855,6 +13855,8 @@ Part 264's next step 1. The owner used the s6 boot as their normal system from 2
 - SELinux rule, by the owner on the booted machine: `sudo semodule -i dist/selinux/uinitconverter.cil` loaded without error; then `sudo dnf check-update` and `sudo dnf upgrade --refresh --assumeno` (which repeats the start of the 12-23 run), each followed by `sudo ausearch -m AVC -ts recent`: `<no matches>` both times. Not run either: `SANDBOX_JOURNAL=no`/`SANDBOX_FDSTORE=no` (untouched parts), the VM tests, and RPMs of this tree on the owner's machine.
 - Docs: the CHANGELOG pair (Unreleased, Fixed), the docs/etc pair's package-update paragraph.
 
+**The owner's decision (2026-12-23): known issue 2 (s6-ftrigrd's crash in s6-rc-update) is never reported to skarnet.** This closes part 264's next step 2 and the same step in later parts. Don't propose it again. The crash stays a known issue; gen's relink and retry handles it on our side.
+
 ### Current state
 
 The daily-use week passed: no failed units, no crashes, memory steady, s6-ftrigrd crashed in none of 10 real reloads. The two fixes above are committed, not pushed. The owner's machine runs 36ca280 with this tree's SELinux module loaded.
@@ -13863,5 +13865,4 @@ The daily-use week passed: no failed units, no crashes, memory steady, s6-ftrigr
 
 1. Owner: push.
 2. Owner, at the next cups or cockpit update (RPMs of this tree via `packages/build-rpms.sh --test DIR`): no `cannot be managed` line in /run/uncaught-logs/current. The module from the tree is already loaded on the machine (`semodule -i`); the RPMs install the same file.
-3. Known issue 2 upstream (part 264's step 2): a report to skarnet, the owner's decision. The real machine's 0 of 10 is worth putting in it.
-4. A release (0.5.1) with parts 265-270, the owner's decision.
+3. A release (0.5.1) with parts 265-270, the owner's decision.
