@@ -733,7 +733,7 @@ const USER_SESSIONS: &str = "systemd-user-sessions.service";
 /// running database: logins open again (its stop wrote /run/nologin), unless
 /// the system is going down.
 fn reopen_logins(cfg: &Config, changes: &mut Vec<String>) {
-    if cfg.run_dir.join("shutting-down").exists() {
+    if cfg.shutting_down() {
         return;
     }
     if fs::remove_file("/run/nologin").is_ok() {

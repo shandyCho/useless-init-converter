@@ -751,7 +751,7 @@ impl Daemon {
     /// reconcile_beside() records the unit in s6-rc once the lock is free.
     async fn start_beside(&self, id: &str, unit: &Unit) -> Option<&'static str> {
         // rc.shutdown is bringing everything down: do not start anything.
-        if self.cfg.run_dir.join("shutting-down").exists() {
+        if self.cfg.shutting_down() {
             return None;
         }
         if !self.may_start_beside() {
@@ -882,7 +882,7 @@ impl Daemon {
     /// the longrun takes the oneshot down first, and starting it again
     /// would bring the longrun back. Units with a job are left to it.
     pub(super) async fn reconcile_stop_atoms(&self) {
-        if self.cfg.run_dir.join("shutting-down").exists() || self.s6rc_lock_held() {
+        if self.cfg.shutting_down() || self.s6rc_lock_held() {
             return;
         }
         let order = self.atom_order().await;

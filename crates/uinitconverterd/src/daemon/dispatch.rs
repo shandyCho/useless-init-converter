@@ -178,7 +178,7 @@ impl Daemon {
             // 45 s on logind's varlink socket, per user.
             self.mac_check(c, msg, None, "halt").await?;
             self.require_privileged(c, msg).await?;
-            if !self.cfg.run_dir.join("shutting-down").exists() {
+            if !self.cfg.shutting_down() {
                 return Err(err(E_FAILED, "the system is not shutting down".to_string()));
             }
             self.stop_dynamic_at_shutdown().await;

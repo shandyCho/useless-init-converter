@@ -13,6 +13,14 @@ pub const DEFAULT_CONFIG: &str = "/etc/uinitconverter/uinitconverter.conf";
 /// prepares the directory for a later JOURNAL=no falls back to this.
 pub const DEFAULT_LOG_DIR: &str = "/var/log/uinitconverter";
 
+/// RUN_DIR's default.
+pub const DEFAULT_RUN_DIR: &str = "/run/uinitconverter";
+
+/// The marker `initconvert rc shutdown` writes in RUN_DIR as the system
+/// goes down; gen and initconvertd then start nothing new
+/// (Config::shutting_down).
+pub const SHUTTING_DOWN: &str = "shutting-down";
+
 /// Where an uinitconverter tool is: next to the running program when it is there
 /// (a build tree, or /usr/libexec/uinitconverter itself), else /usr/libexec/uinitconverter.
 pub fn tool_path(name: &str) -> PathBuf {
@@ -254,6 +262,12 @@ pub mod timers_cmd {
 const SYSLOG_UNITS: &[&str] = &["rsyslog.service", "syslog-ng.service", "syslog.service"];
 
 impl Config {
+    /// Whether rc.shutdown has marked the system as going down
+    /// (SHUTTING_DOWN in RUN_DIR).
+    pub fn shutting_down(&self) -> bool {
+        self.run_dir.join(SHUTTING_DOWN).exists()
+    }
+
     pub fn defaults() -> Config {
         let runner = tool_path("initconvert-runner");
         let timer_runner = tool_path("initconvert-timers");
@@ -289,7 +303,7 @@ impl Config {
             store_dir: None,
             set_name: "current".into(),
             live_dir: PathBuf::from("/run/s6-rc"),
-            run_dir: PathBuf::from("/run/uinitconverter"),
+            run_dir: PathBuf::from(DEFAULT_RUN_DIR),
             log_dir: Some(PathBuf::from(DEFAULT_LOG_DIR)),
             exclude: [
                 "systemd-*",
@@ -594,6 +608,22 @@ impl Config {
 mod tests {
     use super::*;
 
+    /// The shutdown marker's contract: rc.shutdown writes
+    /// DEFAULT_RUN_DIR/SHUTTING_DOWN, and the readers' Config (RUN_DIR's
+    /// default) finds it there.
+    #[test]
+    fn shutting_down_marker() {
+        let mut cfg = Config::defaults();
+        assert_eq!(cfg.run_dir, Path::new(DEFAULT_RUN_DIR));
+        let dir = std::env::temp_dir().join(format!("uinitconverter-sd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        cfg.run_dir = dir.clone();
+        assert!(!cfg.shutting_down());
+        std::fs::write(dir.join(SHUTTING_DOWN), "").unwrap();
+        assert!(cfg.shutting_down());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The s6 user manager's keys are gone but still load (ignored): an
     /// older file with USER_MANAGER=s6 must not stop the boot.
     #[test]
@@ -735,6 +765,41 @@ mod contract_tests {
         assert!(
             bad.is_empty(),
             "write config::runner_cmd / timers_cmd:\n{}",
+            bad.join("\n")
+        );
+    }
+
+    /// The shutdown marker's name is written only as SHUTTING_DOWN: rc.rs
+    /// writes it, gen and initconvertd read it (Config::shutting_down).
+    #[test]
+    fn shutdown_marker_is_written_as_a_constant() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let literal = format!("\"{}\"", super::SHUTTING_DOWN);
+        let mut bad = Vec::new();
+        let mut files = 0;
+        let mut todo = vec![
+            crates.join("uinitconverter/src"),
+            crates.join("uinitconverter-gen/src"),
+            crates.join("uinitconverterd/src"),
+        ];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files += 1;
+                    let src = std::fs::read_to_string(&p).unwrap();
+                    if src.contains(&literal) || src.contains("/shutting-down\"") {
+                        bad.push(p.display().to_string());
+                    }
+                }
+            }
+        }
+        assert!(files > 10, "no sources under {}", crates.display());
+        assert!(
+            bad.is_empty(),
+            "write config::SHUTTING_DOWN:\n{}",
             bad.join("\n")
         );
     }

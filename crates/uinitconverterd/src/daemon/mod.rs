@@ -718,7 +718,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
     loop {
         tokio::select! {
             _ = term.recv(), if stopping.is_none() => {
-                if !daemon.cfg.run_dir.join("shutting-down").exists() {
+                if !daemon.cfg.shutting_down() {
                     break;
                 }
                 // Keep answering the bus while the units stop: their
@@ -771,9 +771,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
             let _ = h.await;
         }
         Some(_) => {}
-        None if daemon.cfg.run_dir.join("shutting-down").exists() => {
-            daemon.stop_dynamic_at_shutdown().await
-        }
+        None if daemon.cfg.shutting_down() => daemon.stop_dynamic_at_shutdown().await,
         None => {}
     }
     if let Some(flag) = &daemon.cfg.booted_flag {

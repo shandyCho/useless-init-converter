@@ -832,6 +832,7 @@ together.
 | The unit snapshot: the units a database was generated from (a longrun's `data/unit`; the others and the index in the `uinitconverter-units` holder's `data/`) | `base/snapshot.rs` (format at the top) | gen writes it; the runner, the timers and the daemon read it | `snapshot::tests` (read back, it is the unit as loaded); gen's `database_carries_its_units`; `check.sh` (the holder in the live database, kept `usable`) |
 | What `initconvert-gen reload` and `plan` print | `base/genout.rs` (format at the top), `Reloaded`, `plan_entry` | gen prints, the daemon reads (a reload's unit count, database and set changes; why a unit isn't managed) | `genout::tests` (render and parse round trip; gen prints only through these functions) |
 | The index of a generated database | `base/index.rs`, `Index::render` and `Index::load` | gen writes, the runner and the daemon read | `index::tests::render_and_load_round_trip` |
+| The shutdown marker (`RUN_DIR/shutting-down`) | `base/config.rs`, `SHUTTING_DOWN`, `Config::shutting_down` | `initconvert rc shutdown` writes it; gen and the daemon then start nothing new | `config::tests::shutting_down_marker`; `config::contract_tests` (no literal name in the core); `check.sh` (the daemon's shutdown checks) |
 
 The daemon's D-Bus methods that the tools call (`LoadUnit`, `StartUnit`,
 `Reload`, `StopInstances`, ...) have no test of their own: the sandbox suite

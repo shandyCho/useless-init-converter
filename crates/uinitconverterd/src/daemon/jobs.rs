@@ -118,7 +118,7 @@ impl Daemon {
         // is down, so a start would wait for it; a D-Bus caller (wireplumber
         // stopping in the user manager) then hung for the bus's 25 s
         // activation timeout and delayed the shutdown. systemd refuses here.
-        if starts && self.cfg.run_dir.join("shutting-down").exists() {
+        if starts && self.cfg.shutting_down() {
             return Err(err(
                 E_DESTRUCTIVE,
                 format!(

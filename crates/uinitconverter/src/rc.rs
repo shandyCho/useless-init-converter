@@ -10,6 +10,8 @@ use std::path::Path;
 use std::process::{exit, Command};
 use std::time::{Duration, Instant};
 
+use uinitconverter_base::config;
+
 use crate::early::{cmdline, output, quiet, run, user_sessions};
 
 const STATE: &str = "/var/lib/uinitconverter";
@@ -184,8 +186,9 @@ fn stop_instances(args: &[String]) -> ! {
 }
 
 fn shutdown() -> ! {
-    let _ = fs::create_dir_all("/run/uinitconverter");
-    let _ = fs::write("/run/uinitconverter/shutting-down", "");
+    let run = Path::new(config::DEFAULT_RUN_DIR);
+    let _ = fs::create_dir_all(run);
+    let _ = fs::write(run.join(config::SHUTTING_DOWN), "");
     kmsg(&format!("{SHUTDOWN_MARK}\n"));
     // No new unprivileged logins from here (systemd-user-sessions' stop).
     user_sessions(true);

@@ -729,6 +729,7 @@ tests/                     비특권 샌드박스, 시나리오 검사, systemct
 | 유닛 스냅샷: 데이터베이스를 만든 유닛(longrun은 자기 `data/unit`, 나머지와 인덱스는 `uinitconverter-units` 보관 서비스의 `data/`) | `base/snapshot.rs`(형식은 맨 위) | gen이 쓰고, 러너, 타이머, 데몬이 읽음 | `snapshot::tests`(다시 읽으면 로드한 유닛과 같음), gen의 `database_carries_its_units`, `check.sh`(라이브 데이터베이스의 보관 서비스, `usable` 유지) |
 | `initconvert-gen reload`와 `plan`의 출력 | `base/genout.rs`(형식은 파일 맨 위), `Reloaded`, `plan_entry` | gen이 출력하고 데몬이 읽습니다(reload의 유닛 수, 데이터베이스, 세트 변경. 유닛을 관리할 수 없는 이유) | `genout::tests`(출력과 해석의 왕복. gen은 이 함수들로만 출력합니다) |
 | 생성된 데이터베이스의 색인 | `base/index.rs`, `Index::render`와 `Index::load` | gen이 쓰고 러너와 데몬이 읽음 | `index::tests::render_and_load_round_trip` |
+| 종료 표시(`RUN_DIR/shutting-down`) | `base/config.rs`, `SHUTTING_DOWN`, `Config::shutting_down` | `initconvert rc shutdown`이 쓰고, 그 뒤로 gen과 데몬은 새로 시작하지 않음 | `config::tests::shutting_down_marker`, `config::contract_tests`(코어에 이름을 리터럴로 쓰지 않음), `check.sh`(데몬의 종료 검사) |
 
 도구들이 부르는 데몬의 D-Bus 메서드(`LoadUnit`, `StartUnit`, `Reload`, `StopInstances` 등)에는 따로
 테스트가 없습니다. 샌드박스 테스트가 실제 데몬을 실제 클라이언트로 실행합니다.
