@@ -13866,3 +13866,32 @@ The daily-use week passed: no failed units, no crashes, memory steady, s6-ftrigr
 1. Owner: push.
 2. Owner, at the next cups or cockpit update (RPMs of this tree via `packages/build-rpms.sh --test DIR`): no `cannot be managed` line in /run/uncaught-logs/current. The module from the tree is already loaded on the machine (`semodule -i`); the RPMs install the same file.
 3. A release (0.5.1) with parts 265-270, the owner's decision.
+
+## 2026-12-23, part 271: a maintenance review and three refactors (branch refactor-maintenance)
+
+The owner asked to "review this project's code and refactor them for easy maintenance". Done on the branch `refactor-maintenance` (from 234f1f4), one commit per step, as part 80's refactor-readability. main is unchanged.
+
+**Review (what was looked at).** The longest functions; function names defined more than once across the core; hard-coded uinitconverter paths; the contract rule (CLAUDE.md: one definition in uinitconverter-base, never literals). There is no clippy on this machine (`cargo clippy`: no such command), so no lint pass.
+
+**Changes, no change in behaviour:**
+1. **5ea9949: the shutdown marker as a contract.** rc.rs wrote `/run/uinitconverter/shutting-down`, and gen and initconvertd tested `run_dir.join("shutting-down")` in 7 places, which broke the contract rule. Now `config::SHUTTING_DOWN`, `Config::shutting_down()` and `DEFAULT_RUN_DIR`. Tests: `config::tests::shutting_down_marker`, and `config::contract_tests::shutdown_marker_is_written_as_a_constant`, which scans the initconvert, gen and daemon sources for the literal. A planted literal in gen made that test fail. New row in the docs pair's contracts table.
+2. **0e6c448: one copy of each duplicated helper.** initconvert's `tool_path` was a copy of base's. `errno()` had three copies (exec sandbox.rs and socket.rs, runner.rs) and is now `util::errno`. props.rs had a copy of daemon `op()`. The workspace dependency `uinitconverter-gen` had no user (cargo warned) and is removed.
+3. **d13a183: path constants in initconvert.** base has `LIBEXEC` and `DEFAULT_STATE_DIR`. `LIBEXEC` was defined in init.rs and svc.rs, and svc.rs had its own copy of `DEFAULT_CONFIG`. The boot-* files (`boot-options`, `boot-default`, `boot-only-s6`, `.off`), written by init and read by the kernel-install plugin, had a literal on each side; they now have one definition in the crate's new `paths.rs`. Paths used in one place only were left as they are.
+
+**Looked at and left, with the reason:**
+- The long D-Bus dispatchers (`manager_method` 430 lines, `unit_iface`, `service_iface`): each is a flat `match` on a method or property name, one short arm per name. Splitting them would spread the D-Bus surface over more places without making an arm easier to read.
+- gen's `plan` (337 lines) and the exec's `sandbox::apply` (248 lines): long, but sequential in systemd's order, and their behaviour is checked only by the sandbox and the VM. Not worth the risk without the VM.
+- The seven `die()` functions: each prints its own program's prefix, so they're not copies.
+- The shell test scripts: not reviewed this time.
+
+**Tests after each step:** `cargo fmt --all -- --check` clean; `cargo test --workspace --no-fail-fast` 173 passed, 0 failed (2 new); each standalone project's tests pass (fdstore 10, journal-relay 7, linkwatch 7, notify 10); sandbox 405 passed, 0 failed. Not run: the VM tests and a real boot of the branch. Steps 1 and 3 touch rc.rs (shutdown), svc.rs (the hand-written services' start) and kinstall.rs (kernel install), which only a boot exercises.
+
+### Current state
+
+main: 234f1f4 (part 270), to push. Branch `refactor-maintenance`: three refactor commits and this entry, not merged.
+
+### Next steps
+
+1. Owner: push main.
+2. Owner: RPMs of the branch (`packages/build-rpms.sh --test DIR`), install, `sudo initconvert init --yes`, reboot to s6, then the day's check and a reboot or power off (the shutdown marker). A kernel update would exercise kinstall's paths. Or run `tests/vm-s6-boot.sh ~/uinitconverter-vm default` with `CORE_RPMS=DIR/rpms`. Then merge the branch.
+3. A release (0.5.1) with parts 265-271, the owner's decision.
