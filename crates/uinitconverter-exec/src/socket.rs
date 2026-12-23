@@ -7,17 +7,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::loader::Unit;
-use crate::util;
+use crate::util::{self, errno};
 
 pub struct BoundSocket {
     pub fd: i32,
     pub name: String,
     /// Filesystem path to remove on stop (RemoveOnStop=).
     pub path: Option<String>,
-}
-
-fn errno() -> String {
-    std::io::Error::last_os_error().to_string()
 }
 
 fn set_opt(fd: i32, level: i32, opt: i32, val: i32) {

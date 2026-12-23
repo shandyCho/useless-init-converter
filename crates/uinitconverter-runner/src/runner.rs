@@ -23,7 +23,7 @@ use crate::socket;
 use crate::state::{keys, result, UnitState};
 use crate::supervisor;
 use crate::tools;
-use crate::util::{self, UserInfo};
+use crate::util::{self, errno, UserInfo};
 
 mod connection;
 mod environment;
@@ -41,10 +41,6 @@ use exec::*;
 pub use notify::notify_helper_main;
 use notify::*;
 use status::*;
-
-fn errno() -> String {
-    std::io::Error::last_os_error().to_string()
-}
 
 fn cstr(s: &str) -> CString {
     CString::new(

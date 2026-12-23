@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use zbus::zvariant::{ObjectPath, Value};
+use zbus::zvariant::Value;
 
 use super::s6::Status;
-use super::{job_path, unit_path, Daemon};
+use super::{job_path, op, unit_path, Daemon};
 use crate::cgroup;
 use crate::conditions;
 use crate::execcmd;
@@ -77,10 +77,6 @@ fn s(v: impl Into<String>) -> Value<'static> {
 
 fn strv(v: Vec<String>) -> Value<'static> {
     Value::from(v)
-}
-
-fn op(p: String) -> ObjectPath<'static> {
-    ObjectPath::try_from(p).unwrap_or_else(|_| ObjectPath::try_from("/").unwrap())
 }
 
 fn timespan(unit: &Unit, sec: &str, keys_: &[&str], default: u64) -> u64 {

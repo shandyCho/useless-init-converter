@@ -6,6 +6,11 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The last OS error (errno) as text.
+pub fn errno() -> String {
+    std::io::Error::last_os_error().to_string()
+}
+
 pub fn fnmatch(pattern: &str, s: &str) -> bool {
     let (Ok(p), Ok(s)) = (CString::new(pattern), CString::new(s)) else {
         return false;

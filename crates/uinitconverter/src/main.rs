@@ -7,6 +7,8 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
+use uinitconverter_base::config::tool_path;
+
 mod early;
 mod init;
 mod initramfs;
@@ -54,21 +56,6 @@ fn tool_for(cmd: &str) -> Option<(&'static str, bool)> {
         "linkwatch" => ("initconvert-linkwatch", false),
         _ => return None,
     })
-}
-
-/// The directory of the tools: next to this program (so a build tree works
-/// as well as /usr/libexec/uinitconverter), else /usr/libexec/uinitconverter.
-fn tool_path(name: &str) -> PathBuf {
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-    {
-        let p = dir.join(name);
-        if p.is_file() {
-            return p;
-        }
-    }
-    PathBuf::from("/usr/libexec/uinitconverter").join(name)
 }
 
 /// The core tools, whose builds should match this one.

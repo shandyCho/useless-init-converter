@@ -12,13 +12,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::loader::Unit;
+use crate::util::errno;
 
 fn cstr(p: &str) -> CString {
     CString::new(p).unwrap_or_default()
-}
-
-fn errno() -> String {
-    std::io::Error::last_os_error().to_string()
 }
 
 fn mount(

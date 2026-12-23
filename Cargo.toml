@@ -14,7 +14,6 @@ uinitconverter-version = { path = "crates/uinitconverter-version" }
 uinitconverter-install = { path = "crates/uinitconverter-install" }
 uinitconverter-exec = { path = "crates/uinitconverter-exec" }
 uinitconverter-client = { path = "crates/uinitconverter-client" }
-uinitconverter-gen = { path = "crates/uinitconverter-gen" }
 zbus = { version = "5.19", default-features = false, features = ["tokio", "p2p"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "signal"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
