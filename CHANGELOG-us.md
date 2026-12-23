@@ -14,6 +14,9 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   with `-v2` and passes s6-rc's own "stopping" lines on as one reload change
   (`initconvertd: set NAME: stopped by the update: ...`). A reload that
   applies live stops nothing, so the line shows only if that is broken.
+- **`initconvertd` runs two worker threads**, not one per CPU. Each thread's
+  malloc arena keeps what a burst of D-Bus calls left in it: on a 12-CPU
+  machine, the same calls left 2.5 MB of private memory instead of 4.9 MB.
 
 ### Fixed
 - **0.5.0's second known issue was wrong about running services.** When

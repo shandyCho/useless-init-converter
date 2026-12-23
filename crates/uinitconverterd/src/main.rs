@@ -59,7 +59,11 @@ fn serve(cfg: Config, rest: &[String]) -> i32 {
         }
     }
     util::tee_stderr_to_syslog(c"initconvertd");
+    // Not one per CPU (tokio's default): each worker's malloc arena keeps
+    // what a burst of D-Bus calls left in it. Two, so that a call is still
+    // answered while the other worker is busy.
     let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap_or_else(|e| die(&e.to_string()));
