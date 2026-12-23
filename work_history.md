@@ -13936,3 +13936,44 @@ Part 272's next step 2, except the kernel update. No code change. On the bare-me
 2. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
 3. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
 4. A release (0.5.1) with parts 265-273, the owner's decision.
+
+## 2026-12-24, part 274: memory use measured; initconvertd with two worker threads
+
+The owner asked how to use less memory with all packages running. Measured first, then one change, on the branch `daemon-two-workers`.
+
+**Measured on the owner's s6 boot** (RPMs of b904323, JOURNAL=no, 12 CPUs, RssAnon/VmPTE from /proc/PID/status). The "about 200 MB" of the day's check is summed RSS, which counts the shared program pages once per process. The 41 initconvert* processes hold 28.4 MiB of private memory:
+
+| Processes | n | RssAnon |
+|---|---|---|
+| s6-supervise | 312 | 38 MiB (124 KiB each), and about 19 MiB of page tables and kernel stacks |
+| initconvertd | 1 | 10.6 MiB, 14 threads |
+| on-demand runners | 14 | 7.6 MiB (10 with filesystem sockets at 630-700 KiB; the others 260-325) |
+| s6-log | 61 | 7.2 MiB |
+| journal-relay | 1 | 1.8 MiB, 60 threads |
+
+175 of the 312 supervisors are idle: installed services that don't run, and their loggers.
+
+**Change (2d53ebe): initconvertd runs two tokio workers** instead of one per CPU. Each worker thread has a malloc arena that keeps what a burst of D-Bus calls left in it. Release build of f80e023 in the sandbox with Fedora's unit files in UNIT_PATH, 150 LoadUnit + GetAll and 20 ListUnits, 8 at a time, twice; RssAnon after it: 12 workers 4916 KiB, 2 workers 2540, 12 workers with MALLOC_ARENA_MAX=2 4192, both 2644. One run each; the calls took 0.2 s in every case. Two rather than one, so that a call is answered while the other worker is busy. The figure on the owner's machine is not measured yet.
+
+**Not done, for the owner to choose from:**
+- skalibs linked statically into the s6 tools (configure flags in dist/rpm, no patch): 129.6 -> 105.4 KiB RssAnon per idle s6-supervise (20 of each), so about 8 MiB over 373 processes if s6-log gains the same. Then every s6 package needs a rebuild for a skalibs fix. Non-PIE gained nothing more.
+- On-demand runners re-executing themselves after binding (the fd store has the sockets), to drop what libselinux's lookup left in the heap: about 3 MiB, an estimate.
+- journal-relay with one polling thread instead of one per stream: about 2 MiB, an estimate.
+- Removing unused packages. On this bare-metal machine the VM guest tools (hyperv, open-vm-tools, virtualbox-guest-additions, qemu-guest-agent, spice): about 5 MiB, an estimate.
+- Masking unused services automatically stays out (the owner's decision, part 52).
+
+**Tests** (2d53ebe): `cargo fmt --all -- --check` clean; `cargo test --workspace --no-fail-fast` 173 passed, 0 failed; standalone fdstore 10, journal-relay 7, linkwatch 7, notify 10, 0 failed. Sandbox with SANDBOX_S6NET_BIN: 405/0, `SANDBOX_JOURNAL=no` 412/0, `SANDBOX_FDSTORE=no` 393/0; 3 skips each (need root or a writable cgroup). VM, RPMs 0.5.0-1.20261224011235.g2d53ebe, `tests/vm-s6-boot.sh default`: 41/0 on the first s6 boot and 41/0 after a reboot; no AVC denials; mcelog.service the only failed unit, as before. There initconvertd had 4 threads and 4576 KiB RssAnon (4 CPUs, under a minute after boot; no figure from before to compare with). Not run: the VM's upgrade mode.
+
+The RPMs of b904323, which the owner's machine runs, are kept in `~/uinitconverter-vm/rpmbuild/core-b904323`; `core/rpms` has 2d53ebe's.
+
+### Current state
+
+main is fast-forwarded to the branch with this entry (the owner's word) and is to push. The owner's machine runs b904323.
+
+### Next steps
+
+1. Owner: push main.
+2. Owner: the RPMs of 2d53ebe on the machine, `sudo initconvert init --yes`, a reboot; then `grep -E 'RssAnon|Threads' /proc/$(pgrep -x initconvertd)/status` after some use, against 10,872 kB and 14 threads (about 1.5 h after boot).
+3. Owner: which of the items under "Not done" to do, if any.
+4. Part 273's next steps 2 and 3 (the next kernel update, the next cups or cockpit update).
+5. A release (0.5.1) with parts 265-274, the owner's decision.
