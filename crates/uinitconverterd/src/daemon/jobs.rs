@@ -126,16 +126,23 @@ impl Daemon {
                 ),
             ));
         }
-        if starts && self.kind_of(&id).is_none() && !self.cfg.is_excluded(&id) {
+        // A try-restart too: a package update marks cups.socket beside
+        // cups.service (work_history part 270); restarting the runner that
+        // holds the socket is the socket's restart.
+        let follows_service = starts || jtype == "try-restart";
+        if follows_service && self.kind_of(&id).is_none() && !self.cfg.is_excluded(&id) {
             if let Some(svc) = socket_service(&id, &unit) {
-                // Sockets are bound by their service's runner: record this
-                // one so the runner binds it too, then start the service.
-                if let Err(e) = crate::socket::mark_requested(&self.cfg.run_dir, &id) {
-                    eprintln!("initconvertd: {id}: {e}");
+                if starts {
+                    // Sockets are bound by their service's runner: record
+                    // this one so the runner binds it too, then start the
+                    // service.
+                    if let Err(e) = crate::socket::mark_requested(&self.cfg.run_dir, &id) {
+                        eprintln!("initconvertd: {id}: {e}");
+                    }
+                    // Its service's runner binds it; a socket the database
+                    // doesn't carry is read from here.
+                    self.write_runtime_snapshot(&unit);
                 }
-                // Its service's runner binds it; a socket the database
-                // doesn't carry is read from here.
-                self.write_runtime_snapshot(&unit);
                 return Box::pin(self.check_job(&svc, jtype, allow_reload, manual)).await;
             }
         }
@@ -543,7 +550,7 @@ impl Daemon {
         self.mac_check(c, msg, None, "start").await?;
         self.require_privileged(c, msg).await?;
         let marked = std::mem::take(&mut *self.markers.lock().unwrap());
-        let mut queued = Vec::new();
+        let mut checked: Vec<(String, Unit, &str)> = Vec::new();
         for (name, m) in marked {
             let jtype = if m.contains("needs-restart") {
                 "try-restart"
@@ -562,12 +569,26 @@ impl Daemon {
                 continue;
             }
             match self.check_job(&name, jtype, true, false).await {
-                Ok((id, unit)) => queued.push((self.new_job(&id, jtype), id, unit, jtype)),
+                // A runner-bound socket comes back as its service, which
+                // may be marked too: one job per unit, a restart over a
+                // reload (it reloads the configuration as well).
+                Ok((id, unit)) => match checked.iter_mut().find(|(i, ..)| *i == id) {
+                    Some(dup) => {
+                        if jtype == "try-restart" {
+                            dup.2 = jtype;
+                        }
+                    }
+                    None => checked.push((id, unit, jtype)),
+                },
                 // A reload of an inactive unit is a no-op for systemd too.
                 Err(e) if e.name == E_INACTIVE => {}
                 Err(e) => eprintln!("initconvertd: marked {name}: {}", e.msg),
             }
         }
+        let queued: Vec<_> = checked
+            .into_iter()
+            .map(|(id, unit, jtype)| (self.new_job(&id, jtype), id, unit, jtype))
+            .collect();
         let paths: Vec<ObjectPath<'static>> =
             queued.iter().map(|(job, ..)| op(job_path(*job))).collect();
         if let Err(e) = self.reply(c, msg, &(paths,)).await {

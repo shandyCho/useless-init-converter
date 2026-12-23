@@ -30,6 +30,15 @@
   tuned가 버스에 없는 동안 시작해 종료했고("TuneD not found on the DBus"), 스크립틀릿이
   "Job for tuned-ppd.service failed"를 출력했습니다. 이제 표시된 유닛은 systemd의
   트랜잭션처럼 그 순서대로 재시작하고, 서로 관계없는 유닛은 여전히 동시에 재시작합니다.
+- **표시된 소켓은 그 서비스를 재시작합니다.** cups와 cockpit은 업데이트 때 `.service`와
+  함께 `.socket`도 표시합니다. 이런 소켓은 그 서비스의 러너가 바인딩하므로
+  `enqueue-marked`가 "cups.socket cannot be managed: socket is bound by its
+  service's runner"를 기록했습니다. 이제 그 소켓의 try-restart는 그 서비스의
+  try-restart이고, 둘 다 표시되어도 한 번만 실행됩니다(`systemctl try-restart NAME.socket`도 같음).
+- **dnf를 실행할 때마다 나던 SELinux 거부가 없습니다.** root로 실행한 dnf는 모든
+  프로세스의 열린 파일을 살피는데, 러너의 notify 소켓에 대한 `getattr`이 거부되었습니다
+  (실행마다 AVC 5개). 모듈이 그 `getattr`을 허용합니다. systemd에서 `unconfined_t`가
+  systemd 자신의 소켓에 대해 가진 권한과 같습니다.
 
 ## 0.5.0 (2026-11-13)
 

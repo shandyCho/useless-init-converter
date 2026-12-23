@@ -13830,3 +13830,38 @@ Committed (jobs.rs, sandbox.sh, check.sh, the CHANGELOG pair, the docs/etc pair,
 1. Owner: push.
 2. Owner, optional: check it for real: RPMs of this tree (`packages/build-rpms.sh --test DIR`), then `sudo dnf reinstall tuned tuned-ppd` on the s6 boot: no "Job for tuned-ppd.service failed", and tuned-ppd's log without "TuneD not found".
 3. As part 268: add the correction to the GitHub v0.5.0 release; the daily-use week (part 264, step 1) with one work_history entry at its end.
+
+## 2026-12-23, part 270: the daily-use week's results; a marked socket and dnf's AVC
+
+Part 264's next step 1. The owner used the s6 boot as their normal system from 2026-11-30 to 2026-12-23, on the bare-metal machine of part 264 (Fedora 45, AMD Ryzen 5 230). It ran the 0.5.0 release RPMs until 2026-12-02 and then RPMs of 36ca280 (0.5.0-1.20261203010857.g36ca280, with part 269's fix). The day-by-day notes were kept in Claude's memory, not here; this entry collects them.
+
+**Results.**
+- **Day 1 (11-30, up 24 min):** `running`, no failed units (system or `--user`), no AVC denials, no core dumps, network connected. initconvert memory: 41 processes, 200,556 KiB; initconvertd 19,712 KiB. The catch-all log had only condition skips, the known `vtcon` lines (part 7), and thermald/intel_lpmd's exit before ready (Intel-only, `Type=dbus`, part 264). The owner disabled both in the s6 set (`s6 set disable -p ...`, `s6 set apply`) and ran `initconvert reload`. Note: `systemctl disable` doesn't change the s6 boot; the s6 set decides.
+- **systemd 262.1 → 262.2 (11-30 23:52):** no files added or removed. user@.service and capsule@.service add `CPUPressureWatch=skip`/`IOPressureWatch=skip`, which the runner already matches (it exports only MEMORY_PRESSURE_*). `systemd --user` re-executed to 262.2. No failed units, no core dumps, no reload lines of the known issues.
+- **12-03 update (36 packages, tuned 2.29.0):** "Job for tuned-ppd.service failed", fixed in part 269.
+- **Later updates:** 12-06 (198 packages), 12-08 (40), 12-14 (319), 12-16 (36), 12-23 (340, run by the owner at 12:34 KST; `dnf history` shows UTC). The kernel went from 7.3.4 to 7.3.8 and the new kernel boots into s6. The catch-all log of the updates before 12-23 was lost at their reboots.
+- **12-23 check (up 10 min, the 340-package update ran on this boot):** `running`, no failed units, sessions 2 (tty2) and 3 (manager) only, one /run/user mount, network connected, the timers fired. initconvert memory: 41 processes, 207,860 KiB; initconvertd 23,984 KiB (about the same as day 1). No core dumps since 11-20 (a gnome-shell one from before the week). The update made 5 reloads (12:34:28 to 12:36:21), all `reloaded: 345 units`; no `not applied`, `installing the set failed`, `stopped by the update` or s6-ftrigrd line, and no s6-ftrigrd core. The `unable to chdir to NAME` lines at 12:34:28 cover every service directory (known issue 2's log noise).
+- **Known issue 2 on a real machine:** s6-ftrigrd crashed in 0 of the 10 reloads whose logs were read (day 1: 2, systemd update: 3, 12-23: 5). In the VM upgrade from 0.4.0 it crashed in 16 of 22, so the crash looks tied to that upgrade's database change rather than to everyday reloads. Not shown: the reloads of the four updates whose logs were lost.
+- **Events:** the owner reports nothing else went wrong over the period (suspend, logout, USB, network change, reboot and power off). These rows were not written down one by one.
+- Known and unchanged: s6 boots write no wtmp boot/shutdown records (`last -x`, part ~8770).
+
+**Two findings of the 12-23 update, both fixed here.**
+- **A marked socket "cannot be managed".** The catch-all log had `initconvertd: marked cockpit.socket: Unit cockpit.socket cannot be managed: socket is bound by its service's runner.` and the same for cups.socket. cups and cockpit mark their `.socket` beside their `.service` (`%systemd_postun_with_restart`). gen leaves an Accept=no socket out of the database because its service's runner binds it (gen lib.rs). `check_job` already sends a start of such a socket to its service, but not a try-restart. Their services were marked too, so they did restart; the error line was the only effect. **Change (jobs.rs):** `check_job` sends a `try-restart` of a runner-bound socket to its service as well (without the start's `mark_requested`/snapshot, since the socket is already bound). `enqueue_marked` checks every marked unit first and keeps one job per resulting unit (try-restart wins over reload), then creates the jobs. This also changes a manual `systemctl try-restart NAME.socket`: it restarts the service, whose runner holds the socket; systemd would restart the socket alone, which has no meaning here. Caller (scope rule): systemd-update-helper → `EnqueueMarkedJobs`, Fedora's cups and cockpit units.
+- **dnf's AVC.** `ausearch -m AVC -ts today -i`: 5 denials at 12:31:57, `comm=dnf`, `unconfined_t` → `uinitconverter_notify_t`, `unix_dgram_socket { getattr }`, each on a different socket. That was the start of the owner's `sudo dnf upgrade --refresh`. Inferred, not traced: dnf stats the open files of running processes, which include the runners' notify sockets. On systemd those sockets are init_t's, and unconfined_t may getattr them. **Change (uinitconverter.cil):** `(allow unconfined_t uinitconverter_notify_t (unix_dgram_socket (getattr)))`, nothing more. Caller: dnf.
+
+**Tests.**
+- `cargo fmt --all -- --check` clean; `cargo test --workspace --no-fail-fast` 171 passed, 0 failed; `bash -n` and `shellcheck -S warning` on check.sh clean.
+- Sandbox: new check in "markers": sock.socket and sock.service both marked needs-restart; expects sock.service restarted, `EnqueueMarkedJobs` returning 1 job, and no `marked sock.socket` line in daemon.log. With the fix: 405 passed, 0 failed. With HEAD's jobs.rs (rebuilt): 404 passed, 1 failed ("marked sock.socket logged an error"); the restart and job count passed there too, as on the owner's machine.
+- SELinux rule, by the owner on the booted machine: `sudo semodule -i dist/selinux/uinitconverter.cil` loaded without error; then `sudo dnf check-update` and `sudo dnf upgrade --refresh --assumeno` (which repeats the start of the 12-23 run), each followed by `sudo ausearch -m AVC -ts recent`: `<no matches>` both times. Not run either: `SANDBOX_JOURNAL=no`/`SANDBOX_FDSTORE=no` (untouched parts), the VM tests, and RPMs of this tree on the owner's machine.
+- Docs: the CHANGELOG pair (Unreleased, Fixed), the docs/etc pair's package-update paragraph.
+
+### Current state
+
+The daily-use week passed: no failed units, no crashes, memory steady, s6-ftrigrd crashed in none of 10 real reloads. The two fixes above are committed, not pushed. The owner's machine runs 36ca280 with this tree's SELinux module loaded.
+
+### Next steps
+
+1. Owner: push.
+2. Owner, at the next cups or cockpit update (RPMs of this tree via `packages/build-rpms.sh --test DIR`): no `cannot be managed` line in /run/uncaught-logs/current. The module from the tree is already loaded on the machine (`semodule -i`); the RPMs install the same file.
+3. Known issue 2 upstream (part 264's step 2): a report to skarnet, the owner's decision. The real machine's 0 of 10 is worth putting in it.
+4. A release (0.5.1) with parts 265-270, the owner's decision.

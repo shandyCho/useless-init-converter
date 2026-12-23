@@ -197,6 +197,11 @@
 (roletype system_r uinitconverter_notify_t)
 (allow init_t uinitconverter_notify_t (unix_dgram_socket (create bind getattr setattr getopt setopt read write recvfrom recv_msg ioctl shutdown)))
 (allow domain uinitconverter_notify_t (unix_dgram_socket (sendto)))
+; dnf (as root, unconfined_t) stats every process's open files before a
+; transaction (5 AVCs per run on the owner's machine, work_history part
+; 270). On systemd these sockets are init_t's, which unconfined_t may
+; getattr; the same here, and nothing more.
+(allow unconfined_t uinitconverter_notify_t (unix_dgram_socket (getattr)))
 (type uinitconverter_notify_var_run_t)
 (roletype object_r uinitconverter_notify_var_run_t)
 (typeattributeset file_type (uinitconverter_notify_var_run_t))

@@ -30,6 +30,16 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   not found on the DBus") and the scriptlet printed "Job for
   tuned-ppd.service failed". The marked units now restart in their order, as
   in systemd's transaction, and unrelated ones still side by side.
+- **A marked socket restarts its service.** cups and cockpit mark their
+  `.socket` beside their `.service` at an update; since such a socket is
+  bound by its service's runner, `enqueue-marked` logged "cups.socket cannot
+  be managed: socket is bound by its service's runner". A try-restart of
+  that socket is now a try-restart of its service, once even when both are
+  marked (also `systemctl try-restart NAME.socket`).
+- **No SELinux denial at every dnf run.** dnf, as root, looks at every
+  process's open files, and was denied `getattr` on the runners' notify
+  sockets (5 AVCs per run). The module allows that `getattr`, as
+  `unconfined_t` has it on systemd's own sockets.
 
 ## 0.5.0 (2026-11-13)
 

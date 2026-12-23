@@ -333,6 +333,21 @@ expect_state mk-after.service active/running
 # Started beside mk-slow, it found it not ready and exited (s6-supervise
 # then starts it again, so being up afterwards proves nothing).
 expect_eq "marked restarts in After= order" "$(cat "$R/mk-after.out" 2>/dev/null)" ""
+# A package update marks a socket beside its service (cups.socket and
+# cups.service). The socket is bound by the service's runner, so its
+# try-restart is the service's: one restart, and no "cannot be managed"
+# (work_history part 270).
+expect_state sock.service active/running
+old=$(prop sock.service Service MainPID)
+call SetUnitProperties 'sba(sv)' sock.socket true 1 Markers as 1 +needs-restart
+call SetUnitProperties 'sba(sv)' sock.service true 1 Markers as 1 +needs-restart
+jobs=$($B call $MGR EnqueueMarkedJobs | awk '{print $2}')
+sleep 1.5
+new=$(prop sock.service Service MainPID)
+expect_state sock.service active/running
+[ "$old" != "$new" ] && [ "$new" != 0 ] && ok "marked socket restarted its service ($old -> $new)" || bad "marked sock.socket: $old -> $new"
+expect_eq "one job for the socket and its service" "$jobs" "1"
+grep -q "marked sock.socket" "$W/daemon.log" && bad "marked sock.socket logged an error" || ok "marked socket: no error"
 
 section "errors"
 $B call $MGR StartUnit ss nope.service replace 2>&1 | grep -q "not found" && ok "unknown unit error" || bad "unknown unit error"
