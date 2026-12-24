@@ -13977,3 +13977,22 @@ main is fast-forwarded to the branch with this entry (the owner's word) and is t
 3. Owner: which of the items under "Not done" to do, if any.
 4. Part 273's next steps 2 and 3 (the next kernel update, the next cups or cockpit update).
 5. A release (0.5.1) with parts 265-274, the owner's decision.
+
+## 2026-12-25, part 275: two worker threads on the real machine
+
+Part 274's next step 2. No code change. On the bare-metal machine of part 264 the owner installed the core RPMs of 2d53ebe (0.5.0-1.20261224011235.g2d53ebe; standalone RPMs unchanged, 4cbcb7c) on 2026-12-24 at 02:25, shut down at 02:37 and booted to s6 at 21:24 (kernel 7.3.10, SELinux enforcing).
+
+- **Memory of initconvertd:** RssAnon 4,976 kB and 4 threads, 2 h 56 min after boot (4,964 kB at about 3 minutes), against 10,872 kB and 14 threads about 1.5 h after boot with b904323. About 5.8 MiB less, and it did not grow over the three hours; the load was light, with no package update or reload looked at. All 41 initconvert* processes together: RssAnon 23,316 KiB (22.8 MiB; part 274: 28.4 MiB), summed RSS 196,740 KiB.
+- **This boot:** `running`, no failed units (system or `--user`), no core dumps since 12-24, network connected, sessions 2 (tty2) and 3 (manager) only, one /run/user mount. `ausearch -m AVC -ts boot`: no matches. The catch-all log has no `fatal|fail|error|cannot|unable|timed out` line apart from condition skips and `vtcon`.
+- **The shutdown before it:** both last-shutdown logs are from 02:37, 0 denials. They were not searched for the other lines of the TESTING pair's "Previous shutdown" row.
+
+### Current state
+
+main was pushed up to c69f921 (part 274). The owner's machine runs 2d53ebe, the newest code. Not yet seen on it: kinstall.rs (needs a kernel update) and the marked-socket fix (needs a cups or cockpit update); no tuned update with part 269's fix is recorded either.
+
+### Next steps
+
+1. A release (0.5.1) with parts 265-275, the owner's decision.
+2. Owner: which of part 274's "Not done" memory items to do, if any.
+3. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
+4. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
