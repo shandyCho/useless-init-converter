@@ -99,6 +99,7 @@ pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_unit;
     use std::ffi::CStr;
 
     /// Runs the subset of eBPF these programs use. Pointers are tagged: the
@@ -408,20 +409,6 @@ mod tests {
         );
         assert_eq!(parse_access("rw"), Some(ACC_READ | ACC_WRITE));
         assert_eq!(parse_access("rx"), None);
-    }
-
-    fn test_unit(text: &str) -> Unit {
-        let mut file = crate::unit::UnitFile::default();
-        file.parse_str(text);
-        Unit {
-            id: "t.service".into(),
-            names: vec!["t.service".into()],
-            fragment: None,
-            dropins: Vec::new(),
-            load_state: crate::loader::LoadState::Loaded,
-            load_error: None,
-            file,
-        }
     }
 
     #[test]

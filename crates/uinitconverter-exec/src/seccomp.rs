@@ -428,20 +428,7 @@ mod tests {
 #[cfg(test)]
 mod load_tests {
     use super::*;
-
-    fn test_unit(text: &str) -> Unit {
-        let mut file = crate::unit::UnitFile::default();
-        file.parse_str(text);
-        Unit {
-            id: "t.service".into(),
-            names: vec!["t.service".into()],
-            fragment: None,
-            dropins: Vec::new(),
-            load_state: crate::loader::LoadState::Loaded,
-            load_error: None,
-            file,
-        }
-    }
+    use crate::test_unit;
 
     /// Load a deny list in a child and check that the syscall gets EPERM.
     #[test]

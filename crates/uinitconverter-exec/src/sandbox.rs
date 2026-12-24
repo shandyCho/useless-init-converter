@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::loader::Unit;
+#[cfg(test)]
+use crate::test_unit;
 use crate::util::errno;
 
 mod caps;
@@ -479,20 +481,5 @@ mod tests {
         assert!(!sandbox("[Service]\nPrivateNetwork=yes\nPrivateMounts=no\n").needed());
         assert!(!sandbox("[Service]\nPrivateNetwork=no\n").needed());
         assert!(sandbox("[Service]\nPrivateMounts=yes\n").needed());
-    }
-}
-
-#[cfg(test)]
-fn test_unit(text: &str) -> Unit {
-    let mut file = crate::unit::UnitFile::default();
-    file.parse_str(text);
-    Unit {
-        id: "t.service".into(),
-        names: vec!["t.service".into()],
-        fragment: None,
-        dropins: Vec::new(),
-        load_state: crate::loader::LoadState::Loaded,
-        load_error: None,
-        file,
     }
 }
