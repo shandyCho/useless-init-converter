@@ -5,7 +5,7 @@
 //! state directory (MAIN_PID while ExecStart= runs). From those the daemon
 //! lists them, reports their state and stops them.
 
-use super::s6::Status;
+use super::status::Status;
 use super::*;
 use crate::acceptspec;
 

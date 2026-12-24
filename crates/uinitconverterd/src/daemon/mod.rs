@@ -7,6 +7,7 @@
 
 mod accept;
 mod access;
+mod beside;
 mod caller;
 mod dispatch;
 mod dynamic;
@@ -20,6 +21,8 @@ mod props;
 mod relations;
 mod s6;
 mod scopes;
+mod startstop;
+mod status;
 mod transient;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
