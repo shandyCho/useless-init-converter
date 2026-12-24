@@ -13996,3 +13996,43 @@ main was pushed up to c69f921 (part 274). The owner's machine runs 2d53ebe, the 
 2. Owner: which of part 274's "Not done" memory items to do, if any.
 3. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
 4. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 276: the large files split into modules (branch refactor-modules)
+
+The owner, before the 0.5.1 release: "I want refactoring codes modulize". Done on the branch `refactor-modules` (from 14ef1c3), one commit per crate, as parts 80 and 271. No change in behaviour intended. main is unchanged.
+
+**Method.** Whole functions, types and methods were moved by a throwaway script; no body was edited. A moved private item became `pub(super)` only where another module uses it. New modules start with `use super::*`, as in part 80; the ones beside daemon/s6.rs have their own imports. `git blame` on the new files points to this branch; `git blame -C -C` finds the older commits.
+
+| Commit | File (lines before -> after) | New modules |
+|---|---|---|
+| 0b93a00 | exec sandbox.rs (1405 -> 498), bpf.rs (1189 -> 568, mostly tests), seccomp.rs (1182 -> 627) | sandbox/: mounts, private, caps, userns; bpf/: asm, device, firewall, kernel; seccomp/: restrictions, libseccomp |
+| b9b4370 | gen lib.rs (1485 -> 477), s6.rs (1121 -> 452) | keys, plan, report; s6/: source, set, live |
+| 9fe127c | exec | one `test_unit()` for the tests instead of three copies |
+| 64da00b | base util.rs (755 -> 80) | util/: supervise, users, names, quote, process, syslog (still used as `util::NAME`) |
+| ed2dd4a | runner.rs (1063 -> 595) | runner/: finish, oneshot, control |
+| 0a5a402 | initconvert early.rs (894 -> 184), initramfs.rs (977 -> 52) | early/: mounts, devices, settings, zram; initramfs/: build, image |
+| cc21af8 | daemon s6.rs (1592 -> 401), props.rs (1280 -> 395) | status, startstop, beside; props/: unit, service, types |
+| 718921b | docs/etc pair | the source layout |
+
+**Left as they are:** the functions part 271 left (the D-Bus dispatchers, `plan()`, `sandbox::apply`) moved or stayed whole. prop_order.rs (986 lines) is one table. daemon/mod.rs, config.rs, jobs.rs, fdstore.rs and init.rs (780 to 900 lines) each have one subject. The standalone projects were not touched.
+
+**Checks:**
+- Code lines of all crates before and after compared as multisets, ignoring visibility, imports and module headers: the differences are signatures rewrapped by rustfmt, the new `impl`/`mod tests` wrappers and the `test_unit` copies. The plain `pub` items are the same 493.
+- `initconvert-gen plan` on this machine's units, built from 14ef1c3 and from the branch: byte-identical, 1152 lines.
+- `cargo fmt --all -- --check` clean, no build warnings; `cargo test --workspace` 173 passed, 0 failed; standalone fdstore 10, journal-relay 7, linkwatch 7, notify 10, 0 failed.
+- Sandbox with SANDBOX_S6NET_BIN: 405/0, `SANDBOX_JOURNAL=no` 412/0, `SANDBOX_FDSTORE=no` 393/0, 3 skips each: part 274's numbers. The three ran at the same time, each in its own user and PID namespace with its own XDG_RUNTIME_DIR (check.sh finds processes by name).
+- `tests/initramfs.sh` 20/0. `tests/confine-vm.sh` 115/0, with the note below.
+- VM, RPMs 0.5.0-1.20261225004703.g718921b: `tests/vm-s6-boot.sh default` 41/0 on the first s6 boot and 41/0 after a reboot; `upgrade` (from 0.4.0) 10/0, 10/0 and 41/0. No AVC denials; mcelog.service the only failed unit; s6-ftrigrd died once in the upgrade's reload (known issue).
+- Not run: `tests/bpf-root.sh` (needs sudo), a kernel package's install (kinstall.rs, not changed here), and the real machine.
+
+**confine-vm.sh and a wrapped `rm`.** Its first runs failed 3 checks of udevd's fallback, the same on 14ef1c3. The script copies the `rm` that is first in PATH into the image; in a Claude Code session that is its rm-guard, a shell script, which did not remove the unit file in there. With /usr/bin/rm in the image: 115/0 on both. The script in the tree is unchanged; run it from a normal shell, or make it take /usr/bin/rm.
+
+### Current state
+
+main: 14ef1c3 (part 275), to push. `refactor-modules`: the eight commits above and this entry, not merged. The owner's machine runs 2d53ebe; its RPMs are kept in `~/uinitconverter-vm/rpmbuild/core-2d53ebe`, and `core/rpms` has 718921b's.
+
+### Next steps
+
+1. Owner: the branch's RPMs on the real machine (`sudo dnf upgrade ~/uinitconverter-vm/rpmbuild/core/rpms/*.rpm`, `sudo initconvert init --yes`, a reboot) and the day's check; then merge the branch.
+2. The 0.5.1 release with parts 265-276. The release notes say that only an AMD machine was tested, Intel (x86_64) should work, and reports are welcome (no Intel machine here).
+3. As part 275, steps 2-4.
