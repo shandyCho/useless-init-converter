@@ -756,7 +756,8 @@ crates/                    the core (one Cargo workspace)
     unit.rs                unit file parser, word splitting, time spans
     loader.rs              search path, aliases, templates, drop-ins, specifiers
     config.rs, envfile.rs  uinitconverter.conf, EnvironmentFile= format
-    util.rs                small helpers (glob matching, ...)
+    util.rs                small helpers (glob matching, ...); util/: supervise.rs (s6-supervise's
+                           files), users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: the programs run from other packages
     automask.rs            cleans up what the removed AUTO_MASK= left behind
     state.rs               per-unit state files (RUN_DIR/units/<unit>/)
@@ -770,19 +771,26 @@ crates/                    the core (one Cargo workspace)
     genout.rs              the lines initconvert-gen prints and the daemon reads (reload's result, plan's report)
   uinitconverter-install/        enable/disable/mask/preset, unit file state
   uinitconverter-exec/           how a service process is set up:
-    sandbox.rs             namespaces, mounts and capabilities
-    seccomp.rs             SystemCallFilter= and the other seccomp-based settings (libseccomp)
-    bpf.rs                 DevicePolicy=/DeviceAllow= and IPAddressDeny=/IPAddressAllow= (cgroup eBPF)
+    sandbox.rs             namespaces and mounts, in systemd's order; sandbox/: mounts.rs,
+                           private.rs (/dev, /sys, loopback), caps.rs, userns.rs
+    seccomp.rs             SystemCallFilter=; seccomp/: restrictions.rs (the other
+                           seccomp-based settings), libseccomp.rs
+    bpf.rs                 DevicePolicy=/DeviceAllow= and IPAddressDeny=/IPAddressAllow= (cgroup eBPF);
+                           bpf/: asm.rs, device.rs, firewall.rs, kernel.rs (bpf(2))
     cgroup.rs              systemd-compatible cgroup layout and resource control
     selinux.rs, pam.rs     labels and access checks (libselinux), PAMName= (libpam), both via dlopen
     socket.rs              socket units (sd_listen_fds)
     execcmd.rs, conditions.rs   Exec*= command lines, Condition*/Assert*
   uinitconverter-client/         small D-Bus client for the daemon
   uinitconverter-version/        the build's version for --version (RPM version-release or git commit)
-  uinitconverter-gen/            plan → s6-rc source, compile, s6-rc-update, report (tool initconvert-gen)
+  uinitconverter-gen/            plan → s6-rc source, compile, s6-rc-update, report (tool initconvert-gen):
+                           plan.rs, keys.rs (the settings translated), report.rs;
+                           s6.rs with s6/: source.rs (the store), set.rs (repository and
+                           set), live.rs (the running system during a reload)
   uinitconverter-runner/         exec environment, readiness, restart policy (tool initconvert-runner)
-    runner.rs              the Runner type and the run, finish, up and down commands
-    runner/                exec.rs, environment.rs, stdio.rs, sockets.rs, forking.rs,
+    runner.rs              the Runner type and the run command
+    runner/                finish.rs, oneshot.rs (up, down), control.rs (stop, reload), exec.rs,
+                           environment.rs, stdio.rs, sockets.rs, forking.rs,
                            notify.rs (readiness helpers), status.rs (exit results),
                            connection.rs (Accept=yes: accept and connection)
     supervisor.rs          what the runner asks of s6-supervise
@@ -793,13 +801,17 @@ crates/                    the core (one Cargo workspace)
                            SELinux access checks (access.rs) (tool initconvertd)
     daemon/mod.rs          the Daemon type, unit loading, the main loop
     daemon/                dispatch.rs, manager.rs (Manager methods), jobs.rs,
+                           s6.rs (s6's tools), status.rs (unit states), startstop.rs,
+                           beside.rs (starts beside a running s6-rc change),
+                           props.rs with props/: unit.rs, service.rs, types.rs,
                            scopes.rs (StartTransientUnit), accept.rs (Accept=yes
                            connection instances), caller.rs, errors.rs, ...
   uinitconverter/                the initconvert command, which runs the right tool, and `initconvert init`;
                                  the boot's own steps (rule 6): early.rs (early boot), svc.rs (the
                                  hand-written s6 services' start), rc.rs (stage 2, shutdown,
                                  init-selinux), kinstall.rs (the kernel-install plugin),
-                                 initramfs.rs (the s6 initramfs and its steps)
+                                 initramfs.rs (the s6 initramfs); early/: mounts.rs, devices.rs,
+                                 settings.rs, zram.rs; initramfs/: build.rs, image.rs (its steps)
 standalone/                separate projects, each with its own README and spec
   uinitconverter-fdstore/        file descriptor store server
   uinitconverter-journal-relay/  journald's client sockets to syslog (JOURNAL=no)

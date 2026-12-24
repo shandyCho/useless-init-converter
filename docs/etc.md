@@ -655,7 +655,8 @@ crates/                    본체 (Cargo 작업공간 하나)
     unit.rs                유닛 파일 파서, 단어 분리, 시간 간격
     loader.rs              검색 경로, 별칭, 템플릿, 드롭인, 지정자
     config.rs, envfile.rs  uinitconverter.conf, EnvironmentFile= 형식
-    util.rs                작은 도우미(glob 일치 등)
+    util.rs                작은 도우미(glob 일치 등). util/: supervise.rs(s6-supervise의 파일),
+                           users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: 다른 패키지에서 실행하는 프로그램
     automask.rs            제거된 AUTO_MASK=가 남긴 것을 정리
     state.rs               유닛별 상태 파일(RUN_DIR/units/<유닛>/)
@@ -669,19 +670,26 @@ crates/                    본체 (Cargo 작업공간 하나)
     genout.rs              initconvert-gen이 출력하고 데몬이 읽는 줄(reload 결과, plan 보고서)
   uinitconverter-install/        enable/disable/mask/preset, 유닛 파일 상태
   uinitconverter-exec/           서비스 프로세스를 준비하는 부분:
-    sandbox.rs             네임스페이스, 마운트, capability
-    seccomp.rs             SystemCallFilter=와 나머지 seccomp 기반 설정(libseccomp)
-    bpf.rs                 DevicePolicy=/DeviceAllow=, IPAddressDeny=/IPAddressAllow=(cgroup eBPF)
+    sandbox.rs             네임스페이스와 마운트(systemd의 순서대로). sandbox/: mounts.rs,
+                           private.rs(/dev, /sys, loopback), caps.rs, userns.rs
+    seccomp.rs             SystemCallFilter=. seccomp/: restrictions.rs(나머지 seccomp 기반
+                           설정), libseccomp.rs
+    bpf.rs                 DevicePolicy=/DeviceAllow=, IPAddressDeny=/IPAddressAllow=(cgroup eBPF).
+                           bpf/: asm.rs, device.rs, firewall.rs, kernel.rs(bpf(2))
     cgroup.rs              systemd 호환 cgroup 구조와 자원 제어
     selinux.rs, pam.rs     레이블과 접근 검사(libselinux), PAMName=(libpam), 둘 다 dlopen으로
     socket.rs              소켓 유닛(sd_listen_fds)
     execcmd.rs, conditions.rs   Exec*= 명령줄, Condition*/Assert*
   uinitconverter-client/         데몬용 작은 D-Bus 클라이언트
   uinitconverter-version/        --version이 보여 주는 빌드 버전(RPM 버전-릴리스 또는 git 커밋)
-  uinitconverter-gen/            계획 → s6-rc 소스, 컴파일, s6-rc-update, 보고서 (도구 initconvert-gen)
+  uinitconverter-gen/            계획 → s6-rc 소스, 컴파일, s6-rc-update, 보고서 (도구 initconvert-gen):
+                           plan.rs, keys.rs(변환하는 설정), report.rs,
+                           s6.rs와 s6/: source.rs(스토어), set.rs(저장소와 세트),
+                           live.rs(reload 중의 실행 중인 시스템)
   uinitconverter-runner/         실행 환경, 준비 완료 신호, 재시작 정책 (도구 initconvert-runner)
-    runner.rs              Runner 타입과 run, finish, up, down 명령
-    runner/                exec.rs, environment.rs, stdio.rs, sockets.rs, forking.rs,
+    runner.rs              Runner 타입과 run 명령
+    runner/                finish.rs, oneshot.rs(up, down), control.rs(정지, reload), exec.rs,
+                           environment.rs, stdio.rs, sockets.rs, forking.rs,
                            notify.rs(준비 완료 도우미), status.rs(종료 결과),
                            connection.rs(Accept=yes: accept와 connection)
     supervisor.rs          러너가 s6-supervise에 묻는 것
@@ -692,12 +700,17 @@ crates/                    본체 (Cargo 작업공간 하나)
                            SELinux 접근 검사(access.rs) (도구 initconvertd)
     daemon/mod.rs          Daemon 타입, 유닛 불러오기, 메인 루프
     daemon/                dispatch.rs, manager.rs(Manager 메서드), jobs.rs,
+                           s6.rs(s6 도구 호출), status.rs(유닛 상태), startstop.rs,
+                           beside.rs(실행 중인 s6-rc change와 나란히 하는 시작),
+                           props.rs와 props/: unit.rs, service.rs, types.rs,
                            scopes.rs(StartTransientUnit), accept.rs(Accept=yes
                            연결 인스턴스), caller.rs, errors.rs, ...
   uinitconverter/                알맞은 도구를 실행하는 initconvert 명령과 `initconvert init`.
                                  부팅 자체의 단계(규칙 6): early.rs(초기 부팅), svc.rs(직접 작성한
                                  s6 서비스의 시작), rc.rs(2단계, 종료, init-selinux),
-                                 kinstall.rs(kernel-install 플러그인), initramfs.rs(s6 initramfs와 그 단계)
+                                 kinstall.rs(kernel-install 플러그인), initramfs.rs(s6 initramfs).
+                                 early/: mounts.rs, devices.rs, settings.rs, zram.rs,
+                                 initramfs/: build.rs, image.rs(그 단계)
 standalone/                별도 프로젝트. 각각 README와 spec이 있습니다
   uinitconverter-fdstore/        파일 디스크립터 저장소 서버
   uinitconverter-journal-relay/  journald 클라이언트 소켓을 syslog로 전달(JOURNAL=no)
