@@ -1,0 +1,230 @@
+//! s6-supervise's files: the lock, the status file and the control fifo.
+
+use super::*;
+
+/// Whether another process holds a lock on `path`, as skalibs' fd_islocked()
+/// asks (s6-rc's change lock, s6-supervise's supervise/lock). skalibs locks
+/// with fcntl(); F_GETLK only looks.
+pub fn lock_held(path: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(f) = fs::File::open(path) else {
+        return false;
+    };
+    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+    fl.l_type = libc::F_RDLCK as libc::c_short;
+    fl.l_whence = libc::SEEK_SET as libc::c_short;
+    let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETLK, &mut fl) };
+    r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short
+}
+
+/// A service's state as s6-supervise records it in `DIR/supervise/status`
+/// (s6's s6_svstatus_t: two TAI64N stamps, the pid as 8 bytes big-endian
+/// at 24, the wait status at 32, flags at 34: 2 finishing, 4 want up,
+/// 8 ready), read as s6-svstat reads it, without starting a process (a
+/// shutdown started ~100 s6-svstat a second, work_history part 186).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SvStatus {
+    /// s6-svstat's `up`: a pid, not finishing.
+    pub up: bool,
+    pub wanted_up: bool,
+    /// s6-svstat's `ready`: a pid and the ready flag.
+    pub ready: bool,
+    pub pid: u32,
+    /// Down with its finish script done: not up and the ready flag set
+    /// again, what `s6-svc -wD` (s6_svlisten_loop) waits for.
+    pub down_done: bool,
+    /// The first TAI64N (bytes 0-12): when the state last changed. Only
+    /// compared with an earlier read, to tell that s6-supervise acted.
+    pub stamp: [u8; 12],
+}
+
+pub const S6_SVSTATUS_SIZE: usize = 35;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvRead {
+    /// No s6-supervise holds DIR/supervise/lock (s6-svstat fails then).
+    NotSupervised,
+    Status(SvStatus),
+    /// A status file of another size (another s6 version): ask s6-svstat.
+    Unknown,
+}
+
+pub fn svstatus(dir: &Path) -> SvRead {
+    if !lock_held(&dir.join("supervise/lock")) {
+        return SvRead::NotSupervised;
+    }
+    match fs::read(dir.join("supervise/status")) {
+        Ok(b) if b.len() == S6_SVSTATUS_SIZE => SvRead::Status(svstatus_unpack(&b)),
+        _ => SvRead::Unknown,
+    }
+}
+
+pub fn svstatus_unpack(b: &[u8]) -> SvStatus {
+    let pid = u64::from_be_bytes(b[24..32].try_into().unwrap());
+    let flags = b[34];
+    let pid = u32::try_from(pid).unwrap_or(0);
+    let up = pid != 0 && flags & 2 == 0;
+    SvStatus {
+        up,
+        wanted_up: flags & 4 != 0,
+        ready: pid != 0 && flags & 8 != 0,
+        pid,
+        down_done: !up && flags & 8 != 0,
+        stamp: b[0..12].try_into().unwrap(),
+    }
+}
+
+/// What writing to an s6 control FIFO (`supervise/control`,
+/// `.s6-svscan/control`) did, as s6's s6_svc_write reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CtlWrite {
+    Written,
+    /// No one reads it: its s6-supervise or s6-svscan isn't running.
+    NoReader,
+    /// No FIFO there.
+    Missing,
+    Failed,
+}
+
+/// Write `cmd` to an s6 control FIFO, as s6-svc and s6-svscanctl do
+/// (open without blocking, then a blocking write), without starting them.
+pub fn s6_control(fifo: &Path, cmd: &[u8]) -> CtlWrite {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(fifo);
+    let mut f = match f {
+        Ok(f) => f,
+        Err(e) => {
+            return match e.raw_os_error() {
+                Some(libc::ENXIO) => CtlWrite::NoReader,
+                Some(libc::ENOENT | libc::ENOTDIR | libc::EISDIR) => CtlWrite::Missing,
+                _ => CtlWrite::Failed,
+            }
+        }
+    };
+    use std::os::fd::AsRawFd;
+    let fd = f.as_raw_fd();
+    unsafe {
+        let fl = libc::fcntl(fd, libc::F_GETFL);
+        if fl < 0 || libc::fcntl(fd, libc::F_SETFL, fl & !libc::O_NONBLOCK) < 0 {
+            return CtlWrite::Failed;
+        }
+    }
+    match f.write_all(cmd) {
+        Ok(()) => CtlWrite::Written,
+        Err(_) => CtlWrite::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pack(pid: u64, flags: u8) -> Vec<u8> {
+        let mut b = vec![0u8; S6_SVSTATUS_SIZE];
+        b[24..32].copy_from_slice(&pid.to_be_bytes());
+        b[34] = flags;
+        b
+    }
+
+    #[test]
+    fn svstatus_unpack_matches_s6_svstat() {
+        // up, want up, ready
+        assert_eq!(
+            svstatus_unpack(&pack(1234, 4 | 8)),
+            SvStatus {
+                up: true,
+                wanted_up: true,
+                ready: true,
+                pid: 1234,
+                down_done: false,
+                stamp: [0; 12],
+            }
+        );
+        // The stamp is the first 12 bytes, as s6 writes it.
+        let mut b = pack(0, 0);
+        b[..12].copy_from_slice(&[0x40, 0, 0, 0, 0x6a, 0x1b, 0x2c, 0x3d, 0, 1, 2, 3]);
+        assert_eq!(
+            svstatus_unpack(&b).stamp,
+            [0x40, 0, 0, 0, 0x6a, 0x1b, 0x2c, 0x3d, 0, 1, 2, 3]
+        );
+        // finishing: not up (s6-svstat's isup), still a pid, not done
+        let s = svstatus_unpack(&pack(99, 2));
+        assert!(!s.up && !s.wanted_up && !s.ready && !s.down_done);
+        // finish done: down, ready flag set again
+        assert!(svstatus_unpack(&pack(0, 8)).down_done);
+        // down, want up (a restart pending)
+        let s = svstatus_unpack(&pack(0, 4 | 8));
+        assert!(!s.up && s.wanted_up && !s.ready && s.pid == 0);
+    }
+
+    #[test]
+    fn s6_control_reports_as_s6_svc_write() {
+        let d = std::env::temp_dir().join(format!("s6ctl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let fifo = d.join("control");
+        assert_eq!(s6_control(&fifo, b"d"), CtlWrite::Missing);
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert_eq!(s6_control(&fifo, b"d"), CtlWrite::NoReader);
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut r = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        assert_eq!(s6_control(&fifo, b"an"), CtlWrite::Written);
+        let mut got = String::new();
+        r.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "an");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn svstatus_without_supervisor_or_with_another_format() {
+        let d = std::env::temp_dir().join(format!("svstatus-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("supervise")).unwrap();
+        fs::write(d.join("supervise/status"), pack(1, 4)).unwrap();
+        // No one holds the lock.
+        assert_eq!(svstatus(&d), SvRead::NotSupervised);
+        // Hold it as s6-supervise does (a write lock on supervise/lock).
+        let f = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(d.join("supervise/lock"))
+            .unwrap();
+        use std::os::fd::AsRawFd;
+        let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+        fl.l_type = libc::F_WRLCK as libc::c_short;
+        fl.l_whence = libc::SEEK_SET as libc::c_short;
+        assert_eq!(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLK, &fl) }, 0);
+        // The lock must be held by another process for F_GETLK to see it.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let r = match svstatus(&d) {
+                SvRead::Status(s) if s.up && s.wanted_up && s.pid == 1 => {
+                    fs::write(d.join("supervise/status"), [0u8; 20]).unwrap();
+                    if svstatus(&d) == SvRead::Unknown {
+                        0
+                    } else {
+                        2
+                    }
+                }
+                _ => 1,
+            };
+            unsafe { libc::_exit(r) };
+        }
+        let mut st = 0;
+        unsafe { libc::waitpid(pid, &mut st, 0) };
+        assert_eq!(libc::WEXITSTATUS(st), 0);
+        let _ = fs::remove_dir_all(&d);
+    }
+}
