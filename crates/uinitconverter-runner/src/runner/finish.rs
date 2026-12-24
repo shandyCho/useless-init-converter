@@ -1,0 +1,234 @@
+//! The `finish` command: how the service ended, its cleanup and Restart=.
+
+use super::*;
+
+impl Runner {
+    /// longrun `finish` script: cleanup and Restart= policy.
+    pub fn cmd_finish(self, exit_code: i32, signum: i32) -> i32 {
+        let stopped = !supervisor::wanted_up();
+        // Stopped: an on-demand service waits for activity again next time.
+        if stopped {
+            self.st.clear(keys::ACTIVATED);
+        }
+        if self.st.has(keys::SOCKET_WAIT) {
+            // Ended while waiting for its sockets: the service wasn't running.
+            let requested_restart = self.st.has(keys::RESTART_REQUESTED);
+            self.st.clear(keys::RESTART_REQUESTED);
+            if stopped || requested_restart {
+                self.st.clear(keys::SOCKET_WAIT);
+            }
+            if stopped {
+                for s in self.socket_units() {
+                    socket::remove_paths(&s);
+                }
+            }
+            return 0;
+        }
+        let status = if exit_code == 256 || exit_code < 0 && signum > 0 {
+            Status::Killed(signum)
+        } else {
+            Status::Exited(exit_code)
+        };
+        self.st.stamp(keys::EXEC_MAIN_EXIT);
+        let (code, val) = match status {
+            Status::Exited(c) => (1, c),
+            Status::Killed(s) => (2, s),
+        };
+        self.st.set(keys::EXEC_MAIN_CODE, &code.to_string());
+        self.st.set(keys::EXEC_MAIN_STATUS, &val.to_string());
+        self.st.stamp(keys::ACTIVE_EXIT);
+
+        let requested_restart = self.st.has(keys::RESTART_REQUESTED);
+        self.st.clear(keys::RESTART_REQUESTED);
+        let stopping = stopped || requested_restart;
+        let kill_signal = self
+            .unit
+            .get("Service", "KillSignal")
+            .and_then(|s| util::signal_number(&s))
+            .unwrap_or(libc::SIGTERM);
+        let clean_exit =
+            self.is_clean(status) || (stopping && status == Status::Killed(kill_signal));
+        let mut result = if clean_exit {
+            result::SUCCESS
+        } else {
+            match status {
+                Status::Killed(_) => result::SIGNAL,
+                Status::Exited(_) => result::EXIT_CODE,
+            }
+        }
+        .to_string();
+        if let Some(r) = self.st.get(keys::RESULT) {
+            if r != result::SUCCESS && !stopping {
+                result = r;
+            }
+        }
+        // A start timeout or failed ExecStartPost= ends in our own SIGTERM,
+        // which on its own would count as clean.
+        let clean = clean_exit && result == result::SUCCESS;
+
+        self.cleanup(&result, status, stopping);
+        // After the leftovers are gone, as systemd's service_enter_dead():
+        // nobody holds the tty when it is hung up and deallocated.
+        self.tty_finish(status);
+
+        if stopping {
+            self.st.set(keys::RESULT, &result);
+            if !requested_restart {
+                self.st.stamp(keys::INACTIVE_ENTER);
+            }
+            return 0;
+        }
+        if self.st.has(keys::ASSERT_FAILED) {
+            self.st.set(keys::RESULT, result::EXIT_CODE);
+            return 125;
+        }
+
+        let restart_mode = self
+            .unit
+            .get("Service", "Restart")
+            .unwrap_or_else(|| "no".into());
+        let mut restart = match restart_mode.as_str() {
+            "always" => true,
+            "on-success" => clean,
+            "on-failure" => !clean,
+            "on-abnormal" | "on-watchdog" => {
+                result == result::TIMEOUT || matches!(status, Status::Killed(_)) && !clean_exit
+            }
+            "on-abort" => matches!(status, Status::Killed(_)) && !clean_exit,
+            _ => false,
+        };
+        if status_in(
+            &self.unit.get_words("Service", "RestartPreventExitStatus"),
+            status,
+        ) {
+            restart = false;
+        }
+        if status_in(
+            &self.unit.get_words("Service", "RestartForceExitStatus"),
+            status,
+        ) {
+            restart = true;
+        }
+
+        if restart {
+            let interval = self
+                .unit
+                .get("Unit", "StartLimitIntervalSec")
+                .and_then(|v| crate::unit::parse_timespan_usec(&v, 1_000_000))
+                .unwrap_or(10_000_000);
+            let burst: usize = self
+                .unit
+                .get("Unit", "StartLimitBurst")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5);
+            // s6-supervise keeps the record (its death tally): more than
+            // StartLimitBurst= deaths within the interval, this one
+            // included, and the service is given up. `systemctl
+            // reset-failed` clears the tally (s6-svdt-clear).
+            let limited = interval > 0 && burst > 0;
+            let deaths = if limited {
+                crate::supervisor::recent_deaths(interval).unwrap_or(0)
+            } else {
+                0
+            };
+            if limited && deaths > burst {
+                log(self.id(), "start request repeated too quickly, giving up");
+                self.st.set(keys::RESULT, result::START_LIMIT_HIT);
+                self.st.stamp(keys::INACTIVE_ENTER);
+                self.on_result(false);
+                return 125;
+            }
+            let n = self.st.get_u64(keys::NRESTARTS) + 1;
+            self.st.set(keys::NRESTARTS, &n.to_string());
+            self.st.set(keys::RESULT, &result);
+            let delay = self
+                .unit
+                .get("Service", "RestartSec")
+                .and_then(|v| crate::unit::parse_timespan_usec(&v, 1_000_000))
+                .unwrap_or(100_000);
+            // s6-supervise already waits ~1s between restarts.
+            if delay > 1_000_000 {
+                std::thread::sleep(std::time::Duration::from_micros(delay - 1_000_000));
+            }
+            return 0;
+        }
+        self.st.set(keys::RESULT, &result);
+        self.st.stamp(keys::INACTIVE_ENTER);
+        self.on_result(result == result::SUCCESS);
+        if result == result::SUCCESS && self.has_held_sockets() {
+            // Stay up for s6: the next run waits for socket activity.
+            self.st.set(keys::SOCKET_WAIT, "1");
+            return 0;
+        }
+        125
+    }
+
+    pub(super) fn is_clean(&self, status: Status) -> bool {
+        if status_in(&self.unit.get_words("Service", "SuccessExitStatus"), status) {
+            return true;
+        }
+        match status {
+            Status::Exited(0) => true,
+            Status::Killed(s) => {
+                [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGPIPE].contains(&s)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn cleanup(&self, result: &str, status: Status, stopping: bool) {
+        let (code, st) = match status {
+            Status::Exited(c) => ("exited", c.to_string()),
+            Status::Killed(s) => ("killed", util::signal_name(s)),
+        };
+        let env = [
+            ("SERVICE_RESULT".to_string(), result.to_string()),
+            ("EXIT_CODE".to_string(), code.to_string()),
+            ("EXIT_STATUS".to_string(), st),
+        ];
+        // KillMode=control-group / mixed: leftover processes go too, before
+        // ExecStopPost= and again after it (systemd's stop-sigterm,
+        // stop-post and final-sigterm states).
+        let mode = self
+            .unit
+            .get("Service", "KillMode")
+            .unwrap_or_else(|| "control-group".into());
+        let kill_leftovers = || {
+            if mode != "control-group" && mode != "mixed" {
+                return;
+            }
+            let Some(dir) = self.cgroup_dir() else { return };
+            let me = std::process::id();
+            if cgroup::kill_all(&dir, libc::SIGTERM, me) > 0 {
+                // Helpers left behind (ibus-daemon's, gvfsd's) usually exit
+                // within milliseconds; a first look after a full 100 ms
+                // made such a finish take 0.1 s instead of ~10 ms.
+                let limit = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let mut step = std::time::Duration::from_millis(5);
+                while !util::cgroup_pids(&dir).is_empty() && std::time::Instant::now() < limit {
+                    std::thread::sleep(step);
+                    step = (step * 2).min(std::time::Duration::from_millis(100));
+                }
+                if self.unit.get_bool("Service", "SendSIGKILL", true) {
+                    cgroup::kill_all(&dir, libc::SIGKILL, me);
+                }
+            }
+        };
+        kill_leftovers();
+        let _ = self.run_list("ExecStopPost", &env);
+        kill_leftovers();
+        if let Some(sock) = self.st.get(keys::NOTIFY_SOCKET) {
+            let _ = fs::remove_file(sock);
+            self.st.clear(keys::NOTIFY_SOCKET);
+        }
+        // Listening sockets stay in the daemon's fd store across restarts;
+        // only a real stop removes their paths (RemoveOnStop=).
+        if stopping {
+            for s in self.socket_units() {
+                socket::remove_paths(&s);
+            }
+        }
+        self.remove_runtime_dirs();
+        let _ = fs::remove_dir_all(self.st.dir.join("private"));
+    }
+}

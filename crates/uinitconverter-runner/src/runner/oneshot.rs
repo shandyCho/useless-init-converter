@@ -1,0 +1,146 @@
+//! The `up` and `down` commands: Type=oneshot services and mount units.
+
+use super::*;
+
+impl Runner {
+    /// .mount/.swap: mount(8) or swapon(8), with the usual state bookkeeping.
+    fn mount_job(&self, up: bool) -> i32 {
+        use crate::mountunit;
+        let code = match (self.unit.utype(), up) {
+            ("mount", true) => mountunit::mount_up(&self.unit),
+            ("mount", false) => mountunit::mount_down(&self.unit),
+            ("swap", true) => mountunit::swap_up(&self.unit),
+            _ => mountunit::swap_down(&self.unit),
+        };
+        if up {
+            self.st.stamp(keys::INACTIVE_EXIT);
+            self.st.set(
+                keys::RESULT,
+                if code == 0 {
+                    result::SUCCESS
+                } else {
+                    result::EXIT_CODE
+                },
+            );
+            self.st.set(keys::EXEC_MAIN_STATUS, &code.to_string());
+            if code == 0 {
+                self.st.stamp(keys::ACTIVE_ENTER);
+            } else {
+                self.st.stamp(keys::INACTIVE_ENTER);
+            }
+        } else {
+            self.st.stamp(keys::ACTIVE_EXIT);
+            self.st.stamp(keys::INACTIVE_ENTER);
+        }
+        code
+    }
+
+    /// oneshot `up` script.
+    pub fn cmd_up(mut self) -> i32 {
+        // Every outcome is reported to s6-rc as success: a failing oneshot
+        // must not block units that only want it. The result is recorded and
+        // dependents with Requires= check it (see failed_requirement()).
+        if let Some(dep) = self.failed_requirement() {
+            log(
+                self.id(),
+                &format!("not starting: required unit {dep} failed"),
+            );
+            self.st.set(keys::DEPENDENCY_FAILED, &dep);
+            return 0;
+        }
+        if matches!(self.unit.utype(), "mount" | "swap") {
+            match conditions::evaluate(&self.unit) {
+                ev if !ev.conditions_ok => {
+                    self.st
+                        .set(keys::CONDITION_FAILED, &ev.failure.unwrap_or_default());
+                    return 0;
+                }
+                _ => self.st.clear(keys::CONDITION_FAILED),
+            }
+            let code = self.mount_job(true);
+            if code != 0 {
+                self.on_result(false);
+            }
+            return 0;
+        }
+        self.enter_cgroup();
+        if let Err(e) = self.prepare_start() {
+            log(self.id(), &e);
+            self.st.set(keys::RESULT, result::RESOURCES);
+            self.st.stamp(keys::INACTIVE_ENTER);
+            return 0;
+        }
+        match self.check_conditions() {
+            Ok(true) => {}
+            Ok(false) => {
+                log(self.id(), "condition check failed, skipped");
+                self.st.set(keys::RESULT, result::SUCCESS);
+                return 0;
+            }
+            Err(e) => {
+                log(self.id(), &e);
+                self.st.set(keys::RESULT, result::EXIT_CODE);
+                self.st.stamp(keys::INACTIVE_ENTER);
+                self.on_result(false);
+                return 0;
+            }
+        }
+        self.st.set(keys::RESULT, result::RUNNING);
+        self.st.stamp(keys::EXEC_MAIN_START);
+        self.deadline
+            .set(self.start_timeout().map(|t| std::time::Instant::now() + t));
+        let mut failed: Option<Status> = None;
+        for key in ["ExecStartPre", "ExecStart", "ExecStartPost"] {
+            if let Err(st) = self.run_list(key, &[]) {
+                failed = Some(st);
+                break;
+            }
+        }
+        self.deadline.set(None);
+        self.st.stamp(keys::EXEC_MAIN_EXIT);
+        if let Some(st) = failed {
+            let (code, val) = match st {
+                Status::Exited(c) => (1, c),
+                Status::Killed(s) => (2, s),
+            };
+            let result = if self.timed_out.get() {
+                "timeout"
+            } else {
+                result_for(st)
+            };
+            self.st.set(keys::EXEC_MAIN_CODE, &code.to_string());
+            self.st.set(keys::EXEC_MAIN_STATUS, &val.to_string());
+            self.st.set(keys::RESULT, result);
+            self.cleanup(result, st, true);
+            self.st.stamp(keys::INACTIVE_ENTER);
+            self.on_result(false);
+            return 0;
+        }
+        self.st.set(keys::EXEC_MAIN_CODE, "1");
+        self.st.set(keys::EXEC_MAIN_STATUS, "0");
+        self.st.set(keys::RESULT, result::SUCCESS);
+        self.st.stamp(keys::ACTIVE_ENTER);
+        if !self.unit.get_bool("Service", "RemainAfterExit", false) {
+            // systemd stops a oneshot right after it finished.
+            let _ = self.run_list("ExecStop", &[]);
+            self.cleanup(result::SUCCESS, Status::Exited(0), true);
+            self.st.stamp(keys::INACTIVE_ENTER);
+        }
+        self.on_result(true);
+        0
+    }
+
+    /// oneshot `down` script.
+    pub fn cmd_down(self) -> i32 {
+        if matches!(self.unit.utype(), "mount" | "swap") {
+            return self.mount_job(false);
+        }
+        if self.unit.get_bool("Service", "RemainAfterExit", false) {
+            let _ = self.run_list("ExecStop", &[]);
+            self.cleanup(result::SUCCESS, Status::Exited(0), true);
+        }
+        self.st.stamp(keys::ACTIVE_EXIT);
+        self.st.stamp(keys::INACTIVE_ENTER);
+        0
+    }
+}
