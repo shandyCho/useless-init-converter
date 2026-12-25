@@ -14150,3 +14150,36 @@ Docs: the TESTING pair, CLAUDE.md.
 3. Before the next release: `update` with the other modes, on that release's RPMs.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270). `update` now checks the same in the VM.
+
+## 2026-12-25, part 281: the new services' logger pipes after s6-ftrigrd's crash, fixed
+
+Part 280's next step 1, the owner's word. `vm-update-checks` was fast-forwarded into main first (a621023). Fix: 6fa104f, branch `fix-new-logger-pipes`, fast-forwarded into main with this entry (the owner's word, once the tests passed).
+
+- **gen (s6/live.rs, `repair_pipes`):** after "unable to manage new service directories", beside `relink_supervised` and before the retry, gen does the step s6-rc-update skipped. It compares s6rc-fdholder's `data/autofilled` with `s6-fdholder-list`, and has s6-rc's own `s6-rc-fdholder-filler` make the missing loggers' pipes (through `s6-ipcclient`, as s6rc-fdholder's run script does; the filler's path is read from that script). Rule 1: no fd-holder client of ours. Only the missing ones: the others' pipes are in use.
+- **Pipes of removed loggers go too** (`s6-fdholder-delete`). s6-rc-update skipped that as well, and a leftover would make a later update that adds the service again fail to store its pipe (s6-fdholderd: EBUSY) and restart s6rc-fdholder, whose new pipes the running services don't have. From reading the sources; not seen.
+- **SELinux:** `(allow systemd_coredump_t init_t (process (getrlimit)))`. Caller: systemd-coredump on a crashed s6-ftrigrd.
+- `initconvert-gen reload --direct` run by hand from a shell makes such pipes as unconfined_t instead of init_t; not tested. initconvertd's reloads, which every other command uses, run in init_t.
+
+**Tests:**
+- Unit: `pipe_repairs_new_and_leftover` (new, half a pair, removed, a quoted backslash, other ids). `cargo fmt` clean, workspace 174 passed, 0 failed.
+- Sandbox, section "a failed linking" (JOURNAL=no): a TOOLS= wrapper of s6-rc-set-install leaves what the crash leaves. With the old gen 6 checks fail as in the VM (0 pipes, the start stays `activating`); with the fix all pass. Suites with SANDBOX_S6NET_BIN: 405/0, `SANDBOX_JOURNAL=no` 419/0, `SANDBOX_FDSTORE=no` 393/0.
+- vm-s6-boot.sh `update`: each transaction now has a unit that is new in it and must start and log; the getrlimit denial counts again.
+- VM, RPMs 0.5.1-1.20261225184118.g6fa104f, 0 failed in all: `update` twice (121 each), `rollback` 108, `upgrade` from 0.5.1 61, `default` 89. The published 0.5.1 passed `update` too (121): s6-ftrigrd didn't crash in that run, so `update` finds the bug only when it does.
+- Real crashes in a reload with a new service, on the fix: two (the second `update`; the first of 33 reloads in a hand-run loop). Both times gen made the pipe, the service started and logged, and there was no denial. The loop's other 65 reloads in two VMs had no crash.
+- Not run: `old-config`, vm-user-manager.sh, and this build on the real machine.
+
+Docs: CHANGELOG pair (Unreleased), the docs/etc pair's known problems, the TESTING pair.
+
+A mistake on the way: a copy of `target/` (6.7 GB) in the scratchpad filled /tmp, a tmpfs; removed. Copies of the build directory belong on /home.
+
+### Current state
+
+main has parts 279-281, to push. 0.5.1 is published without this fix. The owner's machine runs the 0.5.1 RPMs; `core/rpms` has 6fa104f's.
+
+### Next steps
+
+1. Owner: push main.
+2. Owner: whether to release 0.5.2 with this fix. Before it: the RPMs of 6fa104f on the real machine.
+3. Before the next release: `update` with the other modes, on that release's RPMs.
+4. Owner: which of part 274's "Not done" memory items to do, if any.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
