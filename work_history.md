@@ -14318,3 +14318,31 @@ As in part 285, except that the owner's machine runs 6bc759d's RPMs, core and st
 4. Part 283's two display bugs.
 5. Owner: which of part 274's "Not done" memory items to do, if any.
 6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 287: a 25 s shutdown on the real machine, fixed
+
+Part 286's next step 1: the owner rebooted at 21:57, the first shutdown of 6bc759d's daemon on the machine of part 264. Commit 06e4ea1 on `hardening-052`.
+
+- **The boot after it** (checked 5 minutes after boot): `running`, no failed units (system or `--user`), no core dumps, no AVC denials, sessions 2 and 3 only, network connected, the live s6-rc lock 0600, initconvertd RssAnon 4,892 kB and 4 threads. Catch-all log: 22 condition skips, nothing else.
+- **The "Previous shutdown" row failed on the time:** no denials, none of its error lines, no `took` line, but 26.4 s from the reboot request to the last service. NetworkManager's stop took 25.4 s of it.
+- **Cause** (NetworkManager's log): `dispatcher: (10) failed (after 25.020 sec): Could not activate remote peer 'org.freedesktop.nm_dispatcher': unit failed`. The call was made at 21:57:55.917; initconvertd, with nothing of its own to stop, had left its bus loop at 55.912. ebcebda (2026-10-21) keeps the daemon answering only while it still stops units, and s6-rc has no order between it and the services that use the bus.
+- **Not new in 0.5.2:** in a sandbox, de6a541's daemon and this one both exit about 2 ms after SIGTERM (three runs each). In the 20 earlier shutdowns in /var/log/messages, NetworkManager's stop took at most 0.52 s, so the race was rarely lost. 0.5.1 has it too.
+- **Fix, with s6-rc's own prune (rule 1):** `rc.shutdown` runs `s6-rc -u -p change uinitconverterd`, which stops all that the daemon doesn't need, then `s6-rc -Da change`. Both share the 180 s, the second gets at least 10. The first is left out when the daemon isn't up in s6-rc, so that nothing is started. `initconvert rc stop-services [--live DIR]` is that step on its own. Not chosen: a dependency of the bus's users on the daemon (a stop of the daemon would then stop them all).
+- **New checks:** sandbox, a tree of its own with a client slow to stop (fails with the old single step); vm-s6-boot.sh's shutdown check wants NetworkManager down before the daemon's stop begins.
+
+**Tests:** cargo 179/0. Sandbox with SANDBOX_S6NET_BIN 452/0, `SANDBOX_JOURNAL=no` 466/0, `SANDBOX_FDSTORE=no` 440/0, 3 skips each. VM with 06e4ea1's core RPMs (0.5.1-1.20261225221443) and 6bc759d's standalone ones, all 0 failed: `default`, `stuck`, `upgrade` from 0.5.1, `rollback`, `update`, `old-config`, and vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. The checked shutdowns took 5 s. The VM has no Wi-Fi, so it shows the order but not NetworkManager's call. Standalone tests not run: untouched. Not run: this build on the real machine.
+
+**Running tests side by side:** sandbox suites need an `XDG_RUNTIME_DIR` each (the runtime directory is `$XDG_RUNTIME_DIR/sdc-test`) and a PID namespace each (`unshare -U --map-current-user -p -f --mount-proc`): some checks look for supervisors by name and find the other suites'. VM runs need a directory each (links to base.qcow2 and the key) and must not start at the same moment: they pick the same VNC port.
+
+### Current state
+
+`hardening-052` has everything for 0.5.2 and is still not to be pushed before the release. The owner's machine runs 6bc759d's RPMs. 06e4ea1's core RPMs are in `~/uinitconverter-vm/rpmbuild/core/rpms`; the standalone RPMs didn't change.
+
+### Next steps
+
+1. Owner: install 06e4ea1's core RPMs, `initconvert init --yes`, reboot (that shutdown already runs the new code: rc.shutdown runs the installed initconvert), then the "Previous shutdown" row.
+2. The 0.5.2 release from `hardening-052` (docs/PACKAGEBUILD pair, section 2); main is fast-forwarded and pushed together with it. notes.md must be out of the tree.
+3. After the release: part 285's details here and in the changelog.
+4. Part 283's two display bugs.
+5. Owner: which of part 274's "Not done" memory items to do, if any.
+6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
