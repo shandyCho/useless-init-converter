@@ -14036,3 +14036,25 @@ main: 14ef1c3 (part 275), to push. `refactor-modules`: the eight commits above a
 1. Owner: the branch's RPMs on the real machine (`sudo dnf upgrade ~/uinitconverter-vm/rpmbuild/core/rpms/*.rpm`, `sudo initconvert init --yes`, a reboot) and the day's check; then merge the branch.
 2. The 0.5.1 release with parts 265-276. The release notes say that only an AMD machine was tested, Intel (x86_64) should work, and reports are welcome (no Intel machine here).
 3. As part 275, steps 2-4.
+
+## 2026-12-25, part 277: refactor-modules on the real machine, merged
+
+Part 276's next step 1. No code change. On the bare-metal machine of part 264 the owner installed the core RPMs of 718921b (0.5.0-1.20261225004703.g718921b; standalone RPMs unchanged, 4cbcb7c) at 16:17, ran `sudo initconvert init --yes` and rebooted at 16:20 from the s6 boot.
+
+- **This boot** (kernel 7.3.10, SELinux enforcing, checked within 4 minutes of boot): `running`, no failed units (system or `--user`), no core dumps today, network connected, sessions 2 (tty2) and 3 (manager) only, one /run/user mount. `ausearch -m AVC -ts boot`: no matches.
+- **Memory:** initconvertd RssAnon 5,152 kB and 4 threads at 3 minutes (part 275: 4,964 kB at about 3 minutes, 4 threads). All 41 initconvert* processes together: RssAnon 23,196 KiB, summed RSS 193,264 KiB (part 275: 23,316 and 196,740, about 3 hours after boot).
+- **The shutdown before it** ran 2d53ebe's services and the new `initconvert` (rc.shutdown executes the installed one): both last-shutdown logs are from 16:20, 0 denials, and none of `unable to rename`, `Failed to activate`, `stopping ... took`, `still not down`.
+- **Catch-all log:** the last 20 lines matching `fatal|failed|abnormally`, without `vtcon`, are all condition skips. The output was cut at 20 lines; earlier matches were not looked at.
+- Not covered: a longer uptime, a live reload with this build on this machine, a kernel update (kinstall.rs).
+
+### Current state
+
+`refactor-modules` is tested in the VM (part 276) and on the real machine, and main is fast-forwarded to it with this entry (the owner's word). main is to push, from 14ef1c3 (part 275) on. The owner's machine runs 718921b, the newest code.
+
+### Next steps
+
+1. Owner: push main.
+2. The 0.5.1 release with parts 265-277. The release notes say that only an AMD machine was tested, Intel (x86_64) should work, and reports are welcome (part 276).
+3. Owner: which of part 274's "Not done" memory items to do, if any.
+4. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
+5. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
