@@ -46,6 +46,16 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   it now checks when a unit's state files or s6-rc's state change (inotify),
   while something is pending, and every 5 seconds at the latest.
 
+### Security
+- **A security review of all the code, with fixes for what it found** (the core
+  and the standalone tools). Updating to 0.5.2 is recommended. Details follow
+  after the release.
+- Libraries: rustix 1.1.7 (RUSTSEC-2026-0486; the affected functions aren't
+  used).
+- What changes: s6-rc's lock files are now readable by root only, so an
+  ordinary user needs `sudo` for `s6-rc -a list` (`systemctl` is unchanged).
+  Unit names follow systemd's rule (ASCII, at most 255 characters).
+
 ## 0.5.1 (2026-12-25)
 
 Changes since 0.5.0: fixes for package updates on a running s6 boot, found in
