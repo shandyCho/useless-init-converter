@@ -14058,3 +14058,37 @@ Part 276's next step 1. No code change. On the bare-metal machine of part 264 th
 3. Owner: which of part 274's "Not done" memory items to do, if any.
 4. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
 5. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 278: release 0.5.1 built
+
+The owner asked to prepare 0.5.1, then to commit and build it if all tests pass (docs/PACKAGEBUILD pair, section 2). On branch release-0.5.1, fast-forwarded onto main.
+
+- **b96763e, "Release 0.5.1":** version 0.5.1 (Cargo.toml, Cargo.lock), README pair `VERSION=0.5.1`, CHANGELOG pair (`Unreleased` became `0.5.1 (2026-12-25)`, one line added for the module split), release notes pair `packages/release-notes/0.5.1*.md` (only an AMD machine was tested, Intel should work, reports are welcome; the second known issue as corrected in part 268), a `%changelog` entry in the six specs. The TESTING pair and 0.5.0's notes pointed to the CHANGELOG's Unreleased section: now to 0.5.1. Standalone tools unchanged since 0.5.0: linkwatch 0.3.0, the others 0.2.0.
+- **`tests/vm-s6-boot.sh upgrade` starts from 0.5.0 by default** (`DIR/rpmbuild/core-0.5.0`), as part 244 decided for the release before. It now installs the old release's `uinitconverter-devices` when there is one (0.5.0 requires it) and expects it from 0.5.0 on; `OLD_RPMS=DIR/rpmbuild/core-0.4.0` still upgrades from 0.4.0. TESTING pair, CLAUDE.md. 0.5.1's core RPMs are kept in `core-0.5.1` for the next release, and 718921b's, which the owner's machine runs, in `core-718921b`.
+- **skarnet.org:** the nine pinned versions are still the newest there (checked today).
+
+**Tests on the release tree** (before the commit; the same files):
+- `cargo fmt --all -- --check` clean; `cargo test --workspace` 173 passed, 0 failed; standalone fdstore 10, journal-relay 7, linkwatch 7, notify 10, 0 failed. `bash -n` and `shellcheck -S warning` on vm-s6-boot.sh clean.
+- Sandbox with SANDBOX_S6NET_BIN: 405/0, `SANDBOX_JOURNAL=no` 412/0, `SANDBOX_FDSTORE=no` 393/0, 3 skips each (need root or a writable cgroup).
+- VM, RPMs 0.5.1-1.20261225163538.gf675012.dirty: `default` 41/0 and 41/0; `upgrade` from 0.5.0 10/0, 10/0, 41/0; from 0.4.0 the same; `rollback` 41, 5, 7, 41, 4, 10, 0 failed; `old-config` 41/0; `BOOT=s6 vm-user-manager.sh` session 20+2, lifecycle 70, confined 7, 0 failed. No s6-ftrigrd crash in the logs of either upgrade; mcelog.service the only failed system unit.
+- The VM runs went two at a time, the second lane in a directory of its own (symlinks, as in part 272). Both lanes started in the same second and chose the same VNC port, so `default`'s first try ended before the VM booted; the figures are its second try. Start the lanes a few seconds apart.
+- Not run: `tests/bpf-root.sh` (needs sudo), a kernel package's install, and the release RPMs themselves on any machine (the owner's runs 718921b: the same code apart from the version).
+
+**Build:** `packages/github-release.sh` on b96763e, exit 0, about 15 minutes, `%check` ran in each rpmbuild. ~/uinitconverter-release/assets: 10 RPMs (core 0.5.1-1.20261225164928.gb96763e.fc45: uinitconverter, uinitconverterd, -devices, -gen, -runner, -timers; the four standalone tools) and SHA256SUMS, `sha256sum -c` 10 OK. The script refuses a tree with untracked files and the owner's `notes.md` is one, so it ran from a temporary `git worktree` of the commit.
+
+Publish line: `gh release create v0.5.1 -R shandyCho/useless-init-converter --target b96763e8cefd59ed9138c9736f05d5d7920090ff --title "uinitconverter 0.5.1" --notes-file ~/uinitconverter-release/NOTES.md ~/uinitconverter-release/assets/*`.
+
+### Current state
+
+0.5.1 is built, not published: main (up to this entry) is not pushed; no credentials here. The owner's machine runs 718921b.
+
+### Next steps
+
+1. Owner: push main, then the publish line above.
+2. Three checks for the VM tests, after the release (the owner's word, 2026-12-25). Each covers something only a real boot shows:
+   - **A real package update on the s6 boot:** `dnf reinstall tuned tuned-ppd cups` in the VM, then no failed units, no AVC denials, no `cannot be managed` and no `Job for ... failed`. The `upgrade` mode updates only our own RPMs; parts 269-270's bugs came from real updates.
+   - **A kernel update:** install a kernel package on the s6 boot, check that the new kernel's default entry is the s6 one, and boot it. kinstall.rs has unit tests only.
+   - **The previous shutdown:** after `default`'s reboot from s6, the TESTING pair's "Previous shutdown" row on `/var/log/uinitconverter/last-shutdown-*.log`, which is checked by hand today.
+3. Owner: which of part 274's "Not done" memory items to do, if any.
+4. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
+5. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
