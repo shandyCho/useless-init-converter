@@ -181,6 +181,11 @@
 ; /run/systemd/coredumpd. The policy has create on the socket file but nothing
 ; on the directory, as Fedora's boot uses systemd-coredump.socket instead.
 (allow systemd_coredump_t systemd_coredump_var_run_t (dir (getattr search open read write add_name remove_name)))
+; Over that socket it asks for the crashed process's core limit itself (on
+; Fedora's boot the kernel passes it, core_pattern's %c). The policy has no
+; rule for a process of init_t: s6-ftrigrd, which sometimes crashes during a
+; reload. The core was saved, with a denial each time.
+(allow systemd_coredump_t init_t (process (getrlimit)))
 
 ; The runner's notify sockets (NOTIFY_SOCKET, /run/uinitconverter/notify/*).
 ; A user manager runs in the user's domain (user@UID: unconfined_t, user_t,

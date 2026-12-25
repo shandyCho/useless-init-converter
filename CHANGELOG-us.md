@@ -5,6 +5,22 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+`work_history.md`, parts 280-.
+
+### Fixed
+- **A newly installed service could hang at its start.** When s6 2.15.1.1's
+  s6-ftrigrd crashes during a reload, s6-rc-update ends before it makes the
+  new services' logger pipes in s6rc-fdholder, and gen's retry didn't make them
+  either: with `JOURNAL=no`, `systemctl start` of a service that was new in
+  that reload never returned. gen now makes the missing pipes with s6-rc's own
+  s6-rc-fdholder-filler, and removes those of services that are gone. Running
+  services were not affected.
+- **No SELinux denial when s6-ftrigrd crashes:** systemd-coredump asks for the
+  crashed process's core limit (`getrlimit`), which the module now allows for
+  `init_t`. The core was saved before, too.
+
 ## 0.5.1 (2026-12-25)
 
 Changes since 0.5.0: fixes for package updates on a running s6 boot, found in

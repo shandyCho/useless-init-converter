@@ -134,7 +134,8 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
   shutdowns, which is too few to call it fixed. One of those shutdowns had
   gnome-shell hang for 5 s until it was aborted (0 of 61 under systemd), cause
   unknown. `s6-ftrigrd` can crash during a reload that adds services, which is
-  upstream behaviour: the reload retries and recovers, and a core file is left. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
+  upstream behaviour: the reload retries and recovers (the new services' logger
+  pipes included), and a core file is left. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
   are readable by root and the `wheel` group.
 - **More to maintain:** about 29,000 lines of Rust, much of it running as
   root, plus the skarnet packages you have to build yourself.

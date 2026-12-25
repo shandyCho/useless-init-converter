@@ -139,6 +139,94 @@ pub(super) fn relink_supervised(live: &Path) {
     }
 }
 
+/// What s6rc-fdholder's pipes lack or have too many of: the loggers in
+/// AUTOFILLED (s6rc-fdholder's data/autofilled, a name per line) without
+/// their pair of pipes, and the ids in LIST (s6-fdholder-list's output) of
+/// loggers the database doesn't have, or of half a pair. Other ids are not
+/// s6-rc's pipes and stay.
+pub(super) fn pipe_repairs(autofilled: &str, list: &str) -> (Vec<String>, Vec<String>) {
+    // s6-fdholder-list quotes: a backslash (unit names' \x2d) is doubled.
+    let held: BTreeSet<String> = list.lines().map(|l| l.replace("\\\\", "\\")).collect();
+    let id = |end: char, name: &str| format!("pipe:s6rc-{end}-{name}");
+    let (whole, missing): (Vec<&str>, Vec<&str>) = autofilled
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .partition(|n| held.contains(&id('r', n)) && held.contains(&id('w', n)));
+    let keep: BTreeSet<String> = whole
+        .iter()
+        .flat_map(|n| [id('r', n), id('w', n)])
+        .collect();
+    let extra = held
+        .iter()
+        .filter(|h| h.starts_with("pipe:s6rc-r-") || h.starts_with("pipe:s6rc-w-"))
+        .filter(|h| !keep.contains(*h))
+        .cloned()
+        .collect();
+    (missing.into_iter().map(str::to_string).collect(), extra)
+}
+
+/// The step s6-rc-update skipped when its linking failed: after its switch
+/// to the new database it links the service directories, and only then
+/// makes the new loggers' pipes in s6rc-fdholder and drops the removed
+/// ones'. The retry finds the live state on the new database already and
+/// changes no pipe, so a new service's logger never got its pipe, and a
+/// start of the service waited for it without end; a removed logger's pipe
+/// would make a later update that adds it again restart s6rc-fdholder.
+/// s6-rc's own s6-rc-fdholder-filler makes the pipes, as in
+/// s6rc-fdholder's run script, for the missing loggers only: the others'
+/// pipes are in use.
+pub(super) fn repair_pipes(live: &Path) -> Result<(), String> {
+    const TIMEOUT_MS: &str = "10000";
+    let dir = live.join("servicedirs/s6rc-fdholder");
+    // No such file: a database without loggers.
+    let Ok(autofilled) = fs::read_to_string(dir.join("data/autofilled")) else {
+        return Ok(());
+    };
+    let socket = dir.join("s");
+    let list = run(Command::new(tools::path("s6-fdholder-list"))
+        .args(["-t", TIMEOUT_MS])
+        .arg(&socket))?;
+    let (missing, extra) = pipe_repairs(&autofilled, &list);
+    for id in &extra {
+        run(Command::new(tools::path("s6-fdholder-delete"))
+            .args(["-t", TIMEOUT_MS])
+            .arg(&socket)
+            .arg(id))?;
+        eprintln!("uinitconverter: removed s6rc-fdholder's leftover {id}");
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // Not in PATH: where s6rc-fdholder's own run script has it.
+    let script = dir.join("run");
+    let filler = fs::read_to_string(&script)
+        .map_err(|e| format!("{}: {e}", script.display()))?
+        .split_whitespace()
+        .find(|w| w.ends_with("/s6-rc-fdholder-filler"))
+        .map(str::to_string)
+        .ok_or_else(|| format!("{}: no s6-rc-fdholder-filler", script.display()))?;
+    let mut child = Command::new(tools::path("s6-ipcclient"))
+        .args(["-l0", "--"])
+        .arg(&socket)
+        .args([&filler, "-t", TIMEOUT_MS])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("s6-ipcclient: {e}"))?;
+    let names = missing.join("\n") + "\n";
+    let sent = std::io::Write::write_all(&mut child.stdin.take().unwrap(), names.as_bytes());
+    let status = child.wait().map_err(|e| format!("s6-ipcclient: {e}"))?;
+    sent.map_err(|e| format!("{filler}: {e}"))?;
+    if !status.success() {
+        return Err(format!("{filler}: {status}"));
+    }
+    eprintln!(
+        "uinitconverter: made the logger pipes the failed update left out: {}",
+        missing.join(" ")
+    );
+    Ok(())
+}
+
 /// After an update of the live database: wait until every live service
 /// directory has its supervisor. s6-rc-update returns while s6-svscan may
 /// still be replacing supervisors; a start in that window sends its

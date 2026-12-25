@@ -276,7 +276,7 @@ tester의 자동 로그인 세션(자기 유닛 안의 gnome-shell, 세션 타�
 | `old-config` | 모든 패키지, `uinitconverter.conf`에 `USER_MANAGER=s6`과 `USER_FALLBACK_ON=`을 남김(0.3.0의 s6 사용자 매니저가 쓰던 것): 무시됨 |
 | `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.0`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음). `OLD_RPMS=DIR/rpmbuild/core-0.3.0`(`uinitconverter-user` 포함, `initconvert-user-setup on`)이면 `uinitconverter-user`와 드롭인 제거도 확인 |
 | `rollback` | 확인 뒤 `rbtest.service`를 켜고 `daemon-reload` 한 번(두 번째 데이터베이스). `uinitconverter.db=previous`로 부팅하면 첫 번째 데이터베이스(그 인덱스, `rbtest` 없음, 확인 항목), 옵션 없이 부팅하면 두 번째 |
-| `update` | s6 부팅에서 Fedora 자체의 업데이트: tuned, tuned-ppd, cups를 업그레이드한 뒤 다시 설치(reinstall). 매번 셋 모두 재시작되어 다시 활성화되어야 하고, `Job for ... failed`, `cannot be managed`, 보류된 reload, 새로 실패한 유닛, s6rc-fdholder에 빠진 로거 파이프, AVC 거부가 없어야 합니다(죽은 s6-ftrigrd에 대한 systemd-coredump의 `getrlimit` 거부는 보여 주기만 하고 세지 않습니다). 이어서 새 커널: 재부팅 전에 기본 항목이 새 커널의 s6 항목이고 s6 initramfs가 있어야 하며, 재부팅 뒤에는 그 커널이 실행되고 그 종료의 로그와 확인 항목이 통과해야 합니다. 기본 이미지에 이미 최신 커널이 있으면 커널 부분은 `SKIP`을 출력합니다. 네트워크 필요(Fedora 업데이트) |
+| `update` | s6 부팅에서 Fedora 자체의 업데이트: tuned, tuned-ppd, cups를 업그레이드한 뒤 다시 설치(reinstall). 매번 셋 모두 재시작되어 다시 활성화되어야 하고, `Job for ... failed`, `cannot be managed`, 보류된 reload, 새로 실패한 유닛, s6rc-fdholder에 빠진 로거 파이프, AVC 거부가 없어야 하고, 그 트랜잭션에서 새로 생긴 서비스가 시작되어 로그를 남겨야 합니다. 이어서 새 커널: 재부팅 전에 기본 항목이 새 커널의 s6 항목이고 s6 initramfs가 있어야 하며, 재부팅 뒤에는 그 커널이 실행되고 그 종료의 로그와 확인 항목이 통과해야 합니다. 기본 이미지에 이미 최신 커널이 있으면 커널 부분은 `SKIP`을 출력합니다. 네트워크 필요(Fedora 업데이트) |
 
 RPM을 빨리 다시 빌드하려면 `packages/build-rpms.sh --test DIR`(packages README 참고)과 `CORE_RPMS=DIR/rpms`.
 콘솔은 `~/uinitconverter-vm/s6boot-MODE-serial.log`에, 화면은 `s6boot-MODE.png`에 남습니다.
@@ -605,7 +605,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 
 알려진 문제: 실행 중인 서비스를 재시작하게 될 리로드는 다음 부팅까지 보류되고, 그때까지 새
 데이터베이스에만 있는 유닛은 시작할 수 없습니다; s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에 가끔
-크래시하고, gen이 서비스를 다시 연결하고 재시도합니다. 크래시의 비용은 로그 한 줄과 코어 파일이고,
+크래시하고, gen이 서비스를 다시 연결하고 새 서비스의 로거 파이프를 만든 뒤 재시도합니다. 크래시의 비용은 로그 한 줄과 코어 파일이고,
 멈추는 서비스는 없습니다. 0.5.0 릴리스 노트는 그 때문에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
 있다고 하지만, 틀렸습니다(CHANGELOG: 0.5.1). hostnamed와 localed 같은 주문형 D-Bus 서비스는
 유휴 상태에서 스스로 종료하고, 관찰된 것은 그것입니다. 크래시가 실제 머신에서 얼마나 자주 일어나는지가

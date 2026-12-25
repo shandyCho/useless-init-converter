@@ -5,6 +5,21 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+`work_history.md` 280부부터.
+
+### 수정
+- **새로 설치한 서비스의 시작이 멈출 수 있었습니다.** 재적재 중에 s6 2.15.1.1의
+  s6-ftrigrd가 죽으면 s6-rc-update가 s6rc-fdholder에 새 서비스의 로거 파이프를 만들기
+  전에 끝나고, gen의 재시도도 만들지 않았습니다. 그래서 `JOURNAL=no`일 때 그 재적재에서
+  새로 생긴 서비스의 `systemctl start`가 끝나지 않았습니다. 이제 gen이 s6-rc 자신의
+  s6-rc-fdholder-filler로 빠진 파이프를 만들고, 없어진 서비스의 파이프는 지웁니다.
+  실행 중인 서비스는 영향을 받지 않았습니다.
+- **s6-ftrigrd가 죽을 때 나던 SELinux 거부가 없습니다:** systemd-coredump가 죽은
+  프로세스의 코어 제한을 묻는데(`getrlimit`), 이제 모듈이 `init_t`에 대해 허용합니다.
+  코어는 전에도 저장되었습니다.
+
 ## 0.5.1 (2026-12-25)
 
 0.5.0 이후의 변경: 3주 동안 매일 쓰면서 찾은, 실행 중인 s6 부팅에서의 패키지

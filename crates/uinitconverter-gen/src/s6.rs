@@ -171,7 +171,7 @@ fn commit_and_install(
             // No retry to repair what the last attempt left: the running
             // services must not stay without their links.
             if e.contains("manage new service directories") {
-                relink_supervised(&cfg.live_dir);
+                finish_linking(&cfg.live_dir);
             }
             return Err(match first {
                 Some(f) if f != e => format!("{}\n(last attempt: {})", f.trim(), e.trim()),
@@ -188,7 +188,7 @@ fn commit_and_install(
         if linking {
             // No rescan here: it would kill the supervisors whose links the
             // failed update removed (see relink_supervised).
-            relink_supervised(&cfg.live_dir);
+            finish_linking(&cfg.live_dir);
         } else if let Ok(scan) = fs::canonicalize(cfg.live_dir.join("scandir")) {
             let _ = Command::new(tools::path("s6-svscanctl"))
                 .arg("-an")
@@ -216,6 +216,15 @@ fn commit_and_install(
             }
             None => install(&[]),
         };
+    }
+}
+
+/// After s6-rc-update's failed linking: the running services' links back,
+/// and the pipes it would have changed next.
+fn finish_linking(live: &Path) {
+    relink_supervised(live);
+    if let Err(e) = repair_pipes(live) {
+        eprintln!("uinitconverter: s6rc-fdholder's pipes after the failed update: {e}");
     }
 }
 
@@ -403,6 +412,30 @@ mod tests {
                    s6-rc-update: info: successfully switched to new database\n";
         assert_eq!(update_stops(out), ["colord.service", "colord.service.log"]);
         assert!(update_stops("s6-rc-update: info: computing state adjustments\n").is_empty());
+    }
+
+    /// The new loggers get pipes, the removed ones' and half a pair go,
+    /// what is whole or not s6-rc's stays.
+    #[test]
+    fn pipe_repairs_new_and_leftover() {
+        let list = "pipe:s6rc-r-kept.service.log\npipe:s6rc-w-kept.service.log\n\
+                    pipe:s6rc-r-a\\\\x2db.service.log\npipe:s6rc-w-a\\\\x2db.service.log\n\
+                    pipe:s6rc-w-half.service.log\n\
+                    pipe:s6rc-r-gone.service.log\npipe:s6rc-w-gone.service.log\n\
+                    pipe:s6-rc-r/s6-svscan-log\nunix:/run/x\n";
+        let autofilled =
+            "kept.service.log\na\\x2db.service.log\nhalf.service.log\nnew.service.log\n";
+        let (missing, extra) = pipe_repairs(autofilled, list);
+        assert_eq!(missing, ["half.service.log", "new.service.log"]);
+        assert_eq!(
+            extra,
+            [
+                "pipe:s6rc-r-gone.service.log",
+                "pipe:s6rc-w-gone.service.log",
+                "pipe:s6rc-w-half.service.log"
+            ]
+        );
+        assert_eq!(pipe_repairs("", ""), (vec![], vec![]));
     }
 
     /// After s6-rc-update's failed linking, only directories that still

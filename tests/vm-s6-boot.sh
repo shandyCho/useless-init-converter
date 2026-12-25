@@ -580,16 +580,13 @@ bad() { fail=$((fail + 1)); echo "FAIL $*"; }
 until_ok() { local t=0; until eval "$1"; do t=$((t + 1)); [ $t -ge "$2" ] && return 1; sleep 1; done; }
 # The whole boot's catch-all log, its rotated files first.
 caught() { cat /run/uncaught-logs/@* /run/uncaught-logs/current 2>/dev/null; }
-# Known: systemd-coredump asks for the limits of a crashed init_t process
-# (s6-ftrigrd, known issue 2); its core is saved all the same.
-known='getrlimit.*scontext=[^ ]*:systemd_coredump_t:.*tcontext=[^ ]*:init_t:'
-all_denials() { ausearch -m avc -ts boot --input-logs </dev/null 2>/dev/null | grep denied; }
-denials() { all_denials | grep -vE "$known"; }
+denials() { ausearch -m avc -ts boot --input-logs </dev/null 2>/dev/null | grep denied; }
 # Logger pipes s6rc-fdholder should hold and doesn't: a service that needs
 # one can't start. s6-rc-update makes a new service's pipes last, so a crash
-# of s6-ftrigrd in it leaves them out, and gen's retry doesn't make them.
+# of s6-ftrigrd in it leaves them out, and gen makes them (repair_pipes).
+# s6-fdholder-list doubles a backslash.
 missing_pipes() {
-    comm -23 <(sed 's/^/pipe:s6rc-r-/' /run/s6-rc/servicedirs/s6rc-fdholder/data/autofilled | sort) \
+    comm -23 <(sed 's/\\/\\\\/g; s/^/pipe:s6rc-r-/' /run/s6-rc/servicedirs/s6rc-fdholder/data/autofilled | sort) \
         <(s6-fdholder-list /run/service/s6rc-fdholder/s | sort)
 }
 failed_units() { systemctl --failed --no-legend --no-pager --plain 2>/dev/null | awk '{print $1}' | sort; }
@@ -598,8 +595,12 @@ pid_of() { systemctl show -p MainPID --value "$1"; }
 # after any package transaction.
 out=/root/vmtest-dnf.log
 transaction() {
-    local label=$1 n0 a0 f0 r t0 x since
+    local label=$1 n0 a0 f0 r t0 x since new=vmtest-new-$1.service
     shift
+    # A service that is new in the transaction's first reload, as a newly
+    # installed package's: its start hung when s6-ftrigrd had crashed in
+    # that reload (work_history part 280).
+    printf '[Service]\nExecStart=/bin/sh -c "echo new and running; exec sleep infinity"\n' >"/etc/systemd/system/$new"
     echo "== $label: dnf $*"
     n0=$(caught | wc -l) a0=$(denials | wc -l) f0=$(failed_units) t0=$(date +%s)
     # The base image's metadata cache can be stale: refreshed and once more.
@@ -615,8 +616,11 @@ transaction() {
     [ -z "$x" ] && ok "$label: the reloads applied live, every marked unit was managed" || bad "$label: $(echo "$x" | head -5 | cut -c1-300 | tr '\n' ' ')"
     x=$(missing_pipes | tr '\n' ' ')
     [ -z "$x" ] && ok "$label: every logger's pipe is there" || bad "$label: s6rc-fdholder lacks: $x"
+    timeout 30 systemctl start "$new"; r=$?
+    [ $r = 0 ] && until_ok 'grep -q "new and running" "/var/log/uinitconverter/'"$new"'/current"' 10 \
+        && ok "$label: a service new in it starts and logs" || bad "$label: $new: start exit $r, $(systemctl is-active "$new")"
     # Known issue 2, upstream: gen retries. Shown, not counted.
-    echo "   reloads: $(grep -c 'initconvertd: reloaded' <<<"$since"), s6-ftrigrd died $(grep -c 's6-ftrigrd.*abnormally' <<<"$since") times; known denials this boot: $(all_denials | grep -cE "$known")"
+    echo "   reloads: $(grep -c 'initconvertd: reloaded' <<<"$since"), s6-ftrigrd died $(grep -c 's6-ftrigrd.*abnormally' <<<"$since") times; gen made logger pipes $(grep -c 'made the logger pipes' <<<"$since") times"
     x=$(comm -13 <(echo "$f0") <(failed_units) | tr '\n' ' ')
     [ -z "$x" ] && ok "$label: no newly failed unit" || {
         bad "$label: failed now: $x"

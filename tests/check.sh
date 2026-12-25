@@ -1447,6 +1447,29 @@ expect_state isodrop.service inactive/dead
 expect_state isokeep.service active/running
 expect_state hello.service active/running
 
+# With JOURNAL=no a service's output goes through a pipe that s6rc-fdholder
+# holds. When s6-ftrigrd dies while s6-rc-update links the service
+# directories, the update ends before it makes the new loggers' pipes, and
+# the new service's start waited for ever (work_history part 280).
+if [ "$journal" = no ]; then
+    section "a failed linking"
+    fdh=$R/live/servicedirs/s6rc-fdholder/s
+    pipes() { s6-fdholder-list "$fdh" | grep -c "^pipe:s6rc-[rw]-$1\.log\$"; }
+    printf '[Service]\nExecStart=/bin/sh -c "echo linked anew; exec sleep 1000"\n' > "$W/units/pipe-new.service"
+    s6-fdholder-list "$fdh" | sort > "$W/pipes.before"
+    echo pipe-new.service.log > "$W/fail-linking"
+    call Reload && ok "the reload recovers" || bad "Reload: $(cat "$W/last-error")"
+    [ ! -e "$W/fail-linking" ] && grep -q "installing the set failed, retrying" "$W/daemon.log" \
+        && ok "its first install failed" || bad "the install didn't fail"
+    expect_eq "the new logger has its pipes" "$(pipes pipe-new.service)" "2"
+    expect_eq "a removed logger's pipes are gone" "$(pipes gone.service)" "0"
+    expect_eq "every other pipe stayed" "$(s6-fdholder-list "$fdh" | grep -v pipe-new | sort | comm -3 "$W/pipes.before" - | tr -d '\t' | tr '\n' ' ')" ""
+    timeout 20 $B call $MGR StartUnit ss pipe-new.service replace >/dev/null 2>&1
+    expect_state pipe-new.service active/running
+    expect_log pipe-new.service "linked anew"
+    call StopUnit ss pipe-new.service replace
+fi
+
 section "end state"
 # A job that never finishes (logind's stop of user@0 did) holds everyone
 # waiting behind it.

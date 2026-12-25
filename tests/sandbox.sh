@@ -68,8 +68,29 @@ exec s6-svc "\$@"
 EOF
 chmod +x "$W/bin/s6-svc-logged"
 
+# The same for s6-rc-set-install: with $W/fail-linking (a logger's name in
+# it) it leaves what s6-rc-update leaves when s6-ftrigrd dies while it links
+# the service directories: the live state on the new database, no pipes for
+# the new logger, those of a removed one still there (check.sh, "a failed
+# linking").
+cat > "$W/bin/s6-rc-set-install-fails" <<EOF
+#!/bin/sh
+[ -e "$W/fail-linking" ] || exec s6-rc-set-install "\$@"
+log=\$(cat "$W/fail-linking")
+rm "$W/fail-linking"
+s6-rc-set-install "\$@" || exit
+s=$R/live/servicedirs/s6rc-fdholder/s
+for e in r w; do
+    s6-fdholder-delete "\$s" "pipe:s6rc-\$e-\$log"
+    s6-fdholder-store "\$s" "pipe:s6rc-\$e-gone.service.log" </dev/null
+done
+echo "s6-rc-update: fatal: unable to manage new service directories in $R/live: Broken pipe" >&2
+exit 111
+EOF
+chmod +x "$W/bin/s6-rc-set-install-fails"
+
 cat > "$W/uinitconverter.conf" <<EOF
-TOOLS="s6-svc=$W/bin/s6-svc-logged"
+TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-set-install=$W/bin/s6-rc-set-install-fails"
 UNIT_PATH=$U
 RUNTIME_UNIT_DIR=$R/units
 PRESET_PATH=$W/presets
