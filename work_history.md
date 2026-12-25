@@ -14465,6 +14465,8 @@ Part 291's third next step. No code change. The owner installed part 291's core 
 - **Idle CPU** (one 45 s sample): 5.0 wakeups and 1.52 ms of CPU a second; part 290 had 6.0/3.3 and 1.35/1.18.
 - Not covered here: `activating` and `systemctl stop` during the boot's own change (the VM's `stuck` has them).
 
+**Decided by the owner (2026-12-26): none of part 274's "Not done" memory items will be done, ever:** no skalibs linked statically into the s6 tools, no on-demand runners re-executing themselves, no single-threaded journal-relay, no removal of packages to save memory. Together they were about 18 MiB of this machine's 13.6 GB. Don't propose them again.
+
 ### Current state
 
 0.5.2 is published. The owner's machine runs part 291's core RPMs and 0.5.2's standalone ones. The changes since 0.5.2 are under `Unreleased` in the changelog pair.
@@ -14472,5 +14474,4 @@ Part 291's third next step. No code change. The owner installed part 291's core 
 ### Next steps
 
 1. Owner decides when: part 285's details here and in the changelog pair.
-2. Owner: which of part 274's "Not done" memory items to do, if any.
-3. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+2. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
