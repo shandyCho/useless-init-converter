@@ -6,7 +6,8 @@
 # system manager (the runner) starts for user@1000.service.
 #
 #   tests/vm-s6-boot.sh DIR [default]   # every package: user@ runs systemd --user; then
-#                                       # a reboot from the s6 boot and the same checks
+#                                       # a reboot from the s6 boot, that shutdown's logs
+#                                       # and the same checks
 #   tests/vm-s6-boot.sh DIR old-config  # USER_MANAGER=s6 left in uinitconverter.conf (as
 #                                       # 0.3.0's s6 user manager wrote it): ignored,
 #                                       # user@ runs systemd --user
@@ -18,6 +19,11 @@
 #   tests/vm-s6-boot.sh DIR rollback    # a new unit enabled and daemon-reload (a second
 #                                       # database); a boot with uinitconverter.db=previous
 #                                       # runs the first one, a boot without it the second
+#   tests/vm-s6-boot.sh DIR update      # Fedora's own updates on the s6 boot: tuned, tuned-ppd
+#                                       # and cups upgraded, then reinstalled (their marked
+#                                       # restarts), then a newer kernel (SKIP if the base
+#                                       # image has the newest), a reboot into it, that
+#                                       # shutdown's logs and the checks
 #
 # CORE_RPMS and STANDALONE_RPMS: the core RPMs (packages/build-rpms.sh's OUTDIR/rpms) and the
 # standalone ones, default DIR/rpmbuild/core/rpms and
@@ -42,10 +48,10 @@ set -euo pipefail
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 VM=$TOP/tests/gnome-vm.sh
-D=${1:?usage: tests/vm-s6-boot.sh DIR [default|old-config|upgrade|rollback]}
+D=${1:?usage: tests/vm-s6-boot.sh DIR [default|old-config|upgrade|rollback|update]}
 D=$(cd "$D" && pwd)
 MODE=${2:-default}
-case $MODE in default | old-config | upgrade | rollback) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
+case $MODE in default | old-config | upgrade | rollback | update) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
 CORE=${CORE_RPMS:-$D/rpmbuild/core/rpms}
 OLD=${OLD_RPMS:-$D/rpmbuild/core-0.5.0}
 STANDALONE=${STANDALONE_RPMS:-$D/rpmbuild/standalone/rpms}
@@ -109,6 +115,10 @@ cd ~tester/in
 dnf -y -q install --nogpgcheck ./*.rpm || { dnf clean metadata && dnf -y -q install --refresh --nogpgcheck ./*.rpm; }
 rpm -qa 'uinitconverter*' | sort
 mkdir -p /etc/uinitconverter
+# GNOME Software downloads updates in the background: dnf5daemon-server then
+# finishes its transaction check before it stops (a 29 s shutdown once).
+printf '[org/gnome/software]\ndownload-updates=false\n' >/etc/dconf/db/local.d/01-no-background-updates
+dconf update
 if [ "$1" = old-config ]; then
     printf 'USER_MANAGER=s6\nUSER_FALLBACK_ON=gnome-session-shutdown.target\n' >>/etc/uinitconverter/uinitconverter.conf
 fi
@@ -152,7 +162,9 @@ echo "   kernel: $(uname -r); cmdline: $(cat /proc/cmdline)"
 if [ -e /etc/uinitconverter/boot-only-s6 ]; then
     ok "init chose the s6 initramfs (--boot-only-s6=${3:-auto})"
     i=$(grubby --info=DEFAULT 2>/dev/null | sed -n 's/^initrd="\(.*\)"/\1/p')
-    case $i in *-s6.img) ok "the entry boots uinitconverter's initramfs ($i)" ;; *) bad "the entry's initrd: ${i:-none}" ;; esac
+    # tuned's kernel hook adds its variable to a new kernel's line (kinstall
+    # keeps it): the first image counts.
+    case ${i%% *} in *-s6.img) ok "the entry boots uinitconverter's initramfs ($i)" ;; *) bad "the entry's initrd: ${i:-none}" ;; esac
     [ -s "/boot/initramfs-$(uname -r)-s6.img" ] && ok "the image for this kernel exists" || bad "no /boot/initramfs-$(uname -r)-s6.img"
     # dracut's initramfs runs systemd as PID 1, which logs "(initrd)".
     n=$(dmesg 2>/dev/null | grep -c "Running in initrd" || true)
@@ -548,6 +560,170 @@ echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
 EOS
 
+cat >"$S/update.sh" <<'EOS'
+#!/bin/bash
+# As root in the VM, on the s6 boot (mode update). $1: step.
+#   packages: Fedora's tuned, tuned-ppd and cups upgraded to the newest
+#             version, then reinstalled (a transaction even when they were the
+#             newest). Their scriptlets mark the units, and at the end
+#             systemd's file trigger runs `systemctl enqueue-marked`:
+#             tuned-ppd must restart after tuned (work_history part 269), and
+#             a marked cups.socket is its service's (part 270)
+#   kernel:   a newer kernel, if there is one: the kernel-install plugin
+#             (kinstall.rs) makes its s6 entry the default, with an s6
+#             initramfs. /root/new-kernel names it for the next step
+#   booted:   after the reboot: that kernel runs
+set -uo pipefail
+pass=0 fail=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+bad() { fail=$((fail + 1)); echo "FAIL $*"; }
+until_ok() { local t=0; until eval "$1"; do t=$((t + 1)); [ $t -ge "$2" ] && return 1; sleep 1; done; }
+# The whole boot's catch-all log, its rotated files first.
+caught() { cat /run/uncaught-logs/@* /run/uncaught-logs/current 2>/dev/null; }
+# Known: systemd-coredump asks for the limits of a crashed init_t process
+# (s6-ftrigrd, known issue 2); its core is saved all the same.
+known='getrlimit.*scontext=[^ ]*:systemd_coredump_t:.*tcontext=[^ ]*:init_t:'
+all_denials() { ausearch -m avc -ts boot --input-logs </dev/null 2>/dev/null | grep denied; }
+denials() { all_denials | grep -vE "$known"; }
+# Logger pipes s6rc-fdholder should hold and doesn't: a service that needs
+# one can't start. s6-rc-update makes a new service's pipes last, so a crash
+# of s6-ftrigrd in it leaves them out, and gen's retry doesn't make them.
+missing_pipes() {
+    comm -23 <(sed 's/^/pipe:s6rc-r-/' /run/s6-rc/servicedirs/s6rc-fdholder/data/autofilled | sort) \
+        <(s6-fdholder-list /run/service/s6rc-fdholder/s | sort)
+}
+failed_units() { systemctl --failed --no-legend --no-pager --plain 2>/dev/null | awk '{print $1}' | sort; }
+pid_of() { systemctl show -p MainPID --value "$1"; }
+# transaction LABEL DNF-ARGUMENTS...: its output in $out, and what must hold
+# after any package transaction.
+out=/root/vmtest-dnf.log
+transaction() {
+    local label=$1 n0 a0 f0 r t0 x since
+    shift
+    echo "== $label: dnf $*"
+    n0=$(caught | wc -l) a0=$(denials | wc -l) f0=$(failed_units) t0=$(date +%s)
+    # The base image's metadata cache can be stale: refreshed and once more.
+    timeout 1500 dnf -y "$@" >"$out" 2>&1; r=$?
+    [ $r = 0 ] || { dnf -q clean metadata; timeout 1500 dnf -y --refresh "$@" >"$out" 2>&1; r=$?; }
+    echo "   dnf took $(($(date +%s) - t0)) s"
+    [ $r = 0 ] && ok "$label: dnf succeeded" || { bad "$label: dnf exit $r"; tail -20 "$out" | sed 's/^/   /'; }
+    x=$(grep -E 'Job for .* failed|[Ss]criptlet failed|Failed to (restart|start|reload|enqueue)' "$out" | sort -u)
+    [ -z "$x" ] && ok "$label: no failed job or scriptlet" || bad "$label: $(echo "$x" | head -5 | tr '\n' ' ')"
+    sleep 5
+    since=$(caught | tail -n +"$((n0 + 1))")
+    x=$(grep -E 'marked .* cannot be managed|not applied to the running system|initconvert-gen: |stopped by the update' <<<"$since" | sort -u)
+    [ -z "$x" ] && ok "$label: the reloads applied live, every marked unit was managed" || bad "$label: $(echo "$x" | head -5 | cut -c1-300 | tr '\n' ' ')"
+    x=$(missing_pipes | tr '\n' ' ')
+    [ -z "$x" ] && ok "$label: every logger's pipe is there" || bad "$label: s6rc-fdholder lacks: $x"
+    # Known issue 2, upstream: gen retries. Shown, not counted.
+    echo "   reloads: $(grep -c 'initconvertd: reloaded' <<<"$since"), s6-ftrigrd died $(grep -c 's6-ftrigrd.*abnormally' <<<"$since") times; known denials this boot: $(all_denials | grep -cE "$known")"
+    x=$(comm -13 <(echo "$f0") <(failed_units) | tr '\n' ' ')
+    [ -z "$x" ] && ok "$label: no newly failed unit" || {
+        bad "$label: failed now: $x"
+        for u in $x; do
+            systemctl show -p Id,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus "$u" | paste -sd' ' | sed 's/^/   /'
+            s6-svstat "/run/service/$u" 2>&1 | sed 's/^/   /'
+            tail -n 5 "/var/log/uinitconverter/$u/current" 2>/dev/null | cut -c1-200 | sed 's/^/   /'
+        done
+    }
+    x=$(($(denials | wc -l) - a0))
+    [ "$x" = 0 ] && ok "$label: no AVC denials" || { bad "$label: $x AVC denials"; denials | tail -n "$x" | sed -E 's/.*avc: +//' | sort | uniq -c | head -10 | cut -c1-220 | sed 's/^/   /'; }
+}
+pkgs=(tuned tuned-ppd cups)
+# packages LABEL DNF-COMMAND: the transaction, and each service restarted by it.
+packages() {
+    local s p0=() i=0
+    for s in "${pkgs[@]}"; do
+        # Only a running service is restarted.
+        systemctl start "$s.service"
+        p0+=("$(pid_of "$s.service")")
+    done
+    transaction "$1" "$2" "${pkgs[@]}"
+    rpm -q "${pkgs[@]}" | sed 's/^/   /'
+    for s in "${pkgs[@]}"; do
+        if until_ok '[ "$(systemctl is-active '"$s"'.service)" = active ]' 30 && [ "$(pid_of "$s.service")" != "${p0[i]}" ]; then
+            ok "$1: $s.service was restarted and is active (PID ${p0[i]} -> $(pid_of "$s.service"))"
+        else
+            bad "$1: $s.service: $(systemctl is-active "$s.service"), PID ${p0[i]} -> $(pid_of "$s.service")"
+        fi
+        i=$((i + 1))
+    done
+}
+newest_kernel() { rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1; }
+case $1 in
+packages)
+    v0=$(rpm -q "${pkgs[@]}")
+    packages upgrade upgrade
+    [ "$v0" != "$(rpm -q "${pkgs[@]}")" ] || echo "   nothing newer: the reinstall below is the test"
+    packages reinstall reinstall
+    ;;
+kernel)
+    rm -f /root/new-kernel
+    k0=$(newest_kernel)
+    transaction kernel upgrade 'kernel*'
+    k=$(newest_kernel)
+    if [ "$k" = "$k0" ]; then
+        echo "SKIP kernel update (the base image has the newest, $k0)"
+    else
+        echo "$k" >/root/new-kernel
+        echo "   $k0 -> $k"
+        # Before the reboot: what GRUB will boot.
+        t="Fedora (s6 + uinitconverter) $k"
+        d=$(grubby --info=DEFAULT 2>/dev/null | sed -n 's/^title="\(.*\)"/\1/p')
+        [ "$d" = "$t" ] && ok "the default entry is the new kernel's s6 entry ($d)" || bad "the default entry: ${d:-none}, not $t"
+        all=$(grubby --info=ALL 2>/dev/null | sed -n 's/^title="\(.*\)"/\1/p')
+        grep -F "$k" <<<"$all" | grep -qvF 's6 + uinitconverter' && ok "the new kernel has its systemd entry too" || bad "no systemd entry for $k: $(tr '\n' ';' <<<"$all")"
+        grep -qxF "Fedora (s6 + uinitconverter) $k0" <<<"$all" && ok "the old kernel keeps its s6 entry" || bad "no s6 entry for $k0: $(tr '\n' ';' <<<"$all")"
+        if [ -e /etc/uinitconverter/boot-only-s6 ]; then
+            [ -s "/boot/initramfs-$k-s6.img" ] && ok "the new kernel has an s6 initramfs" || bad "no /boot/initramfs-$k-s6.img"
+        fi
+    fi
+    ;;
+booted)
+    if [ -e /root/new-kernel ]; then
+        k=$(cat /root/new-kernel)
+        [ "$(uname -r)" = "$k" ] && ok "the new kernel booted ($k)" || bad "booted $(uname -r), not $k"
+    fi
+    ;;
+esac
+echo "passed: $pass  failed: $fail"
+[ "$fail" -eq 0 ]
+EOS
+
+cat >"$S/shutdown.sh" <<'EOS'
+#!/bin/bash
+# As root in the VM, after a reboot from the s6 boot: TESTING.md's "Previous
+# shutdown" row on the logs rc.shutdown.final kept. $1: when the reboot was
+# asked for (the VM's clock, seconds).
+set -uo pipefail
+pass=0 fail=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+bad() { fail=$((fail + 1)); echo "FAIL $*"; }
+echo "== the previous shutdown's logs"
+con=/var/log/uinitconverter/last-shutdown-console.log
+ker=/var/log/uinitconverter/last-shutdown-kernel.log
+for f in "$con" "$ker"; do
+    m=$(stat -c %Y "$f" 2>/dev/null || echo 0)
+    if [ ! -s "$f" ]; then
+        bad "$f is missing or empty"
+    elif [ "$m" -lt "$1" ]; then
+        bad "$f is from $(date -d "@$m"), before this reboot"
+    else
+        ok "$(basename "$f") is from this reboot ($(wc -l <"$f") lines)"
+    fi
+    x=$(grep -i denied "$f" 2>/dev/null)
+    [ -z "$x" ] && ok "no denials in $(basename "$f")" || bad "denials in $(basename "$f"): $(echo "$x" | head -3 | cut -c1-240 | tr '\n' ' ')"
+done
+# The files are written last, once every process is gone.
+s=$(($(stat -c %Y "$ker" 2>/dev/null || echo 0) - $1))
+[ "$s" -ge 0 ] && [ "$s" -lt 25 ] && ok "the shutdown took $s s" || bad "the shutdown took $s s (25 s or more is too long)"
+grep -q 'uinitconverter: shutdown starts' "$ker" 2>/dev/null && ok "the kernel log begins at the shutdown" || bad "no 'shutdown starts' in $ker"
+x=$(grep -hE 'unable to rename|Failed to activate service .* timed out|initconvertd: stopping .* took|still not down|instances failed|s6-rc change exited' "$con" "$ker" 2>/dev/null)
+[ -z "$x" ] && ok "every service stopped in time" || bad "in the logs: $(echo "$x" | head -5 | cut -c1-240 | tr '\n' ' ')"
+echo "passed: $pass  failed: $fail"
+[ "$fail" -eq 0 ]
+EOS
+
 # ssh with a time limit: QEMU's port forward accepts the connection even
 # when the guest's sshd isn't up (a boot stuck in stage 2), and ssh then
 # waits for the greeting with no end (ConnectTimeout covers only the connect).
@@ -563,9 +739,11 @@ ssh_up() {
         t=$((t + 5)); [ $t -lt 300 ] || { echo "no SSH after 5 min (see $D/serial.log)" >&2; return 1; }; sleep 5
     done
 }
+# Sets ASKED, the VM's time just before it.
 reboot_vm() {
     local b n t=0
     b=$(tssh 15 cat /proc/sys/kernel/random/boot_id)
+    ASKED=$(tssh 15 date +%s)
     tssh 30 'sudo systemctl reboot' || true
     until n=$(tssh 15 cat /proc/sys/kernel/random/boot_id 2>/dev/null) && [ "$n" != "$b" ]; do
         t=$((t + 5)); [ $t -lt 300 ] || { echo "no new boot after 5 min (see $D/serial.log)" >&2; return 1; }; sleep 5
@@ -574,7 +752,7 @@ reboot_vm() {
 
 "$VM" start "$D"
 ssh_up
-"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh"
+"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh" "$S/update.sh" "$S/shutdown.sh"
 if [ "$MODE" = upgrade ] && [ -n "${UPGRADE_HOOK:-}" ]; then
     cp "$UPGRADE_HOOK" "$S/upgrade-hook.sh"
     "$VM" copy "$D" "$S/upgrade-hook.sh"
@@ -622,6 +800,16 @@ if [ "$MODE" = default ]; then
     echo "   SSH up $(($(date +%s) - t0)) s after the reboot"
     echo "-- the last boot's shutdown (s6 boot):"
     "$VM" ssh "$D" "sudo journalctl -b -1 --no-pager -o short-monotonic 2>/dev/null | tail -15 | cut -c1-160" | sed 's/^/   /' || true
+    "$VM" ssh "$D" sudo bash in/shutdown.sh "$ASKED" || rc=$?
     "$VM" ssh "$D" sudo bash in/check.sh "$MODE" "'second s6 boot'" "$BOOT_ONLY_S6" "$BUS" "$SYSLOG" || rc=$?
+fi
+if [ "$MODE" = update ]; then
+    timeout 3600 "$VM" ssh "$D" sudo bash in/update.sh packages || rc=$?
+    timeout 3600 "$VM" ssh "$D" sudo bash in/update.sh kernel || rc=$?
+    echo "== reboot after the updates"
+    reboot_vm || exit 1
+    "$VM" ssh "$D" sudo bash in/update.sh booted || rc=$?
+    "$VM" ssh "$D" sudo bash in/shutdown.sh "$ASKED" || rc=$?
+    "$VM" ssh "$D" sudo bash in/check.sh "$MODE" "'s6 boot after the updates'" "$BOOT_ONLY_S6" "$BUS" "$SYSLOG" || rc=$?
 fi
 exit $rc
