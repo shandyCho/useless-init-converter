@@ -14092,3 +14092,24 @@ Publish line: `gh release create v0.5.1 -R shandyCho/useless-init-converter --ta
 3. Owner: which of part 274's "Not done" memory items to do, if any.
 4. Owner, at the next kernel update: before the reboot, `sudo grubby --info=DEFAULT | grep title` shows the s6 entry of the new kernel (kinstall.rs).
 5. Owner, at the next cups or cockpit update: no `cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 279: the 0.5.1 release RPMs and a kernel update on the real machine
+
+Part 278's next step 4, and the release RPMs' first boot on any machine. No code change. On the bare-metal machine of part 264 the owner installed the ten release RPMs of b96763e at 17:32 and ran `sudo initconvert init --yes` (17:32:54), let a Fedora update of 116 packages in at 17:51 (kernel 7.3.10 -> 7.3.11, selinux-policy 45.35, qemu, libreoffice; not cups, tuned or systemd), and rebooted from the s6 boot at 17:57.
+
+- **Kernel update (kinstall.rs), its first run outside the unit tests:** the kernel-install plugin made the s6 entry of 7.3.11 and its initramfs (`initramfs-7.3.11-300.fc45.x86_64-s6.img`, 17:52:05, 4 s after Fedora's), and the machine booted it. `grubby --info=DEFAULT`: `Fedora (s6 + uinitconverter) 7.3.11-300.fc45.x86_64`. That was read after the reboot, not before it as planned; no `init` ran after the update (the newest directory in setup-backup is 17:32:54), so the plugin made the entry and the image.
+- **This boot** (SELinux enforcing, checked within minutes of boot): `running`, no failed units (system or `--user`), no core dumps today, network connected, sessions 2 (tty2) and 3 (manager) only. `ausearch -m AVC -ts boot`: no matches. initconvertd: RssAnon 4,944 kB, 4 threads.
+- **The shutdown before it:** both last-shutdown logs are from 17:57, 0 denials, and none of `unable to rename`, `Failed to activate`, `stopping ... took`, `still not down`.
+- **Catch-all log:** every line matching `fatal|failed|abnormally`, without `vtcon`, is a condition skip (22 lines, not cut this time); no `cannot be managed`. Two services' lines were written into each other once (`uinitconverter[uinitconverter[livesys-late.service]: ...`), which only affects how the log reads.
+- Not covered: a longer uptime, a cups or cockpit update, what the live reload during the update logged (that catch-all log went with the reboot).
+
+### Current state
+
+main is pushed up to 00a9eaa (part 278); this entry is to push. The owner's machine runs the 0.5.1 release RPMs (b96763e) on kernel 7.3.11. 0.5.1 is not published: no v0.5.1 tag on GitHub.
+
+### Next steps
+
+1. Owner: publish 0.5.1 with part 278's line; it names b96763e, which is pushed.
+2. The three VM checks of part 278's next step 2, after the release. The kernel update has now worked once on the real machine; the VM check would repeat it for every release.
+3. Owner: which of part 274's "Not done" memory items to do, if any.
+4. Owner, at the next cups update (cockpit is not installed): no `cannot be managed` line in /run/uncaught-logs/current (part 270).
