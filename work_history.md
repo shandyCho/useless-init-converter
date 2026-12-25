@@ -14263,3 +14263,33 @@ Measured first, on the real machine (0.5.1, 45 s idle): 11.6 wakeups and 5.0 ms 
 That is about 0.1% of one CPU: what it saves in power is too small to feel on a laptop, and was not measured. The real machine is to be measured with 0.5.2's RPMs.
 
 **Tests:** unit 176/0, linkwatch 7/0; sandbox 442/0, `SANDBOX_JOURNAL=no` 456/0, `SANDBOX_FDSTORE=no` 430/0. VM with 6b1e0fd's RPMs, 0 failed: the same nine runs as in part 283. One s6-ftrigrd crash each in `update`, `rollback` and `upgrade`, repaired.
+
+## 2026-12-25, part 285: a security review of all the code
+
+The owner asked for a review of the whole project, with the fixes in 0.5.2. Branch `hardening-052` on top of part 284: cd7efb9, 2f929be, 6859ead, 5942a21, 6bc759d and the commit with this entry. **Not merged into main and not to be pushed before the release:** the repository is public and 0.5.1 is in use. What was found, how bad it is and who could use it goes here after 0.5.2 is out.
+
+Read: the core's crates, the four standalone tools, the s6 services, the D-Bus policy, the SELinux module and the packaging scripts. The dependencies' versions were compared with the RustSec advisory database.
+
+**Changes:**
+- Unit names follow systemd's unit_name_is_valid() (ASCII letters, digits, `:-_.\@`, at most 255 characters). `SetEnvironment` takes what systemd's env_assignment_is_valid() takes. The daemon's unit caches are bounded (4096).
+- The runner sets mode, owner and label of `StateDirectory=` and its family on the opened directory (base/owndir.rs), and those of a listening socket on the socket.
+- s6-rc's lock files, live and repository, are 0600 (gen runs s6-rc-set-install and s6-rc-update with umask 077; `rc init` sets the first one). An ordinary user's `s6-rc -a list` needs `sudo` now. An `s6-rc-update` run by hand makes a 0644 lock again, until the next reload that applies live or the next boot.
+- fdstore 0.2.1 and journal-relay 0.2.1 raise their soft open file limit to the hard one; journal-relay waits when it is reached.
+- rustix 1.1.7 (RUSTSEC-2026-0486; the functions concerned aren't used). zvariant and zbus_names have "unmaintained" notices only.
+
+**Looked at and left:** what parts 47 and earlier reviews accepted; the per-unit-file methods without an SELinux check, as in systemd 262.
+
+**Tests:** unit 179/0; standalone fdstore 10, journal-relay 7, notify 10, linkwatch 7; sandbox 447/0, `SANDBOX_JOURNAL=no` 461/0, `SANDBOX_FDSTORE=no` 435/0, with new checks for the names and the locks. VM with 6bc759d's RPMs (0.5.1-1.20261225211119), all 0 failed: `default`, `stuck`, `rollback`, `update`, `upgrade` from 0.5.1, `old-config`, and vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. By hand in the VM: nested service directories have the right owner, mode and label; no AVC denials. Not run: this build on the real machine.
+
+### Current state
+
+main has the code of parts 279-284 (6b1e0fd; the last five commits not pushed); `hardening-052` has everything for 0.5.2. The owner's machine has part 282's core RPMs (de6a541) and 0.5.1's standalone tools. The RPMs of 6bc759d are in `~/uinitconverter-vm/rpmbuild/core/rpms` and `standalone-sec/all`.
+
+### Next steps
+
+1. Owner: install 6bc759d's RPMs (core and standalone), `initconvert init --yes`, reboot; then the post-boot checks and the idle CPU measurement.
+2. The 0.5.2 release from `hardening-052` (docs/PACKAGEBUILD pair, section 2); main is fast-forwarded and pushed together with it. notes.md must be out of the tree.
+3. After the release: part 285's details here and in the changelog.
+4. Part 283's two display bugs.
+5. Owner: which of part 274's "Not done" memory items to do, if any.
+6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
