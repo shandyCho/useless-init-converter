@@ -72,7 +72,7 @@ if they turned out to be wrong.
   up for `tests/gnome-vm.sh ssh`. The s6 boot itself (the RPMs,
   `initconvert init`, `rc.init`, the runner's `user@`):
   `tests/vm-s6-boot.sh ~/uinitconverter-vm MODE`, modes `default`,
-  `old-config`, `upgrade` (from 0.5.0, `OLD_RPMS=`), `rollback`, `update`
+  `old-config`, `upgrade` (from 0.5.0, `OLD_RPMS=`), `rollback`, `stuck`, `update`
   (Fedora's own package and kernel updates), after
   `packages/build-rpms.sh --test DIR` with
   `CORE_RPMS=DIR/rpms` and `SKARNET_RPMS=~/rpmbuild-skarnet/rpms` (the

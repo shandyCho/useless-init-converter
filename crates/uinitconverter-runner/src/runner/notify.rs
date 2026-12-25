@@ -17,6 +17,15 @@ pub(super) extern "C" fn forward_signal(sig: libc::c_int) {
     }
 }
 
+/// A oneshot's `up` was told to stop (SIGTERM): see Runner::stop_on_sigterm().
+pub(super) static UP_STOPPED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(super) extern "C" fn stop_up(sig: libc::c_int) {
+    UP_STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+    forward_signal(sig);
+}
+
 /// The Type=notify helper: receives on NOTIFY_SOCKET for as long as the
 /// service runs, relays READY=1 to s6 and records STATUS=, MAINPID=,
 /// RELOADING=1, EXTEND_TIMEOUT_USEC= and FDSTORE=. It re-executes the runner

@@ -469,6 +469,12 @@ impl Runner {
 
     /// fork + exec a command and wait for it.
     pub(super) fn spawn_wait(&self, cmd: &ExecCommand, extra_env: &[(String, String)]) -> Status {
+        use std::sync::atomic::Ordering::SeqCst;
+        // Only a oneshot's `up` sets it (stop_on_sigterm()).
+        let stopped = || super::notify::UP_STOPPED.load(SeqCst);
+        if stopped() {
+            return Status::Killed(libc::SIGTERM);
+        }
         let pid = unsafe { libc::fork() };
         if pid == 0 {
             let (code, msg) = self.exec_command(cmd, extra_env);
@@ -485,24 +491,41 @@ impl Runner {
             self.st.set(keys::MAIN_PID, &pid.to_string());
             self.st.stamp(keys::ACTIVE_ENTER);
         }
-        let Some(deadline) = self.deadline.get() else {
-            return Status::from_wait(wait_pid(pid));
-        };
+        super::notify::FORWARD_PID.store(pid, SeqCst);
+        let deadline = self.deadline.get();
         // TimeoutStartSec= (TimeoutStopSec=): SIGTERM at the deadline,
-        // SIGKILL 5 s later.
+        // SIGKILL 5 s later; the same for a stopped start.
         let mut status = 0;
         let mut killed_at: Option<std::time::Instant> = None;
         loop {
-            let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            let block = deadline.is_none() && !stopped();
+            let flags = if block { 0 } else { libc::WNOHANG };
+            let r = unsafe { libc::waitpid(pid, &mut status, flags) };
             if r == pid {
-                return Status::from_wait(status);
+                super::notify::FORWARD_PID.store(0, SeqCst);
+                // A command that handled the SIGTERM and exited 0 didn't
+                // finish its work.
+                return match Status::from_wait(status) {
+                    st if st.ok() && stopped() => Status::Killed(libc::SIGTERM),
+                    st => st,
+                };
             }
             if r < 0 {
+                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                super::notify::FORWARD_PID.store(0, SeqCst);
                 return Status::Exited(0);
             }
             let now = std::time::Instant::now();
             match killed_at {
-                None if now >= deadline => {
+                None if stopped() => {
+                    log(self.id(), "start stopped, terminating");
+                    // Again: the signal may have come before FORWARD_PID.
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                    killed_at = Some(now);
+                }
+                None if deadline.is_some_and(|d| now >= d) => {
                     log(
                         self.id(),
                         &format!("{} timeout, terminating", self.deadline_what.get()),

@@ -125,6 +125,10 @@ impl Daemon {
             if Self::start_timed_out(&st, deadline) {
                 return "timeout";
             }
+            // The shutdown's stop of the unit needs the lock this job holds.
+            if self.cfg.shutting_down() {
+                return "canceled";
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

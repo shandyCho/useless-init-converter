@@ -35,6 +35,22 @@ impl Runner {
         code
     }
 
+    /// SIGTERM ends a oneshot's start as systemd's stop does: the running
+    /// command gets it (SIGKILL 5 s later), no further one is run, and the
+    /// start fails with its cleanup done. Without this only the runner died
+    /// and its command ran on. Sent by a shutdown (`initconvert rc
+    /// stop-starts`, initconvertd) and by s6-sudod when its client is gone.
+    fn stop_on_sigterm() {
+        // SAFETY: a handler that only stores an atomic and calls kill().
+        // No SA_RESTART: spawn_wait()'s waitpid() must return.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = super::notify::stop_up as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        }
+    }
+
     /// oneshot `up` script.
     pub fn cmd_up(mut self) -> i32 {
         // Every outcome is reported to s6-rc as success: a failing oneshot
@@ -63,6 +79,7 @@ impl Runner {
             }
             return 0;
         }
+        Self::stop_on_sigterm();
         self.enter_cgroup();
         if let Err(e) = self.prepare_start() {
             log(self.id(), &e);
@@ -97,6 +114,11 @@ impl Runner {
             }
         }
         self.deadline.set(None);
+        // The start is over: what follows (ExecStopPost=, the cleanup) runs
+        // to its end, also after a SIGTERM.
+        // SAFETY: setting a disposition; exec_command() resets it.
+        unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+        super::notify::UP_STOPPED.store(false, std::sync::atomic::Ordering::SeqCst);
         self.st.stamp(keys::EXEC_MAIN_EXIT);
         if let Some(st) = failed {
             let (code, val) = match st {

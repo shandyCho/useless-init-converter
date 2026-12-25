@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 use super::Daemon;
+use crate::config::runner_cmd;
 use crate::loader::Unit;
 use crate::state::{self, keys};
 use crate::tools;
@@ -244,6 +245,12 @@ impl Daemon {
     }
 
     pub(super) async fn s6rc_locked(&self, args: &[&str], names: &[String]) -> Result<(), String> {
+        // rc.shutdown ended the start that held the lock (`rc stop-starts`):
+        // a job queued behind it, or recording what was started beside it,
+        // must not take the lock with another start.
+        if args.contains(&"-u") && self.cfg.shutting_down() {
+            return Err("the system is shutting down".into());
+        }
         let out = Command::new(tools::path("s6-rc"))
             .arg("-l")
             .arg(&self.cfg.live_dir)
@@ -375,13 +382,31 @@ impl Daemon {
             c.arg("--mainpid").arg(p.to_string());
         }
         c.arg("--").arg(id);
-        match c.status().await {
-            Ok(s) => s.success(),
+        let mut child = match c.spawn() {
+            Ok(c) => c,
             Err(e) => {
                 eprintln!("initconvertd: {sub} {id}: {e}");
-                false
+                return false;
+            }
+        };
+        // A oneshot's start has no time limit of its own: a shutdown ends it
+        // (the runner passes the SIGTERM on and cleans up), as rc.shutdown
+        // does for those s6-rc started.
+        while sub == runner_cmd::UP {
+            tokio::select! {
+                r = child.wait() => return r.is_ok_and(|s| s.success()),
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+            if self.cfg.shutting_down() {
+                if let Some(pid) = child.id() {
+                    eprintln!("initconvertd: shutdown: stopping the start of {id}");
+                    // SAFETY: our own child, not reaped yet.
+                    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                }
+                break;
             }
         }
+        child.wait().await.is_ok_and(|s| s.success())
     }
 }
 

@@ -10,11 +10,14 @@ use std::path::Path;
 use std::process::{exit, Command};
 use std::time::{Duration, Instant};
 
-use uinitconverter_base::config;
+use uinitconverter_base::config::{self, runner_cmd};
+use uinitconverter_base::index::stop_atom;
+use uinitconverter_base::util::{lock_holder, s6_control, svstatus, SvRead};
 
 use crate::early::{cmdline, output, quiet, run, user_sessions};
 
 use config::DEFAULT_STATE_DIR as STATE;
+const LIVE: &str = "/run/s6-rc";
 const LOG_DIR: &str = "/var/log/uinitconverter";
 const SHUTDOWN_MARK: &str = "uinitconverter: shutdown starts";
 /// dist's first early step (dist/s6/mount-api): /proc, /sys, /dev and /run
@@ -185,6 +188,165 @@ fn stop_instances(args: &[String]) -> ! {
     exit(111)
 }
 
+/// Whether an s6-rc command line is a change that starts services: -u is
+/// s6-rc's default, -d and -D stop.
+fn is_start(argv: &[String]) -> bool {
+    let prog = argv.first().map(|a| a.rsplit('/').next().unwrap_or(a));
+    let Some(end) = argv.iter().position(|a| a == "change") else {
+        return false;
+    };
+    prog == Some("s6-rc")
+        && !argv[1..end].iter().any(|a| match a.strip_prefix("--") {
+            Some(long) => matches!(long, "down" | "all-down"),
+            None => a.starts_with('-') && a.contains(['d', 'D']),
+        })
+}
+
+fn proc_argv(pid: i32) -> Vec<String> {
+    fs::read(format!("/proc/{pid}/cmdline"))
+        .unwrap_or_default()
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+fn children(pid: i32) -> Vec<i32> {
+    fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|p| p.parse().ok())
+        .collect()
+}
+
+/// The oneshots that s6-rc is starting: `initconvert-runner up` below its
+/// oneshot runner (s6-ipcserverd, s6-sudod, the runner). Mounts are left to
+/// finish: ending mount(8) half way gains nothing.
+fn starting_oneshots(live: &Path) -> Vec<i32> {
+    let SvRead::Status(s) = svstatus(&live.join("servicedirs/s6rc-oneshot-runner")) else {
+        return Vec::new();
+    };
+    children(s.pid as i32)
+        .into_iter()
+        .flat_map(|p| [vec![p], children(p)].concat())
+        .filter(|p| {
+            let a = proc_argv(*p);
+            a.first().is_some_and(|a| a.ends_with("initconvert-runner"))
+                && a.iter().any(|a| a == runner_cmd::UP)
+                && !a
+                    .last()
+                    .is_some_and(|u| u.ends_with(".mount") || u.ends_with(".swap"))
+        })
+        .collect()
+}
+
+/// End the change that is starting services, as systemd's shutdown cancels
+/// start jobs. It holds s6-rc's lock until its last service is ready, and
+/// `s6-rc -Da change` would wait for that: with a start that never ends, the
+/// 180 s passed and every service was killed without a stop (work_history
+/// part 282). On SIGTERM s6-rc starts nothing more, sends the services it
+/// waits for `s6-svc -d` and exits; it waits for its oneshots, so those are
+/// ended too. Stops and s6-rc-update keep the lock until they are done.
+fn stop_starts(live: &Path) {
+    let lock = live.join("lock");
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut told = Vec::new();
+    while let Some(pid) = lock_holder(&lock).filter(|p| is_start(&proc_argv(*p))) {
+        if Instant::now() >= end {
+            kmsg("uinitconverter: a start still holds s6-rc's lock after 30 s\n");
+            return;
+        }
+        for p in [vec![pid], starting_oneshots(live)].concat() {
+            if !told.contains(&p) {
+                told.push(p);
+                eprintln!("initconvert rc: ending {}", proc_argv(p).join(" "));
+                // SAFETY: a signal to a process just looked up.
+                unsafe { libc::kill(p, libc::SIGTERM) };
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A program's output lines, None if it failed or took more than 10 s.
+fn lines_of(prog: &str, args: &[&str]) -> Option<Vec<String>> {
+    let out = Command::new("timeout")
+        .args(["10", prog])
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let out = String::from_utf8_lossy(&out.stdout);
+    Some(out.lines().map(String::from).collect())
+}
+
+/// What a start that held the lock kept out of s6-rc's state: services
+/// initconvertd started beside it, and the .stop oneshots (ExecStop=) of
+/// services started by name, which initconvertd brings up once the lock is
+/// free. Those that are ready are recorded as up, so that `s6-rc -Da change`
+/// stops them in order and with their ExecStop=. The others, the service
+/// whose start was ended among them, are stopped here: s6-rc has them down,
+/// and would stop what they need under them. Loggers last. Each has its own
+/// kill timeout; 90 s bounds them all.
+fn settle_started(live: &Path) {
+    let dirs = live.join("servicedirs");
+    let l = live.to_string_lossy();
+    let Some(up) = lines_of("s6-rc", &["-l", &l, "-b", "-a", "list"]) else {
+        return;
+    };
+    let status = |n: &str| match svstatus(&dirs.join(n)) {
+        SvRead::Status(s) => Some(s),
+        _ => None,
+    };
+    // A process, or one about to be started again.
+    let runs = |n: &String| status(n).is_some_and(|s| s.pid != 0 || s.wanted_up);
+    let (ready, mut rest): (Vec<String>, Vec<String>) = fs::read_dir(&dirs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with("s6rc-") && !up.contains(n) && runs(n))
+        .partition(|n| {
+            status(n).is_some_and(|s| {
+                s.up && s.wanted_up && (s.ready || !dirs.join(n).join("notification-fd").exists())
+            })
+        });
+    // Recording must start nothing: all they depend on is up or recorded too.
+    let (mut record, lacking): (Vec<String>, Vec<String>) = ready.iter().cloned().partition(|n| {
+        lines_of("s6-rc-db", &["-l", &l, "all-dependencies", n])
+            .is_some_and(|deps| deps.iter().all(|d| up.contains(d) || ready.contains(d)))
+    });
+    rest.extend(lacking);
+    let atoms = lines_of("s6-rc-db", &["-l", &l, "list", "oneshots"]).unwrap_or_default();
+    let stops: Vec<String> = up
+        .iter()
+        .chain(&record)
+        .map(|n| stop_atom(n))
+        .filter(|a| atoms.contains(a) && !up.contains(a))
+        .collect();
+    record.extend(stops);
+    if !record.is_empty() {
+        eprintln!("initconvert rc: recording in s6-rc: {}", record.join(" "));
+        let mut args = vec!["-l", &l, "-b", "-t", "8000", "-u", "change"];
+        args.extend(record.iter().map(String::as_str));
+        if lines_of("s6-rc", &args).is_none() {
+            eprintln!("initconvert rc: that failed");
+        }
+    }
+    let end = Instant::now() + Duration::from_secs(90);
+    let (loggers, services): (Vec<_>, Vec<_>) = rest.into_iter().partition(|n| n.ends_with(".log"));
+    for mut left in [services, loggers] {
+        for n in &left {
+            eprintln!("initconvert rc: stopping {n}, not up in s6-rc");
+            s6_control(&dirs.join(n).join("supervise/control"), b"d");
+        }
+        while !left.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            left.retain(runs);
+        }
+    }
+}
+
 fn shutdown() -> ! {
     let run = Path::new(config::DEFAULT_RUN_DIR);
     let _ = fs::create_dir_all(run);
@@ -192,11 +354,14 @@ fn shutdown() -> ! {
     kmsg(&format!("{SHUTDOWN_MARK}\n"));
     // No new unprivileged logins from here (systemd-user-sessions' stop).
     user_sessions(true);
+    let live = Path::new(LIVE);
+    stop_starts(live);
     match limited(120, &mut stop_instances_cmd(None)) {
         Some(0) => {}
         Some(137) => kmsg("uinitconverter: on-demand instances still not down after 120 s\n"),
         _ => kmsg("uinitconverter: asking initconvertd to stop the on-demand instances failed\n"),
     }
+    settle_started(live);
     let rc = run_limited(180, "s6-rc", &["-v2", "-t", "180000", "-bDa", "change"]).unwrap_or(111);
     match rc {
         0 => {}
@@ -364,12 +529,25 @@ pub fn init_selinux(args: &[String]) -> ! {
 }
 
 const USAGE: &str =
-    "usage: initconvert rc init RUNLEVEL | shutdown | shutdown-final | stop-instances [--bus ADDRESS]";
+    "usage: initconvert rc init RUNLEVEL | shutdown | shutdown-final | stop-starts [--live DIR] | stop-instances [--bus ADDRESS]";
 
 pub fn main(args: &[String]) -> ! {
     match args.first().map(String::as_str).unwrap_or("") {
         "init" => init(&args[1..]),
         "shutdown" => shutdown(),
+        "stop-starts" => {
+            let live = match &args[1..] {
+                [] => LIVE,
+                [o, dir] if o == "--live" => dir,
+                _ => {
+                    eprintln!("{USAGE}");
+                    exit(100)
+                }
+            };
+            stop_starts(Path::new(live));
+            settle_started(Path::new(live));
+            exit(0)
+        }
         "stop-instances" => stop_instances(&args[1..]),
         "shutdown-final" => shutdown_final(),
         _ => {
@@ -391,6 +569,21 @@ mod tests {
             "[9] uinitconverter: shutdown starts\n[10] x\n"
         );
         assert_eq!(from_marker("[1] a\n"), "[1] a\n");
+    }
+
+    #[test]
+    fn starts_told_from_stops() {
+        let is = |s: &str| is_start(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(is("s6-rc -v2 -up change default"));
+        assert!(is("/usr/bin/s6-rc -l /run/s6-rc -b -u change a.service"));
+        assert!(is("s6-rc change a.service"));
+        assert!(is("s6-rc -u change dbus-d"));
+        assert!(!is("s6-rc -v2 -t 180000 -bDa change"));
+        assert!(!is("s6-rc -l /run/s6-rc -b -d change a.service"));
+        assert!(!is("s6-rc --down change a"));
+        assert!(!is("s6-rc -a list"));
+        assert!(!is("s6-rc-update -l /run/s6-rc db"));
+        assert!(!is(""));
     }
 
     #[test]

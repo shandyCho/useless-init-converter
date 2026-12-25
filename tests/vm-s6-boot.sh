@@ -24,6 +24,9 @@
 #                                       # restarts), then a newer kernel (SKIP if the base
 #                                       # image has the newest), a reboot into it, that
 #                                       # shutdown's logs and the checks
+#   tests/vm-s6-boot.sh DIR stuck       # reboots while a start never ends (a Type=notify
+#                                       # service, the boot's own change, a oneshot): each
+#                                       # shutdown quick, every other service stopped
 #
 # CORE_RPMS and STANDALONE_RPMS: the core RPMs (packages/build-rpms.sh's OUTDIR/rpms) and the
 # standalone ones, default DIR/rpmbuild/core/rpms and
@@ -48,10 +51,10 @@ set -euo pipefail
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 VM=$TOP/tests/gnome-vm.sh
-D=${1:?usage: tests/vm-s6-boot.sh DIR [default|old-config|upgrade|rollback|update]}
+D=${1:?usage: tests/vm-s6-boot.sh DIR [default|old-config|upgrade|rollback|update|stuck]}
 D=$(cd "$D" && pwd)
 MODE=${2:-default}
-case $MODE in default | old-config | upgrade | rollback | update) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
+case $MODE in default | old-config | upgrade | rollback | update | stuck) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
 CORE=${CORE_RPMS:-$D/rpmbuild/core/rpms}
 OLD=${OLD_RPMS:-$D/rpmbuild/core-0.5.0}
 STANDALONE=${STANDALONE_RPMS:-$D/rpmbuild/standalone/rpms}
@@ -728,6 +731,63 @@ echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
 EOS
 
+cat >"$S/stuck.sh" <<'EOS'
+#!/bin/bash
+# As root in the VM: starts that never end, and what a shutdown made of them.
+# A start holds s6-rc's lock, so rc.shutdown's change waited 180 s for it and
+# every service was then killed without a stop.
+#   arm notify|boot|oneshot   get that start going (boot: the boot did)
+#   check NAME ASKED          after the reboot asked for at ASKED
+set -uo pipefail
+pass=0 fail=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+bad() { fail=$((fail + 1)); echo "FAIL $*"; }
+out=/var/lib/stuck.out
+U=/etc/systemd/system
+case $1 in
+arm)
+    echo "== a start that never ends: $2"
+    if [ ! -e $U/stuck-victim.service ]; then
+        # What the stuck ones need: stopped with its ExecStop=, after them.
+        printf '[Service]\nExecStart=/bin/sleep infinity\nExecStop=/bin/sh -c "echo victim >>%s"\n' $out >$U/stuck-victim.service
+        for k in notify boot oneshot; do
+            t=notify; [ $k = oneshot ] && t=oneshot
+            printf '[Unit]\nRequires=stuck-victim.service\nAfter=stuck-victim.service\n' >$U/stuck-$k.service
+            # Off with the file: a reload would wait for the stuck boot.
+            [ $k = boot ] && echo 'ConditionPathExists=/var/lib/stuck-boot' >>$U/stuck-$k.service
+            printf '[Service]\nType=%s\nTimeoutStartSec=infinity\nExecStart=/bin/sleep infinity\nExecStopPost=/bin/sh -c "echo %s >>%s"\n[Install]\nWantedBy=multi-user.target\n' $t $k $out >>$U/stuck-$k.service
+        done
+        # Before the reload that first sees it: later the s6 set decides.
+        systemctl enable --no-reload stuck-boot.service 2>&1 | sed 's/^/   /'
+        systemctl daemon-reload
+    fi
+    rm -f $out
+    if [ "$2" = boot ]; then
+        rm -f /var/lib/stuck-boot
+    else
+        [ "$2" = notify ] && touch /var/lib/stuck-boot
+        timeout 20 systemctl start --no-block "stuck-$2.service"
+    fi
+    t=0
+    until [ "$(systemctl is-active "stuck-$2.service")" = activating ] && [ "$(systemctl is-active stuck-victim.service)" = active ] || [ $t -ge 30 ]; do t=$((t + 1)); sleep 1; done
+    x=$(pgrep -a -x s6-rc)
+    [ $t -lt 30 ] && [ -n "$x" ] && ok "stuck: $x" || bad "stuck-$2 is $(systemctl is-active "stuck-$2.service"), s6-rc: ${x:-none}"
+    sync
+    ;;
+check)
+    x=$(tr '\n' ' ' <$out 2>/dev/null)
+    [ "$x" = "$2 victim " ] && ok "$2: ended, then what it needs was stopped" || bad "$2: stops ran: '$x', not '$2 victim '"
+    n=$(grep -c 's6-rc: info: service .* successfully stopped' /var/log/uinitconverter/last-shutdown-console.log)
+    [ "$n" -ge 100 ] && ok "$2: s6-rc stopped $n services" || bad "$2: s6-rc stopped only $n services"
+    # shutdown.sh reads the logs from after auditd's stop; this is before it.
+    x=$(awk -v t="$3" 'match($0, /audit\([0-9]+/) && /avc: +denied/ && substr($0, RSTART + 6, RLENGTH - 6) + 0 >= t && substr($0, RSTART + 6, RLENGTH - 6) + 0 < t + 30' /var/log/audit/audit.log)
+    [ -z "$x" ] && ok "$2: no denials during the shutdown" || bad "$2: denials: $(head -3 <<<"$x" | cut -c1-240 | tr '\n' ' ')"
+    ;;
+esac
+echo "passed: $pass  failed: $fail"
+[ "$fail" -eq 0 ]
+EOS
+
 # ssh with a time limit: QEMU's port forward accepts the connection even
 # when the guest's sshd isn't up (a boot stuck in stage 2), and ssh then
 # waits for the greeting with no end (ConnectTimeout covers only the connect).
@@ -756,7 +816,7 @@ reboot_vm() {
 
 "$VM" start "$D"
 ssh_up
-"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh" "$S/update.sh" "$S/shutdown.sh"
+"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh" "$S/update.sh" "$S/shutdown.sh" "$S/stuck.sh"
 if [ "$MODE" = upgrade ] && [ -n "${UPGRADE_HOOK:-}" ]; then
     cp "$UPGRADE_HOOK" "$S/upgrade-hook.sh"
     "$VM" copy "$D" "$S/upgrade-hook.sh"
@@ -806,6 +866,17 @@ if [ "$MODE" = default ]; then
     "$VM" ssh "$D" "sudo journalctl -b -1 --no-pager -o short-monotonic 2>/dev/null | tail -15 | cut -c1-160" | sed 's/^/   /' || true
     "$VM" ssh "$D" sudo bash in/shutdown.sh "$ASKED" || rc=$?
     "$VM" ssh "$D" sudo bash in/check.sh "$MODE" "'second s6 boot'" "$BOOT_ONLY_S6" "$BUS" "$SYSLOG" || rc=$?
+fi
+if [ "$MODE" = stuck ]; then
+    # notify's shutdown is followed by the stuck boot.
+    for k in notify boot oneshot; do
+        timeout 120 "$VM" ssh "$D" sudo bash in/stuck.sh arm $k || rc=$?
+        echo "== reboot during it"
+        reboot_vm || exit 1
+        "$VM" ssh "$D" sudo bash in/stuck.sh check $k "$ASKED" || rc=$?
+        "$VM" ssh "$D" sudo bash in/shutdown.sh "$ASKED" || rc=$?
+    done
+    "$VM" ssh "$D" sudo bash in/check.sh "$MODE" "'s6 boot after them'" "$BOOT_ONLY_S6" "$BUS" "$SYSLOG" || rc=$?
 fi
 if [ "$MODE" = update ]; then
     timeout 3600 "$VM" ssh "$D" sudo bash in/update.sh packages || rc=$?

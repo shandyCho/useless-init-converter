@@ -3,18 +3,21 @@
 use super::*;
 
 /// Whether another process holds a lock on `path`, as skalibs' fd_islocked()
-/// asks (s6-rc's change lock, s6-supervise's supervise/lock). skalibs locks
-/// with fcntl(); F_GETLK only looks.
+/// asks (s6-rc's change lock, s6-supervise's supervise/lock).
 pub fn lock_held(path: &Path) -> bool {
+    lock_holder(path).is_some()
+}
+
+/// The process that holds a write lock on `path`. skalibs locks with
+/// fcntl(); F_GETLK only looks, and names the holder.
+pub fn lock_holder(path: &Path) -> Option<i32> {
     use std::os::fd::AsRawFd;
-    let Ok(f) = fs::File::open(path) else {
-        return false;
-    };
+    let f = fs::File::open(path).ok()?;
     let mut fl: libc::flock = unsafe { std::mem::zeroed() };
     fl.l_type = libc::F_RDLCK as libc::c_short;
     fl.l_whence = libc::SEEK_SET as libc::c_short;
     let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETLK, &mut fl) };
-    r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short
+    (r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short).then_some(fl.l_pid)
 }
 
 /// A service's state as s6-supervise records it in `DIR/supervise/status`
@@ -209,7 +212,9 @@ mod tests {
         // The lock must be held by another process for F_GETLK to see it.
         let pid = unsafe { libc::fork() };
         if pid == 0 {
+            let holder = lock_holder(&d.join("supervise/lock"));
             let r = match svstatus(&d) {
+                _ if holder != Some(unsafe { libc::getppid() }) => 3,
                 SvRead::Status(s) if s.up && s.wanted_up && s.pid == 1 => {
                     fs::write(d.join("supervise/status"), [0u8; 20]).unwrap();
                     if svstatus(&d) == SvRead::Unknown {

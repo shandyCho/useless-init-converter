@@ -745,6 +745,49 @@ Type=notify
 ExecStart=/usr/bin/python3 $W/wait-ready.py $R/hold$n-ready
 EOF
 done
+# Starts that never end, for "a shutdown ends running starts".
+cat > "$U/stuck-dep.service" <<EOF
+[Service]
+ExecStart=/bin/sleep 1000
+ExecStop=/bin/sh -c 'echo stop >> $R/stuck-dep.out'
+EOF
+cat > "$U/stuck.service" <<EOF
+[Unit]
+Requires=stuck-dep.service
+After=stuck-dep.service
+[Service]
+Type=notify
+TimeoutStartSec=infinity
+ExecStart=/bin/sleep 1000
+EOF
+cat > "$U/stuck-after.service" <<EOF
+[Unit]
+Requires=stuck.service
+After=stuck.service
+[Service]
+ExecStart=/bin/sh -c 'echo started > $R/stuck-after.out; exec sleep 1000'
+EOF
+for u in stuck-oneshot stuck-oneshot@; do
+cat > "$U/$u.service" <<EOF
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo \$\$\$\$ > $R/$u.pid; exec sleep 1000'
+ExecStart=/bin/sh -c 'echo second >> $R/$u.out'
+ExecStopPost=/bin/sh -c 'echo post >> $R/$u.out'
+EOF
+done
+cat > "$U/stuck@.service" <<EOF
+[Service]
+Type=notify
+TimeoutStartSec=infinity
+ExecStart=/bin/sleep 1000
+ExecStop=/bin/true
+EOF
+cat > "$U/slow-stop.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'trap "sleep 2; echo stopped > $R/slow-stop.out; exit 0" TERM; while :; do sleep 0.1; done'
+KillMode=process
+EOF
 # Makes hold1 ready, like polkit made upowerd ready at boot.
 cat > "$U/beside1.service" <<EOF
 [Service]

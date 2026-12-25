@@ -276,6 +276,7 @@ tester의 자동 로그인 세션(자기 유닛 안의 gnome-shell, 세션 타�
 | `old-config` | 모든 패키지, `uinitconverter.conf`에 `USER_MANAGER=s6`과 `USER_FALLBACK_ON=`을 남김(0.3.0의 s6 사용자 매니저가 쓰던 것): 무시됨 |
 | `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.0`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음). `OLD_RPMS=DIR/rpmbuild/core-0.3.0`(`uinitconverter-user` 포함, `initconvert-user-setup on`)이면 `uinitconverter-user`와 드롭인 제거도 확인 |
 | `rollback` | 확인 뒤 `rbtest.service`를 켜고 `daemon-reload` 한 번(두 번째 데이터베이스). `uinitconverter.db=previous`로 부팅하면 첫 번째 데이터베이스(그 인덱스, `rbtest` 없음, 확인 항목), 옵션 없이 부팅하면 두 번째 |
+| `stuck` | 확인 뒤, 끝나지 않는 시작이 있는 동안 세 번 재부팅(`Type=notify` 서비스, 켜 둔 서비스가 붙잡은 부팅 자체의 변경, oneshot). 종료마다 25초 미만, 그 서비스들이 필요로 하는 서비스의 `ExecStop=`이 그 뒤에 실행됨, s6-rc가 멈춘 서비스 100개 이상, 거부 없음. 그다음 확인 항목을 다시 |
 | `update` | s6 부팅에서 Fedora 자체의 업데이트: tuned, tuned-ppd, cups를 업그레이드한 뒤 다시 설치(reinstall). 매번 셋 모두 재시작되어 다시 활성화되어야 하고, `Job for ... failed`, `cannot be managed`, 보류된 reload, 새로 실패한 유닛, s6rc-fdholder에 빠진 로거 파이프, AVC 거부가 없어야 하고, 그 트랜잭션에서 새로 생긴 서비스가 시작되어 로그를 남겨야 합니다. 이어서 새 커널: 재부팅 전에 기본 항목이 새 커널의 s6 항목이고 s6 initramfs가 있어야 하며, 재부팅 뒤에는 그 커널이 실행되고 그 종료의 로그와 확인 항목이 통과해야 합니다. 기본 이미지에 이미 최신 커널이 있으면 커널 부분은 `SKIP`을 출력합니다. 네트워크 필요(Fedora 업데이트) |
 
 RPM을 빨리 다시 빌드하려면 `packages/build-rpms.sh --test DIR`(packages README 참고)과 `CORE_RPMS=DIR/rpms`.

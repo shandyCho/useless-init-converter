@@ -17,6 +17,14 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   that reload never returned. gen now makes the missing pipes with s6-rc's own
   s6-rc-fdholder-filler, and removes those of services that are gone. Running
   services were not affected.
+- **A start in progress held up the shutdown.** It keeps s6-rc's lock until its
+  service is ready, and the shutdown waited for that: with a start that never
+  ends, for 3 minutes, after which every service was killed without its stop.
+  The shutdown now ends starts in progress first (`initconvert rc
+  stop-starts`), as systemd does.
+- **A oneshot's command ran on when its runner got SIGTERM.** The runner now
+  passes the signal on, runs no further command and does its cleanup
+  (`ExecStopPost=`).
 - **No SELinux denial when s6-ftrigrd crashes:** systemd-coredump asks for the
   crashed process's core limit (`getrlimit`), which the module now allows for
   `init_t`. The core was saved before, too.

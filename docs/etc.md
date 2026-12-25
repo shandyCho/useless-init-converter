@@ -144,7 +144,8 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | `initconvert-devices` | (없음) | s6 longrun `uinitconverter-devices`입니다. udev 데이터베이스와 udevd 이벤트를 읽고, 장치가 요청하는 유닛(`SYSTEMD_WANTS`)을 시작하라고 데몬에 요청합니다. uinitconverter 자체 D-Bus 인터페이스의 `StartWanted`(reload를 일으키지 않는 시작)를 씁니다. 데몬은 장치를 직접 감시하지 않습니다. |
 | `initconvert` | 위의 모든 명령(`stop-atom`/`confine`/`accept`/`accept-finish`/`connection` 제외) | 사용자가 쓰는 명령(`/usr/bin/initconvert`)입니다. 해당 명령을 처리하는 도구를 실행하므로 `initconvert reload`도 그대로 동작합니다. `fdstore`, `journal-relay`, `linkwatch`, `notify`는 설치되어 있으면 독립 도구를 실행합니다. |
 | | `log UNIT [-f]` | 서비스 로그를 보여 줍니다. 이 설치가 로그를 두는 곳에 따라 `journalctl -u`이거나, `JOURNAL=no`이면 s6-log 디렉터리에 대한 `tail`입니다. 유닛을 시작하거나 멈출 때는 `systemctl`이나 `s6-rc`를 씁니다. `initconvertd`는 데몬 역할만 합니다. |
-| | `rc stop-instances` | `rc.shutdown`(`initconvert rc shutdown`)이 가장 먼저 하는 일입니다. `dbus-send` 호출 하나로, s6-rc가 서비스를 멈추기 전에 그 서비스들 뒤에 순서가 잡힌 요청 시 인스턴스(`user@UID` 등)를 멈추라고 데몬에 요청합니다. |
+| | `rc stop-starts` | `rc.shutdown`이 가장 먼저 하는 일입니다. 서비스를 시작하고 있는 `s6-rc` 변경(부팅의 것이나 데몬의 것)과 그 변경이 실행 중인 oneshot을 끝냅니다. 그동안 시작된 서비스는 s6-rc에 기록해 순서대로 `ExecStop=`과 함께 멈추게 하고, 준비되지 않은 것은 바로 멈춥니다. `--live DIR`는 다른 live 디렉터리용입니다(테스트). |
+| | `rc stop-instances` | `rc.shutdown`(`initconvert rc shutdown`)이 그다음에 하는 일입니다. `dbus-send` 호출 하나로, s6-rc가 서비스를 멈추기 전에 그 서비스들 뒤에 순서가 잡힌 요청 시 인스턴스(`user@UID` 등)를 멈추라고 데몬에 요청합니다. |
 | | `init` | s6 부팅 항목을 설정합니다([`initconvert init`이 하는 일](#initconvert-init이-하는-일) 참고). |
 | | `--version` | 자신의 빌드와 설치된 각 도구의 빌드를 보여 줍니다. 본체 도구가 서로 다른 빌드이면 그 사실을 표시하고 종료 상태 1로 끝납니다. 도구마다 `--version`도 있습니다. |
 
@@ -460,7 +461,9 @@ s6가 계속 다시 시도합니다.
 s6 종료 때 콘솔에 나온 내용은 다음 부팅에서 `/var/log/uinitconverter/last-shutdown-console.log`
 (s6의 catch-all 로그)와 `last-shutdown-kernel.log`(종료가 시작된 뒤의 커널 로그, auditd가 멈춘 뒤의
 SELinux 거부 포함)로 볼 수 있습니다(root 전용). 종료가 시작되면 initconvertd는 새 유닛 시작과 D-Bus
-활성화를 systemd처럼 바로 거부합니다. 먼저 디스플레이 관리자(`display-manager.service`)에 멈추라고 요청해 세션이 끝날 때 새 그리터를 시작하지 않게 하고, 스코프(logind의 세션)를 멈춘 뒤 최대 11초까지 기다립니다. 그래서
+활성화를 systemd처럼 바로 거부합니다. 아직 진행 중인 시작은 systemd가 시작 작업을 취소하듯 끝냅니다(`rc stop-starts`).
+s6-rc의 잠금을 잡고 있어서 나머지 서비스의 정지가 그 시작을 기다리게 되기 때문입니다. 진행 중인 마운트는 끝날 때까지 둡니다.
+initconvertd는 먼저 디스플레이 관리자(`display-manager.service`)에 멈추라고 요청해 세션이 끝날 때 새 그리터를 시작하지 않게 하고, 스코프(logind의 세션)를 멈춘 뒤 최대 11초까지 기다립니다. 그래서
 systemd에서처럼 데스크톱 세션이 사용자 매니저가 멈추기 전에 자체 종료합니다. 그다음 요청 시 시작된 인스턴스(user@UID, user-runtime-dir@UID,
 systemd-backlight@ 등)를 logind와 D-Bus가 아직 실행 중일 때 `After=`에 맞게 멈추고, 그다음에
 s6-rc가 서비스를 멈춥니다(이 첫 단계에는 따로 2분 제한이 있습니다). s6-rc가 시작하고 3분이 지나도

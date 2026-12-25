@@ -159,7 +159,8 @@ on its own, and the core works without them.
 | `initconvert-devices` | (none) | The s6 longrun `uinitconverter-devices`: reads udev's database and udevd's events and asks the daemon to start the units devices want (`SYSTEMD_WANTS`), with `StartWanted` on uinitconverter's own D-Bus interface (a start that never reloads). The daemon itself doesn't watch devices. |
 | `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore`, `journal-relay`, `linkwatch` and `notify` run the standalone tools when they are installed. |
 | | `log UNIT [-f]` | A service's log, wherever this install keeps it: `journalctl -u`, or `tail` on its s6-log directory with `JOURNAL=no`. To start or stop a unit use `systemctl` or `s6-rc`; `initconvertd` itself is only the daemon. |
-| | `rc stop-instances` | What `rc.shutdown` does first (`initconvert rc shutdown`): one `dbus-send` call asking the daemon to stop the on-demand instances (`user@UID`, ...) before s6-rc stops the services they are ordered after. |
+| | `rc stop-starts` | What `rc.shutdown` does first: ends the `s6-rc` change that is starting services (the boot's, or one of the daemon's) and the oneshots it runs, then records in s6-rc what was started meanwhile (so it is stopped in order, with its `ExecStop=`) and stops what isn't ready. `--live DIR` for another live directory (tests). |
+| | `rc stop-instances` | What `rc.shutdown` does next (`initconvert rc shutdown`): one `dbus-send` call asking the daemon to stop the on-demand instances (`user@UID`, ...) before s6-rc stops the services they are ordered after. |
 | | `init` | Sets up the s6 boot entry (see [What `initconvert init` does](#what-initconvert-init-does)). |
 | | `--version` | This build and each installed tool's build. Says so and exits 1 when the core tools are from different builds. Each tool also has `--version`. |
 
@@ -530,7 +531,9 @@ What an s6 shutdown printed on the console is kept for the next boot in
 `/var/log/uinitconverter/last-shutdown-console.log` (s6's catch-all log) and
 `last-shutdown-kernel.log` (the kernel log from the start of the shutdown,
 including SELinux denials after auditd stops); both are root-only. Once shutdown begins, initconvertd refuses
-new unit starts and D-Bus activations at once, as systemd does. It first asks the
+new unit starts and D-Bus activations at once, as systemd does. Starts still in progress are ended (`rc
+stop-starts`), as systemd cancels its start jobs: they hold s6-rc's lock, and the
+stop of everything else would wait for them. Mounts in progress are left to finish. initconvertd first asks the
 display manager (`display-manager.service`) to stop, so it doesn't try new
 greeters when its session ends, then stops the scopes (logind's sessions) and
 waits for them, up to 11 s, so a desktop session ends by itself before its user

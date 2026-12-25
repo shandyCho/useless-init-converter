@@ -1470,6 +1470,77 @@ if [ "$journal" = no ]; then
     call StopUnit ss pipe-new.service replace
 fi
 
+section "a shutdown ends running starts"
+# A start holds s6-rc's lock until its service is ready, and rc.shutdown's
+# `s6-rc -Da change` waited for it: 180 s, then every service was killed.
+stop_starts() {
+    t0=$(date +%s)
+    timeout 60 "$IC" rc stop-starts --live "$R/live" > "$W/stop-starts.out" 2>&1
+    rc=$?
+    t1=$(date +%s)
+    [ $rc = 0 ] && [ $((t1 - t0)) -lt 5 ] && ok "$1: ended at once" || bad "$1: exit $rc after $((t1 - t0)) s: $(cat "$W/stop-starts.out")"
+}
+wait_file() { tries=50; while [ $tries -gt 0 ] && [ ! -s "$1" ]; do tries=$((tries - 1)); sleep 0.1; done; }
+svup() { s6-svstat -o up "$R/live/servicedirs/$1" 2>/dev/null; }
+# As at boot: a change of several services, by s6-rc itself.
+rm -f "$R/hold4-ready"
+$L -up change default stuck.service stuck-after.service > /dev/null 2>&1 &
+hold=$!
+tries=50
+while [ $tries -gt 0 ] && [ "$(svup stuck.service)" != true ]; do tries=$((tries - 1)); sleep 0.1; done
+: > "$R/run/shutting-down"
+# Running, but not recorded in s6-rc: one that is ready (beside2, as those
+# initconvertd starts beside a change) and one that isn't (hold4).
+# As start_beside(): with JOURNAL=no its logger, a dependency, first.
+[ $journal = no ] && s6-svc -uwU -T 5000 "$R/live/servicedirs/beside2.service.log"
+s6-svc -uwu -T 5000 "$R/live/servicedirs/beside2.service"
+s6-svc -uwu -T 5000 "$R/live/servicedirs/hold4.service"
+stop_starts "a longrun never ready"
+wait $hold 2>/dev/null
+expect_eq "its service is down" "$(svup stuck.service)" "false"
+[ ! -e "$R/stuck-after.out" ] && ok "what waited for it didn't start" || bad "stuck-after.service started"
+expect_eq "a service not ready is stopped too" "$(svup hold4.service)" "false"
+expect_eq "a ready one is left to s6-rc" "$(svup beside2.service)" "true"
+in_s6rc beside2.service && ok "recorded in it" || bad "beside2 isn't up in s6-rc: $(cat "$W/stop-starts.out")"
+in_s6rc stuck-dep.service.stop && ok "the .stop oneshot of what the start needed is up" || bad "stuck-dep.service.stop isn't up: $(cat "$W/stop-starts.out")"
+$L -b -d change beside2.service stuck-dep.service
+expect_eq "its ExecStop= runs" "$(cat "$R/stuck-dep.out" 2>/dev/null)" "stop"
+expect_eq "the others wait for s6-rc" "$(svup hello.service)" "true"
+rm -f "$R/run/shutting-down"
+# A oneshot, started by the daemon: no start timeout by default.
+call StartUnit ss stuck-oneshot.service replace
+wait_file "$R/stuck-oneshot.pid"
+kill -0 "$(cat "$R/stuck-oneshot.pid")" 2>/dev/null && ok "stuck-oneshot runs" || bad "stuck-oneshot: no process '$(cat "$R/stuck-oneshot.pid")'"
+: > "$R/run/shutting-down"
+stop_starts "a oneshot that never ends"
+kill -0 "$(cat "$R/stuck-oneshot.pid")" 2>/dev/null && bad "its command runs on" || ok "its command is gone"
+expect_eq "no further command, ExecStopPost= ran" "$(tr '\n' ' ' < "$R/stuck-oneshot.out")" "post "
+# On-demand units: the daemon ends their starts, stop-instances doesn't wait.
+rm -f "$R/run/shutting-down"
+call StartUnit ss stuck@a.service replace
+call StartUnit ss stuck-oneshot@a.service replace
+wait_file "$R/stuck-oneshot@.pid"
+kill -0 "$(cat "$R/stuck-oneshot@.pid")" 2>/dev/null && ok "stuck-oneshot@a runs" || bad "stuck-oneshot@a: no process"
+sleep 0.5
+: > "$R/run/shutting-down"
+t0=$(date +%s)
+timeout 60 "$IC" rc stop-instances --bus "$BUSADDR" > "$W/stop-instances.out" 2>&1
+expect_eq "stop-instances with stuck instances" "$?:$(cat "$W/stop-instances.out")" "0:"
+[ $(($(date +%s) - t0)) -lt 5 ] && ok "at once" || bad "stop-instances took $(($(date +%s) - t0)) s"
+tries=20
+while [ $tries -gt 0 ] && kill -0 "$(cat "$R/stuck-oneshot@.pid")" 2>/dev/null; do tries=$((tries - 1)); sleep 0.1; done
+[ $tries -gt 0 ] && ok "the on-demand oneshot's command is gone" || bad "the on-demand oneshot runs on"
+rm -f "$R/run/shutting-down"
+# A stop in progress holds the lock too, and is left to finish.
+$L -b -u change slow-stop.service
+sleep 0.3
+$L -d change slow-stop.service &
+hold=$!
+sleep 0.5
+stop_starts "a stop in progress"
+wait $hold
+expect_eq "the stop finished by itself" "$?:$(cat "$R/slow-stop.out" 2>/dev/null)" "0:stopped"
+
 section "end state"
 # A job that never finishes (logind's stop of user@0 did) holds everyone
 # waiting behind it.
