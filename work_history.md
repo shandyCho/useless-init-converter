@@ -14454,3 +14454,23 @@ The owner asked for part 283's two display bugs, then for the `systemctl stop` b
 3. This build on the real machine, with the next release or before.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-26, part 292: part 291's code on the real machine
+
+Part 291's third next step. No code change. The owner installed part 291's core RPMs (0.5.2-1.20261226005402.gcfa7c2e.dirty; the standalone ones stay at 0.5.2's release) at 01:18 and rebooted from the s6 boot at 01:25. main is pushed up to feb687b, which corrects CLAUDE.md (Fedora 45, not Artix) and the docs/etc pair (GNOME 51, not 49).
+
+- **This boot** (kernel 7.3.11, SELinux enforcing, checked 27 minutes after boot): `running`, no failed units (system or `--user`), none left in `activating` or `deactivating`, sessions 2 and 3 only, network connected, no core dump since 2026-12-24 (/var/lib/systemd/coredump), the live s6-rc lock 0600 and refused to an ordinary user, initconvertd RssAnon 5,088 kB and 4 threads. `ausearch -m AVC -ts boot`: no matches. Catch-all log: 22 condition skips, nothing else.
+- **Skipped oneshots:** alsa-restore, auth-rpcgss-module, flatpak-add-fedora-repos, iscsi-starter and selinux-autorelabel-mark (`RemainAfterExit=yes`, condition not met) are `inactive`; the five such oneshots that ran are `active`, the other 28 never started in this boot.
+- **"Previous shutdown" row: holds.** Both logs are from 01:25, 0 denials, none of its error lines, no `took` line; 5.6 s from "shutdown starts" to the kernel log's last line. NetworkManager stopped in 0.52 s, before `uinitconverterd` and `dbus` began to stop; its dispatcher call failed after 0.007 s, as before. `zram-generator --reset-device` did not fail this time, so parts 288 and 290's `Device or resource busy` does not come at every shutdown.
+- **Idle CPU** (one 45 s sample): 5.0 wakeups and 1.52 ms of CPU a second; part 290 had 6.0/3.3 and 1.35/1.18.
+- Not covered here: `activating` and `systemctl stop` during the boot's own change (the VM's `stuck` has them).
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 291's core RPMs and 0.5.2's standalone ones. The changes since 0.5.2 are under `Unreleased` in the changelog pair.
+
+### Next steps
+
+1. Owner decides when: part 285's details here and in the changelog pair.
+2. Owner: which of part 274's "Not done" memory items to do, if any.
+3. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
