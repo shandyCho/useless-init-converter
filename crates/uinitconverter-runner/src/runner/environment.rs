@@ -1,5 +1,9 @@
 //! The service's environment variables and its RuntimeDirectory= family.
 
+use std::os::fd::{AsFd, AsRawFd};
+
+use uinitconverter_base::owndir;
+
 use super::*;
 
 /// RuntimeDirectory= and its family: (setting, base, variable).
@@ -133,13 +137,18 @@ impl Runner {
             for d in self.unit.get_words("Service", key) {
                 let d = d.split(':').next().unwrap_or(&d).to_string();
                 let path = PathBuf::from(&base).join(&d);
-                fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                crate::selinux::restorecon(&path.display().to_string());
-                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode));
-                if key != "ConfigurationDirectory" {
-                    if let Some(u) = &self.user {
-                        let c = cstr(&path.display().to_string());
-                        unsafe { libc::chown(c.as_ptr(), u.uid, self.gid.unwrap_or(u.gid)) };
+                // Everything below on the open directory, not on its path:
+                // its parent may belong to the service's user.
+                let dir = owndir::make(Path::new(&base), Path::new(&d))?;
+                crate::selinux::restorecon_dir(dir.as_fd(), &path.display().to_string());
+                unsafe {
+                    libc::fchmod(dir.as_raw_fd(), mode);
+                    if let Some(u) = self
+                        .user
+                        .as_ref()
+                        .filter(|_| key != "ConfigurationDirectory")
+                    {
+                        libc::fchown(dir.as_raw_fd(), u.uid, self.gid.unwrap_or(u.gid));
                     }
                 }
                 self.writable_dirs.push(path.display().to_string());

@@ -6,6 +6,7 @@
 //! function does nothing.
 
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::sync::{Mutex, OnceLock};
 
 struct Lib {
@@ -21,6 +22,7 @@ struct Lib {
         unsafe extern "C" fn(*mut c_void, *mut *mut c_char, *const c_char, c_int) -> c_int,
     selabel_close: unsafe extern "C" fn(*mut c_void),
     lsetfilecon: unsafe extern "C" fn(*const c_char, *const c_char) -> c_int,
+    fsetfilecon: unsafe extern "C" fn(c_int, *const c_char) -> c_int,
     getcon_raw: unsafe extern "C" fn(*mut *mut c_char) -> c_int,
     getfilecon_raw: unsafe extern "C" fn(*const c_char, *mut *mut c_char) -> c_int,
     check_access: unsafe extern "C" fn(
@@ -89,6 +91,7 @@ fn open() -> Option<Lib> {
             selabel_lookup: std::mem::transmute::<*mut c_void, _>(sym(c"selabel_lookup")?),
             selabel_close: std::mem::transmute::<*mut c_void, _>(sym(c"selabel_close")?),
             lsetfilecon: std::mem::transmute::<*mut c_void, _>(sym(c"lsetfilecon")?),
+            fsetfilecon: std::mem::transmute::<*mut c_void, _>(sym(c"fsetfilecon")?),
             getcon_raw: std::mem::transmute::<*mut c_void, _>(sym(c"getcon_raw")?),
             getfilecon_raw: std::mem::transmute::<*mut c_void, _>(sym(c"getfilecon_raw")?),
             check_access: std::mem::transmute::<*mut c_void, _>(sym(c"selinux_check_access")?),
@@ -114,6 +117,26 @@ fn take(lib: &Lib, p: *mut c_char) -> String {
 /// the life of the process, and an on-demand runner waits for weeks.
 pub fn restorecon(path: &str) {
     label_as(&[(path.to_string(), path.to_string())]);
+}
+
+/// restorecon() for the open directory `fd`, which is at `path`.
+pub fn restorecon_dir(fd: BorrowedFd<'_>, path: &str) {
+    let (Some(lib), Ok(p)) = (lib(), CString::new(path)) else {
+        return;
+    };
+    // SELABEL_CTX_FILE = 0, no options.
+    let h = unsafe { (lib.selabel_open)(0, std::ptr::null(), 0) };
+    if h.is_null() {
+        return;
+    }
+    let mut con = std::ptr::null_mut();
+    unsafe {
+        if (lib.selabel_lookup)(h, &mut con, p.as_ptr(), libc::S_IFDIR as c_int) >= 0 {
+            (lib.fsetfilecon)(fd.as_raw_fd(), con);
+            (lib.freecon)(con);
+        }
+        (lib.selabel_close)(h);
+    }
 }
 
 /// Give each PATH the file_contexts label of AS, the path it will appear at

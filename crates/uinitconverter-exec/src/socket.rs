@@ -3,7 +3,9 @@
 
 use std::ffi::CString;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::loader::Unit;
@@ -78,7 +80,6 @@ pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
             .get("Socket", "SocketMode")
             .and_then(|m| u32::from_str_radix(&m, 8).ok())
             .unwrap_or(0o666);
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
         let uid = unit
             .get("Socket", "SocketUser")
             .and_then(|u| util::lookup_user(&u))
@@ -86,14 +87,41 @@ pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
         let gid = unit
             .get("Socket", "SocketGroup")
             .and_then(|g| util::lookup_group(&g));
-        if uid.is_some() || gid.is_some() {
-            let c = CString::new(path).unwrap();
-            unsafe {
-                libc::chown(c.as_ptr(), uid.unwrap_or(u32::MAX), gid.unwrap_or(u32::MAX));
-            }
-        }
+        socket_access(path, mode, uid, gid).map_err(|e| format!("{path}: {e}"))?;
     }
     Ok(fd)
+}
+
+/// Mode and owner of the socket at `path`, on the inode found once: the
+/// directory may belong to the service's user, who could put a symlink there.
+fn socket_access(path: &str, mode: u32, uid: Option<u32>, gid: Option<u32>) -> io::Result<()> {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+        .open(path)?;
+    if !f.metadata()?.file_type().is_socket() {
+        return Err(io::Error::other("not the socket just bound"));
+    }
+    // An O_PATH descriptor takes no fchmod(); its /proc link does.
+    fs::set_permissions(
+        format!("/proc/self/fd/{}", f.as_raw_fd()),
+        fs::Permissions::from_mode(mode),
+    )?;
+    if uid.is_some() || gid.is_some() {
+        let r = unsafe {
+            libc::fchownat(
+                f.as_raw_fd(),
+                c"".as_ptr(),
+                uid.unwrap_or(u32::MAX),
+                gid.unwrap_or(u32::MAX),
+                libc::AT_EMPTY_PATH,
+            )
+        };
+        if r < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// systemd's socket_ipv6_is_supported() (no IPv6 with ipv6.disable=1).
@@ -279,11 +307,16 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
         let fd = unsafe {
             libc::open(
                 c.as_ptr(),
-                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW,
             )
         };
         if fd < 0 {
             return Err(format!("open fifo {spec}: {}", errno()));
+        }
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut st) } < 0 || st.st_mode & libc::S_IFMT != libc::S_IFIFO {
+            unsafe { libc::close(fd) };
+            return Err(format!("{spec}: not a fifo"));
         }
         out.push(BoundSocket {
             fd,
@@ -375,5 +408,33 @@ pub fn remove_paths(sock: &Unit) {
                 let _ = fs::remove_file(&spec);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The mode goes to the socket itself; a symlink someone put in its
+    /// place is refused, and what it names stays as it was.
+    #[test]
+    fn socket_access_does_not_follow_symlinks() {
+        let d = std::env::temp_dir().join(format!("uinitconverter-sock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let (sock, file, link) = (d.join("s"), d.join("f"), d.join("l"));
+        let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        socket_access(&sock.to_string_lossy(), 0o640, None, None).unwrap();
+        assert_eq!(mode(&sock), 0o640);
+        fs::write(&file, "").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        for target in [&file, &sock] {
+            let _ = fs::remove_file(&link);
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            assert!(socket_access(&link.to_string_lossy(), 0o666, None, None).is_err());
+        }
+        assert_eq!((mode(&file), mode(&sock)), (0o600, 0o640));
+        fs::remove_dir_all(&d).unwrap();
     }
 }

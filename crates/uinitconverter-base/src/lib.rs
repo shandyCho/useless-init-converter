@@ -13,6 +13,7 @@ pub mod index;
 pub mod inotify;
 pub mod loader;
 pub mod mountunit;
+pub mod owndir;
 pub mod pathspec;
 pub mod servicedir;
 pub mod snapshot;
