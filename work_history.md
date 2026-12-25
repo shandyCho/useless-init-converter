@@ -14293,3 +14293,28 @@ main has the code of parts 279-284 (6b1e0fd; the last five commits not pushed); 
 4. Part 283's two display bugs.
 5. Owner: which of part 274's "Not done" memory items to do, if any.
 6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 286: 0.5.2's code on the real machine
+
+Part 285's next step 1. No code change. On the bare-metal machine of part 264 the owner installed the ten RPMs of 6bc759d (core 0.5.1-1.20261225211119.g6bc759d; fdstore 0.2.1, journal-relay 0.2.1, linkwatch 0.3.1, notify 0.2.0) at 21:41 and rebooted at 21:42 from the s6 boot.
+
+- **This boot** (kernel 7.3.11, SELinux enforcing, checked within 7 minutes of boot): `running`, no failed units (system or `--user`), `coredumpctl` lists none since 21:42, network connected, sessions 2 (tty2) and 3 (manager) only. `ausearch -m AVC -ts boot`: no matches.
+- **s6-rc's locks:** the live one and the repository's are 0600, and an ordinary user's `s6-rc -a list` is refused. The `lock` in each compiled database stays 0644: only s6-rc-compile takes it exclusively, on the database it is making (s6-rc 0.8.0.2's sources).
+- **Idle CPU** (two 45 s samples of our programs and s6's, from about 3 minutes after boot, with a new script, so not exactly part 284's method): 3.9 and 3.3 wakeups and 1.27 and 1.14 ms of CPU a second, against 11.6 and 5.0 ms with 0.5.1. The VM had 4.0/3.4 and 1.16/0.99 ms. What is left is mostly initconvertd (2.2-2.6 wakeups, 0.4 ms) and linkwatch (0.5 wakeups, 0.7 ms).
+- **Memory:** initconvertd RssAnon 4,928 kB and 4 threads at about 3 minutes (0.5.1: 4,944 kB). All 41 initconvert* processes together: RssAnon 22,980 KiB, summed RSS 192,996 KiB.
+- **Catch-all log:** every line matching `fatal|failed|error|abnormally|cannot|unable|timed out|panicked`, without `vtcon`, is a condition skip (22 lines).
+- **The shutdown before it:** both last-shutdown logs are from 21:42, 0 denials, none of `unable to rename`, `Failed to activate`, `still not down`; 7.5 s from "shutdown starts" to the kernel log's last line. One line breaks the TESTING pair's row: `initconvertd: stopping user-runtime-dir@1000.service took 2.5 s`. That time includes `user@1000`'s stop (part 168). What was slow in it was not looked into. The boot began at about 17:58 (the shutdown started 13,466 s after boot), so the daemon was 0.5.1's unless it was restarted since: the line says nothing about 0.5.2.
+- Not covered: a shutdown of a boot that ran 6bc759d (on this machine; the VM runs of part 285 have them), a live reload, a longer uptime.
+
+### Current state
+
+As in part 285, except that the owner's machine runs 6bc759d's RPMs, core and standalone. `hardening-052` is still not to be pushed before the release.
+
+### Next steps
+
+1. Owner: one more reboot, then the "Previous shutdown" row: the first shutdown of 0.5.2's daemon on this machine, and whether the `took` line comes again.
+2. The 0.5.2 release from `hardening-052` (docs/PACKAGEBUILD pair, section 2); main is fast-forwarded and pushed together with it. notes.md must be out of the tree.
+3. After the release: part 285's details here and in the changelog.
+4. Part 283's two display bugs.
+5. Owner: which of part 274's "Not done" memory items to do, if any.
+6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
