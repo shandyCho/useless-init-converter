@@ -7,13 +7,13 @@
 
 use std::ffi::CString;
 use std::fs;
-use std::mem::MaybeUninit;
-use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::event::{poll, PollFd, PollFlags, Timespec};
-use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use futures_util::StreamExt;
+use tokio::io::unix::AsyncFd;
+use tokio::io::Interest;
+use uinitconverter_base::inotify::{Events, Inotify, WatchFlags};
 
 use crate::config::Config;
 
@@ -63,18 +63,10 @@ fn watch_target(p: &str) -> PathBuf {
     cur
 }
 
-struct Inotify {
-    fd: OwnedFd,
-}
-
-impl Inotify {
-    fn new() -> Option<Inotify> {
-        let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok()?;
-        Some(Inotify { fd })
-    }
-
-    fn watch(&self, p: &Path) -> Option<i32> {
-        let mask = WatchFlags::CREATE
+fn watch(ino: &Inotify, p: &Path) -> Option<i32> {
+    ino.watch(
+        p,
+        WatchFlags::CREATE
             | WatchFlags::DELETE
             | WatchFlags::MOVED_TO
             | WatchFlags::MOVED_FROM
@@ -82,76 +74,77 @@ impl Inotify {
             | WatchFlags::MODIFY
             | WatchFlags::ATTRIB
             | WatchFlags::DELETE_SELF
-            | WatchFlags::MOVE_SELF;
-        inotify::add_watch(&self.fd, p, mask).ok()
-    }
-
-    fn unwatch(&self, wd: i32) {
-        let _ = inotify::remove_watch(&self.fd, wd);
-    }
-
-    /// Wait up to `ms` for events; returns (any event, any write-type event, any modify event).
-    fn wait(&self, ms: i64) -> (bool, bool, bool) {
-        let mut p = [PollFd::new(&self.fd, PollFlags::IN)];
-        let timeout = Timespec {
-            tv_sec: ms / 1000,
-            tv_nsec: ms % 1000 * 1_000_000,
-        };
-        if !matches!(poll(&mut p, Some(&timeout)), Ok(n) if n > 0) {
-            return (false, false, false);
-        }
-        let write_type = ReadFlags::CLOSE_WRITE
-            | ReadFlags::CREATE
-            | ReadFlags::DELETE
-            | ReadFlags::MOVED_TO
-            | ReadFlags::MOVED_FROM
-            | ReadFlags::ATTRIB
-            | ReadFlags::DELETE_SELF
-            | ReadFlags::MOVE_SELF;
-        let mut buf = [MaybeUninit::uninit(); 8192];
-        let mut events = inotify::Reader::new(&self.fd, &mut buf);
-        let (mut any, mut changed, mut modified) = (false, false, false);
-        // Until the non-blocking read has nothing left.
-        while let Ok(ev) = events.next() {
-            any = true;
-            changed |= ev.events().intersects(write_type);
-            modified |= ev.events().contains(ReadFlags::MODIFY);
-        }
-        (any, changed, modified)
-    }
-}
-
-async fn unit_active(conn: &zbus::Connection, unit: &str) -> bool {
-    let Ok(reply) = crate::client::manager_call(conn, "LoadUnit", &(unit,)).await else {
-        return false;
-    };
-    let Ok((path,)) = reply
-        .body()
-        .deserialize::<(zbus::zvariant::OwnedObjectPath,)>()
-    else {
-        return false;
-    };
-    let r = conn
-        .call_method(
-            Some("org.freedesktop.systemd1"),
-            path.as_str(),
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &("org.freedesktop.systemd1.Unit", "ActiveState"),
-        )
-        .await;
-    let Ok(r) = r else { return false };
-    let Ok((v,)) = r.body().deserialize::<(zbus::zvariant::OwnedValue,)>() else {
-        return false;
-    };
-    let s: String = <&str>::try_from(&*v)
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-    matches!(
-        s.as_str(),
-        "active" | "activating" | "reloading" | "deactivating"
+            | WatchFlags::MOVE_SELF,
     )
 }
+
+fn register(ino: Inotify) -> Option<AsyncFd<Inotify>> {
+    // SAFETY: Inotify owns its descriptor and never closes or replaces it.
+    unsafe { AsyncFd::register_with_interest(ino, Interest::READABLE) }.ok()
+}
+
+/// The unit to start, at the daemon.
+struct Target {
+    conn: zbus::Connection,
+    path: zbus::zvariant::OwnedObjectPath,
+    /// Its PropertiesChanged: the daemon tells when it ends.
+    changes: zbus::MessageStream,
+}
+
+impl Target {
+    async fn connect(cfg: &Config, unit: &str) -> Result<Target, String> {
+        let conn = crate::client::connect(cfg).await?;
+        let reply = crate::client::manager_call(&conn, "LoadUnit", &(unit,)).await?;
+        let (path,) = reply
+            .body()
+            .deserialize::<(zbus::zvariant::OwnedObjectPath,)>()
+            .map_err(|e| e.to_string())?;
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.freedesktop.DBus.Properties")
+            .and_then(|b| b.member("PropertiesChanged"))
+            .and_then(|b| b.path(path.as_str().to_string()))
+            .map_err(|e| e.to_string())?
+            .build();
+        let changes = zbus::MessageStream::for_match_rule(rule, &conn, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Target {
+            conn,
+            path,
+            changes,
+        })
+    }
+
+    async fn active(&self) -> bool {
+        let r = self
+            .conn
+            .call_method(
+                Some("org.freedesktop.systemd1"),
+                self.path.as_str(),
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &("org.freedesktop.systemd1.Unit", "ActiveState"),
+            )
+            .await;
+        let Ok(r) = r else { return false };
+        let Ok((v,)) = r.body().deserialize::<(zbus::zvariant::OwnedValue,)>() else {
+            return false;
+        };
+        let s: String = <&str>::try_from(&*v)
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        matches!(
+            s.as_str(),
+            "active" | "activating" | "reloading" | "deactivating"
+        )
+    }
+}
+
+/// Without an event, look again after this long, doubled each time up to
+/// IDLE_MAX: only for what neither inotify nor the daemon's signals show.
+const IDLE_MIN: Duration = Duration::from_secs(2);
+const IDLE_MAX: Duration = Duration::from_secs(60);
 
 pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
     let unit = uinitconverter_base::snapshot::Units::new(&cfg)
@@ -198,7 +191,8 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
         }
     };
     rt.block_on(async move {
-        let mut conn: Option<zbus::Connection> = None;
+        let mut at: Option<Target> = None;
+        let mut idle = IDLE_MIN;
         // TriggerLimitBurst within TriggerLimitIntervalSec (defaults 200 / 2 s).
         let burst: usize = unit
             .get("Path", "TriggerLimitBurst")
@@ -207,7 +201,7 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
         let mut recent: Vec<u64> = Vec::new();
         // One inotify instance for the whole run: a new one each round would
         // lose the events between closing the old and watching with the new.
-        let Some(ino) = Inotify::new().map(std::sync::Arc::new) else {
+        let Some(ino) = Inotify::new().and_then(register) else {
             eprintln!("uinitconverter[{name}]: inotify unavailable");
             return 1;
         };
@@ -219,39 +213,50 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             // while the path did not exist yet.
             let mut now: Vec<i32> = Vec::new();
             for (_, p) in &specs {
-                now.extend(ino.watch(&watch_target(p)));
+                now.extend(watch(ino.get_ref(), &watch_target(p)));
                 if Path::new(p).is_dir() {
-                    now.extend(ino.watch(Path::new(p)));
+                    now.extend(watch(ino.get_ref(), Path::new(p)));
                 }
             }
             for wd in wds.iter().filter(|w| !now.contains(w)) {
-                ino.unwatch(*wd);
+                ino.get_ref().unwatch(*wd);
             }
             wds = now;
-            if conn.is_none() {
-                conn = crate::client::connect(&cfg).await.ok();
+            if at.is_none() {
+                at = Target::connect(&cfg, &target).await.ok();
             }
-            let Some(c) = conn.clone() else {
+            let Some(t) = at.as_mut() else {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             };
             let level = specs.iter().any(|(k, p)| level_holds(k, p));
-            let mut fire = level && !unit_active(&c, &target).await;
+            let mut fire = level && !t.active().await;
             if !fire {
-                // On the blocking pool, so the connection keeps reading what
-                // the daemon sends (its signals) meanwhile; unread, they fill
-                // the socket and the daemon drops us.
-                let ino = ino.clone();
-                let Ok((_, changed, modified)) =
-                    tokio::task::spawn_blocking(move || ino.wait(2000)).await
-                else {
-                    return 1;
+                let events = tokio::select! {
+                    r = ino.readable() => {
+                        let Ok(mut ready) = r else { return 1 };
+                        let e = ino.get_ref().drain();
+                        ready.clear_ready();
+                        idle = IDLE_MIN;
+                        e
+                    }
+                    m = t.changes.next() => {
+                        idle = IDLE_MIN;
+                        if m.is_none() {
+                            // The daemon went away.
+                            at = None;
+                        }
+                        Events::default()
+                    }
+                    _ = tokio::time::sleep(idle) => {
+                        idle = (idle * 2).min(IDLE_MAX);
+                        Events::default()
+                    }
                 };
-                let edge = specs.iter().any(|(k, _)| {
-                    (k == "PathChanged" && changed)
-                        || (k == "PathModified" && (changed || modified))
+                fire = specs.iter().any(|(k, _)| {
+                    (k == "PathChanged" && events.changed)
+                        || (k == "PathModified" && (events.changed || events.modified))
                 });
-                fire = edge;
             }
             if fire {
                 let now = util::now_monotonic_usec();
@@ -262,8 +267,14 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     continue;
                 }
-                match crate::client::manager_call(&c, "StartUnit", &(target.as_str(), "replace"))
-                    .await
+                let Some(t) = &at else { continue };
+                idle = IDLE_MIN;
+                match crate::client::manager_call(
+                    &t.conn,
+                    "StartUnit",
+                    &(target.as_str(), "replace"),
+                )
+                .await
                 {
                     Ok(_) => {
                         st.set(
@@ -276,7 +287,7 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
                     Err(e) => {
                         eprintln!("uinitconverter[{name}]: starting {target}: {e}");
                         if !e.contains("org.freedesktop") {
-                            conn = None;
+                            at = None;
                         }
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
@@ -284,81 +295,4 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             }
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "uinitconverter-inotify-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    #[test]
-    fn inotify_sorts_the_events() {
-        let d = temp_dir("sort");
-        let ino = Inotify::new().unwrap();
-        assert!(ino.watch(&d).is_some());
-        // Nothing yet: the wait times out.
-        assert_eq!(ino.wait(0), (false, false, false));
-
-        let f = d.join("f");
-        fs::write(&f, "1").unwrap();
-        let (any, changed, _) = ino.wait(2000);
-        assert!(any && changed, "a new file is a change");
-
-        // Written and left open: IN_MODIFY without IN_CLOSE_WRITE.
-        use std::io::Write;
-        let mut open = fs::OpenOptions::new().append(true).open(&f).unwrap();
-        ino.wait(0);
-        open.write_all(b"2").unwrap();
-        assert_eq!(ino.wait(2000), (true, false, true));
-        drop(open);
-        assert_eq!(ino.wait(2000), (true, true, false), "closed after writing");
-
-        fs::remove_file(&f).unwrap();
-        let (any, changed, _) = ino.wait(2000);
-        assert!(any && changed, "a removed file is a change");
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn inotify_drains_more_than_one_buffer() {
-        let d = temp_dir("drain");
-        let ino = Inotify::new().unwrap();
-        assert!(ino.watch(&d).is_some());
-        // Long names, so the events take several reads of the 8 KiB buffer.
-        for i in 0..200 {
-            fs::write(d.join(format!("{i:0>200}")), "").unwrap();
-        }
-        assert!(ino.wait(2000).0);
-        assert_eq!(ino.wait(0), (false, false, false), "all read at once");
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn inotify_watches_can_go_and_be_refused() {
-        let d = temp_dir("watch");
-        let ino = Inotify::new().unwrap();
-        let wd = ino.watch(&d).unwrap();
-        assert_eq!(
-            ino.watch(&d),
-            Some(wd),
-            "the same path keeps its descriptor"
-        );
-        assert!(ino.watch(&d.join("missing")).is_none());
-        assert!(ino.watch(Path::new("bad\0path")).is_none());
-        ino.unwatch(wd);
-        // Removing a watch queues IN_IGNORED: not a change.
-        assert_eq!(ino.wait(2000), (true, false, false));
-        fs::write(d.join("f"), "").unwrap();
-        assert_eq!(ino.wait(0), (false, false, false));
-        let _ = fs::remove_dir_all(&d);
-    }
 }

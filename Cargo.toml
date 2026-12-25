@@ -15,7 +15,7 @@ uinitconverter-install = { path = "crates/uinitconverter-install" }
 uinitconverter-exec = { path = "crates/uinitconverter-exec" }
 uinitconverter-client = { path = "crates/uinitconverter-client" }
 zbus = { version = "5.19", default-features = false, features = ["tokio", "p2p"] }
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "signal"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "signal", "net"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 libc = "0.2"
 rustix = { version = "1.1", default-features = false, features = ["std", "event", "fs", "net", "process"] }

@@ -10,6 +10,7 @@ pub mod envfile;
 pub mod fdstore;
 pub mod genout;
 pub mod index;
+pub mod inotify;
 pub mod loader;
 pub mod mountunit;
 pub mod pathspec;

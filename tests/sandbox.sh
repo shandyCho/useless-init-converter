@@ -1089,6 +1089,9 @@ PathExists=$R/flag
 [Install]
 WantedBy=multi-user.target
 EOF
+# A level whose service ends after a long quiet time.
+printf '[Service]\nExecStart=/bin/sleep 1000\n' > "$U/lvl.service"
+printf '[Path]\nPathExists=%s\n[Install]\nWantedBy=multi-user.target\n' "$R/lvl-flag" > "$U/lvl.path"
 cat > "$U/chg.service" <<EOF
 [Service]
 Type=oneshot
@@ -1113,7 +1116,7 @@ disable *
 EOF
 
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"

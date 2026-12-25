@@ -39,6 +39,9 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   process's name twice instead of every process's every 2 seconds.
 - **The runner of a `Type=forking` service no longer wakes every second:** the
   pidfd reports the end of the main process at once.
+- **A path unit no longer asks for its target's state every 2 seconds:** it
+  waits for the daemon's `PropertiesChanged` and for inotify, with a fallback
+  look that backs off from 2 to 60 seconds.
 
 ## 0.5.1 (2026-12-25)
 

@@ -536,6 +536,7 @@ expect_state watch.path active/waiting
 touch "$R/flag"
 sleep 3
 expect_eq "PathExists= started the unit" "$(head -1 "$R/watch.out" 2>/dev/null)" "started"
+touch "$R/lvl-flag"
 touch "$R/chgdir/file1"
 sleep 3
 [ -s "$R/chg.out" ] && ok "PathChanged= started the unit" || bad "PathChanged= did nothing"
@@ -1469,6 +1470,19 @@ if [ "$journal" = no ]; then
     expect_log pipe-new.service "linked anew"
     call StopUnit ss pipe-new.service replace
 fi
+
+section "a path unit's service ends after a quiet time"
+# lvl.path looks every 60 s by now: the daemon's signal tells it.
+expect_state lvl.service active/running
+pid=$(prop lvl.service Service MainPID)
+kill "$pid"
+tries=20
+while [ $tries -gt 0 ]; do
+    new=$(prop lvl.service Service MainPID)
+    [ -n "$new" ] && [ "$new" != 0 ] && [ "$new" != "$pid" ] && break
+    tries=$((tries - 1)); sleep 0.2
+done
+[ $tries -gt 0 ] && ok "started again ($((20 - tries)) x 0.2 s)" || bad "lvl.service not started again: MainPID $new, was $pid"
 
 section "stop commands of a service that never started"
 # As systemd 262 does (work_history part 283): "after the start|after the stop".
