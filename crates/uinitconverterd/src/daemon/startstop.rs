@@ -351,8 +351,9 @@ impl Daemon {
         base
     }
 
-    /// Before starting a unit, retry required units that failed earlier:
-    /// s6-rc still considers them "up", so it would not run them again.
+    /// Before starting a unit, retry required units that failed earlier or
+    /// were stopped during their start: s6-rc still considers them "up", so
+    /// it would not run them again.
     pub(super) async fn repair_requirements(&self, id: &str, unit: &Unit, depth: u32) {
         if depth > 8 {
             return;
@@ -367,7 +368,10 @@ impl Daemon {
             let active = self.active_atoms().await;
             let st = self.unit_status(&did, &active, &du).await;
             let dep_state = state::for_unit(&self.cfg.run_dir, &did);
-            if st.active == "failed" || dep_state.has(keys::DEPENDENCY_FAILED) {
+            if st.active == "failed"
+                || dep_state.has(keys::DEPENDENCY_FAILED)
+                || dep_state.has(keys::PARKED)
+            {
                 Box::pin(self.repair_requirements(&did, &du, depth + 1)).await;
                 Box::pin(self.do_start(&did, &du, false)).await;
             }
@@ -385,6 +389,106 @@ impl Daemon {
         }
     }
 
+    /// Stop a unit that an s6-rc change (the boot's) is starting, as
+    /// systemd's stop job ends a start: no ExecStop=, but ExecStopPost=.
+    /// s6-rc has it down, so `s6-rc -d change` would wait for the change and
+    /// then find nothing to do, and the unit came up after the stop. Ending
+    /// the change's own s6-svc would fail the start for s6-rc, which then
+    /// skips every dependent, also those that only want the unit. So the
+    /// unit is ended and s6-rc told "ready", as for a start that failed: a
+    /// longrun's next run parks (PARK_REQUESTED), a oneshot's runner ends its
+    /// command (Result=signal, `failed`, as under systemd).
+    /// None: no such start, or it finished; the stop goes on as usual.
+    async fn end_start(&self, id: &str, unit: &Unit, kind: Kind) -> Option<&'static str> {
+        if unit.utype() != "service" || self.cfg.shutting_down() {
+            return None;
+        }
+        let begun = Instant::now();
+        let recorded = |limit: Duration| async move {
+            // Until s6-rc has it up: a start before that would find the
+            // parked process ready and take it for the service.
+            let t = Instant::now();
+            while t.elapsed() < limit {
+                let active = self.active_atoms().await;
+                if active.contains(id) || !self.s6rc_lock_held() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        self.forget_unit_state(id);
+        if !self.started_by_change(id, &self.active_atoms().await).await {
+            return None;
+        }
+        let st = state::for_unit(&self.cfg.run_dir, id);
+        if kind == Kind::Oneshot {
+            let arg = crate::index::unit_arg(id);
+            let arg: Vec<&str> = arg.split(' ').collect();
+            let limit = Duration::from_micros(unit.stop_timeout_usec().min(86_400_000_000))
+                + Duration::from_secs(10);
+            let mut told = Vec::new();
+            loop {
+                let run: Vec<u32> = util::starting_oneshots(&self.cfg.live_dir)
+                    .into_iter()
+                    .filter(|(_, a)| a.len() > arg.len() && a[a.len() - arg.len()..] == arg[..])
+                    .map(|(p, _)| p)
+                    .collect();
+                if run.is_empty() {
+                    break;
+                }
+                if begun.elapsed() > limit {
+                    return Some("timeout");
+                }
+                for p in run {
+                    if !told.contains(&p) {
+                        eprintln!("initconvertd: stop {id}: ending its start");
+                        // SAFETY: a signal to a process just looked up.
+                        unsafe { libc::kill(p as i32, libc::SIGTERM) };
+                        told.push(p);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if told.is_empty() {
+                return None;
+            }
+            recorded(Duration::from_secs(5)).await;
+            return Some("done");
+        }
+        // Skipped, failed or waiting for its socket: not running.
+        if [
+            keys::CONDITION_FAILED,
+            keys::DEPENDENCY_FAILED,
+            keys::START_FAILED,
+            keys::PARKED,
+            keys::SOCKET_WAIT,
+        ]
+        .into_iter()
+        .any(|k| st.has(k))
+        {
+            return None;
+        }
+        let sv = self.svstat(id).await?;
+        if sv.up && sv.ready {
+            // Started: s6-rc is about to record it.
+            recorded(Duration::from_secs(2)).await;
+            return None;
+        }
+        eprintln!("initconvertd: stop {id}: ending its start");
+        st.set(keys::PARK_REQUESTED, "1");
+        let r = if sv.up {
+            self.restart_longrun(id, unit, sv.pid).await
+        } else {
+            // Between two tries of Restart=: the next one parks.
+            self.wait_ready(id, unit, None).await
+        };
+        st.clear(keys::PARK_REQUESTED);
+        self.drop_stored_fds(id);
+        recorded(Duration::from_secs(5)).await;
+        self.forget_unit_state(id);
+        Some(r)
+    }
+
     pub(super) async fn do_stop(&self, id: &str, unit: &Unit) -> &'static str {
         match self.kind_of(id) {
             None => "done",
@@ -395,7 +499,13 @@ impl Daemon {
                 "done"
             }
             Some(kind) => {
-                let active = self.active_atoms().await;
+                let mut active = self.active_atoms().await;
+                if !active.contains(id) {
+                    if let Some(r) = self.end_start(id, unit, kind).await {
+                        return r;
+                    }
+                    active = self.active_atoms().await;
+                }
                 if !active.contains(id) {
                     // Mounted outside s6-rc (fstab, by hand): still unmount it.
                     if matches!(unit.utype(), "mount" | "swap") {

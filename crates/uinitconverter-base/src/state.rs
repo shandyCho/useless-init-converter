@@ -95,9 +95,14 @@ pub mod keys {
     /// EXTEND_TIMEOUT_USEC= from a starting notify service: the start
     /// timeout ends no earlier than this (monotonic usec).
     pub const EXTEND_UNTIL: &str = "extend-until";
-    /// Left by ResetFailed in place of START_FAILED: the run process still
-    /// waits as "up" for s6, but the unit is inactive, not failed.
+    /// Left by ResetFailed in place of START_FAILED, and by a stop during the
+    /// start (PARK_REQUESTED): the run process still waits as "up" for s6,
+    /// but the unit is inactive, not failed.
     pub const PARKED: &str = "parked";
+    /// Set by the daemon to stop a unit whose start another s6-rc change
+    /// (the boot's) waits for: the run script's next run takes it, reports
+    /// ready so that the change goes on, and waits as PARKED.
+    pub const PARK_REQUESTED: &str = "park-requested";
     /// Not started because a required unit (Requires=/BindsTo=/Requisite=) failed.
     pub const DEPENDENCY_FAILED: &str = "dependency-failed";
     /// Set by the daemon before `s6-svc -r`, so finish restarts regardless of Restart=.

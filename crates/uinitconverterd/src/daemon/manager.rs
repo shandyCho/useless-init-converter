@@ -46,7 +46,7 @@ impl Daemon {
         unit: &Unit,
         active: &BTreeSet<String>,
     ) -> UnitEntry {
-        let st = self.unit_status(id, active, unit).await;
+        let st = self.shown_status(id, active, unit).await;
         let (job_id, job_type) = self
             .jobs
             .lock()

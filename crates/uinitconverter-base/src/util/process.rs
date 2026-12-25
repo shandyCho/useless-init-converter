@@ -44,16 +44,18 @@ pub fn proc_descendants(pid: u32) -> Vec<u32> {
     out
 }
 
-pub fn proc_cmdline(pid: u32) -> String {
+/// A process's arguments; none if it is gone.
+pub fn proc_argv(pid: u32) -> Vec<String> {
     fs::read(format!("/proc/{pid}/cmdline"))
-        .map(|b| {
-            b.split(|&c| c == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| String::from_utf8_lossy(s).into_owned())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
         .unwrap_or_default()
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+pub fn proc_cmdline(pid: u32) -> String {
+    proc_argv(pid).join(" ")
 }
 
 /// The unified cgroup path (relative, starting with '/') of a process.

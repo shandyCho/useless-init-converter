@@ -35,7 +35,7 @@ impl Daemon {
 
     /// Whether some process (the boot's `s6-rc change`, or one of ours) holds
     /// s6-rc's change lock.
-    fn s6rc_lock_held(&self) -> bool {
+    pub(super) fn s6rc_lock_held(&self) -> bool {
         lock_held(&self.cfg.live_dir.join("lock"))
     }
 

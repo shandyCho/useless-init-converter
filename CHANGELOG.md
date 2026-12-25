@@ -5,6 +5,21 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+`work_history.md` 291부부터.
+
+### 수정
+- **조건 때문에 건너뛴 `RemainAfterExit=yes` oneshot이 `active`로 나왔습니다.**
+  이제 systemd처럼 `inactive`이고, 나중에 `systemctl start`를 하면 조건을 다시
+  검사합니다. 전에는 그 시작이 아무 일도 하지 않았습니다.
+- **부팅이 아직 시작하고 있는 유닛이 `inactive`로 나왔습니다.** 이제
+  `activating`입니다. 다른 유닛의 시작이나 직접 실행한 `s6-rc change`가 시작하는
+  유닛도 같습니다.
+- **그런 유닛의 `systemctl stop`이 아무 일도 하지 않았습니다.** 끝났다고 했지만
+  유닛은 그대로 올라왔습니다. 이제 systemd처럼 그 시작을 끝냅니다. 부팅의 나머지는
+  계속되고, 멈춘 유닛을 요구하는 유닛만 시작하지 않습니다.
+
 ## 0.5.2 (2026-12-26)
 
 0.5.1 이후의 변경: 보안 수정, 기다리지 않는 종료, systemd와 같은 시작과 정지 처리,

@@ -367,7 +367,7 @@ impl Daemon {
                     // never ran: inactive (systemd's "dependency" result)
                 } else if failed_now {
                     (s.active, s.sub) = ("failed", "failed");
-                } else if active.contains(id) && remain {
+                } else if active.contains(id) && remain && condition_ok {
                     (s.active, s.sub) = ("active", "exited");
                 }
             }
@@ -447,6 +447,50 @@ impl Daemon {
             }
         }
         s
+    }
+
+    /// Whether an s6-rc change, not a job on the unit, is starting it: the
+    /// boot's, or one that starts it as a dependency. s6-rc has it down
+    /// until it is ready.
+    pub(super) async fn started_by_change(&self, id: &str, active: &BTreeSet<String>) -> bool {
+        if active.contains(id) {
+            return false;
+        }
+        let starting = match self.kind_of(id) {
+            // The runner's word, which one that was killed leaves behind:
+            // hence only while a change runs.
+            Some(Kind::Oneshot) => {
+                let st = state::for_unit(&self.cfg.run_dir, id);
+                st.get(keys::RESULT).as_deref() == Some(state::result::RUNNING)
+            }
+            Some(Kind::Longrun) => self.svstat_cached(id).await.is_some_and(|sv| sv.wanted_up),
+            _ => false,
+        };
+        starting && self.s6rc_lock_held()
+    }
+
+    /// unit_status() as the bus shows it: also `activating` for a unit that
+    /// started_by_change(). What the daemon decides itself goes by
+    /// unit_status(): Conflicts= and PartOf= leave such a start alone.
+    pub(super) async fn shown_status(
+        &self,
+        id: &str,
+        active: &BTreeSet<String>,
+        unit: &Unit,
+    ) -> Status {
+        let mut s = self.unit_status(id, active, unit).await;
+        if s.active != "inactive" || !self.started_by_change(id, active).await {
+            return s;
+        }
+        if self.kind_of(id) == Some(Kind::Oneshot) {
+            (s.active, s.sub) = ("activating", "start");
+            return s;
+        }
+        // As if s6-rc had it up already: skipped, waiting for its socket,
+        // starting or ready.
+        let mut with = active.clone();
+        with.insert(id.to_string());
+        self.unit_status(id, &with, unit).await
     }
 
     fn default_active(&self, active: &BTreeSet<String>) -> bool {

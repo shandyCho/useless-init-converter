@@ -258,13 +258,17 @@ impl Daemon {
             let started_at = crate::util::now_realtime_usec();
             let ok = self.run_runner(runner_cmd::UP, id, None).await
                 && self.job_outcome(id, started_at, "done") == "done";
-            let remain = unit.get_bool("Service", "RemainAfterExit", false);
-            self.set_oneshot_active(id, ok && remain);
+            // Skipped by a condition: done, but inactive, as under systemd.
+            let up = ok
+                && unit.get_bool("Service", "RemainAfterExit", false)
+                && !crate::state::for_unit(&self.cfg.run_dir, id)
+                    .has(crate::state::keys::CONDITION_FAILED);
+            self.set_oneshot_active(id, up);
             self.dynamic.lock().unwrap().insert(
                 id.to_string(),
                 Dynamic {
                     kind: Kind::Oneshot,
-                    active: ok && remain,
+                    active: up,
                 },
             );
             return if ok { "done" } else { "failed" };

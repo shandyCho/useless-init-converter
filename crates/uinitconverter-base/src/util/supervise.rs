@@ -20,6 +20,28 @@ pub fn lock_holder(path: &Path) -> Option<i32> {
     (r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short).then_some(fl.l_pid)
 }
 
+/// The oneshots that s6-rc is starting: `initconvert-runner up` below its
+/// oneshot runner (s6-ipcserverd, s6-sudod, the runner), with their
+/// arguments. Without mounts and swap: ending mount(8) half way gains
+/// nothing.
+pub fn starting_oneshots(live: &Path) -> Vec<(u32, Vec<String>)> {
+    let SvRead::Status(s) = svstatus(&live.join("servicedirs/s6rc-oneshot-runner")) else {
+        return Vec::new();
+    };
+    proc_children(s.pid)
+        .into_iter()
+        .flat_map(|p| [vec![p], proc_children(p)].concat())
+        .map(|p| (p, proc_argv(p)))
+        .filter(|(_, a)| {
+            a.first().is_some_and(|a| a.ends_with("initconvert-runner"))
+                && a.iter().any(|a| a == crate::config::runner_cmd::UP)
+                && !a
+                    .last()
+                    .is_some_and(|u| u.ends_with(".mount") || u.ends_with(".swap"))
+        })
+        .collect()
+}
+
 /// A service's state as s6-supervise records it in `DIR/supervise/status`
 /// (s6's s6_svstatus_t: two TAI64N stamps, the pid as 8 bytes big-endian
 /// at 24, the wait status at 32, flags at 34: 2 finishing, 4 want up,

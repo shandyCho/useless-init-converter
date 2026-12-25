@@ -188,8 +188,9 @@ impl Runner {
         (u != u64::MAX).then(|| std::time::Duration::from_micros(u))
     }
 
-    /// A required unit (Requires=/Requisite=/BindsTo=) that failed. s6-rc
-    /// only orders units; requirement failures are enforced here.
+    /// A required unit (Requires=/Requisite=/BindsTo=) that failed or was
+    /// stopped during its start. s6-rc only orders units; requirement
+    /// failures are enforced here.
     fn failed_requirement(&self) -> Option<String> {
         let idx = crate::index::Index::load(&self.cfg);
         let mut deps = self.unit.get_words("Unit", "Requires");
@@ -202,7 +203,10 @@ impl Runner {
                 continue;
             }
             let st = crate::state::for_unit(&self.cfg.run_dir, &d);
-            if st.has(keys::START_FAILED) || st.has(keys::DEPENDENCY_FAILED) {
+            if [keys::START_FAILED, keys::DEPENDENCY_FAILED, keys::PARKED]
+                .into_iter()
+                .any(|k| st.has(k))
+            {
                 return Some(d);
             }
             let failed = st
@@ -294,13 +298,15 @@ impl Runner {
     }
 
     /// The last start never got to the service's commands: a condition, an
-    /// assertion or a required unit was in the way. systemd's stop runs
-    /// neither ExecStop= nor ExecStopPost= then.
+    /// assertion or a required unit was in the way, or the run process only
+    /// waits (PARKED). systemd's stop runs neither ExecStop= nor
+    /// ExecStopPost= then.
     fn never_started(&self) -> bool {
         [
             keys::CONDITION_FAILED,
             keys::ASSERT_FAILED,
             keys::DEPENDENCY_FAILED,
+            keys::PARKED,
         ]
         .into_iter()
         .any(|k| self.st.has(k))
@@ -310,7 +316,7 @@ impl Runner {
     /// succeeded, as systemd's.
     fn stop_runs_exec_stop(&self) -> bool {
         !self.never_started()
-            && ![keys::START_FAILED, keys::PARKED, keys::SOCKET_WAIT]
+            && ![keys::START_FAILED, keys::SOCKET_WAIT]
                 .into_iter()
                 .any(|k| self.st.has(k))
     }
@@ -372,9 +378,29 @@ impl Runner {
 
     // ---- subcommands ----
 
+    /// Stopped during its start (`systemctl stop` while the boot's change
+    /// waits for it): s6-rc hears "ready" and goes on with the units that
+    /// are only ordered after this one; those that require it don't start.
+    fn park(mut self) -> ! {
+        log(self.id(), "stopped before it was ready");
+        self.st.set(keys::PARKED, "1");
+        for k in [keys::START_FAILED, keys::MAIN_PID, keys::ACTIVATED] {
+            self.st.clear(k);
+        }
+        self.st.set(keys::RESULT, result::SUCCESS);
+        self.st.stamp(keys::INACTIVE_ENTER);
+        self.signal_ready();
+        loop {
+            unsafe { libc::pause() };
+        }
+    }
+
     /// longrun `run` script.
     pub fn cmd_run(mut self) -> i32 {
         self.take_notify_fd();
+        if self.st.take(keys::PARK_REQUESTED) {
+            self.park();
+        }
         if self.should_wait_on_demand() {
             self.st.set(keys::SOCKET_WAIT, "1");
         }

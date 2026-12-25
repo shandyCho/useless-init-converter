@@ -11,9 +11,11 @@ use std::path::Path;
 use std::process::{exit, Command};
 use std::time::{Duration, Instant};
 
-use uinitconverter_base::config::{self, runner_cmd, Config};
+use uinitconverter_base::config::{self, Config};
 use uinitconverter_base::index::stop_atom;
-use uinitconverter_base::util::{lock_holder, s6_control, svstatus, SvRead};
+use uinitconverter_base::util::{
+    lock_holder, proc_argv, s6_control, starting_oneshots, svstatus, SvRead,
+};
 
 use crate::early::{cmdline, output, quiet, run, user_sessions};
 
@@ -205,44 +207,6 @@ fn is_start(argv: &[String]) -> bool {
         })
 }
 
-fn proc_argv(pid: i32) -> Vec<String> {
-    fs::read(format!("/proc/{pid}/cmdline"))
-        .unwrap_or_default()
-        .split(|b| *b == 0)
-        .filter(|a| !a.is_empty())
-        .map(|a| String::from_utf8_lossy(a).into_owned())
-        .collect()
-}
-
-fn children(pid: i32) -> Vec<i32> {
-    fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .filter_map(|p| p.parse().ok())
-        .collect()
-}
-
-/// The oneshots that s6-rc is starting: `initconvert-runner up` below its
-/// oneshot runner (s6-ipcserverd, s6-sudod, the runner). Mounts are left to
-/// finish: ending mount(8) half way gains nothing.
-fn starting_oneshots(live: &Path) -> Vec<i32> {
-    let SvRead::Status(s) = svstatus(&live.join("servicedirs/s6rc-oneshot-runner")) else {
-        return Vec::new();
-    };
-    children(s.pid as i32)
-        .into_iter()
-        .flat_map(|p| [vec![p], children(p)].concat())
-        .filter(|p| {
-            let a = proc_argv(*p);
-            a.first().is_some_and(|a| a.ends_with("initconvert-runner"))
-                && a.iter().any(|a| a == runner_cmd::UP)
-                && !a
-                    .last()
-                    .is_some_and(|u| u.ends_with(".mount") || u.ends_with(".swap"))
-        })
-        .collect()
-}
-
 /// End the change that is starting services, as systemd's shutdown cancels
 /// start jobs. It holds s6-rc's lock until its last service is ready, and
 /// `s6-rc -Da change` would wait for that: with a start that never ends, the
@@ -254,17 +218,18 @@ fn stop_starts(live: &Path) {
     let lock = live.join("lock");
     let end = Instant::now() + Duration::from_secs(30);
     let mut told = Vec::new();
-    while let Some(pid) = lock_holder(&lock).filter(|p| is_start(&proc_argv(*p))) {
+    let holder = || lock_holder(&lock).map(|p| (p as u32, proc_argv(p as u32)));
+    while let Some(change) = holder().filter(|(_, argv)| is_start(argv)) {
         if Instant::now() >= end {
             kmsg("uinitconverter: a start still holds s6-rc's lock after 30 s\n");
             return;
         }
-        for p in [vec![pid], starting_oneshots(live)].concat() {
+        for (p, argv) in [vec![change], starting_oneshots(live)].concat() {
             if !told.contains(&p) {
                 told.push(p);
-                eprintln!("initconvert rc: ending {}", proc_argv(p).join(" "));
+                eprintln!("initconvert rc: ending {}", argv.join(" "));
                 // SAFETY: a signal to a process just looked up.
-                unsafe { libc::kill(p, libc::SIGTERM) };
+                unsafe { libc::kill(p as i32, libc::SIGTERM) };
             }
         }
         std::thread::sleep(Duration::from_millis(50));

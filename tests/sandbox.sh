@@ -627,6 +627,66 @@ ConditionPathExists=$R/cond-flag
 [Service]
 ExecStart=/bin/sleep 1000
 EOF
+# For "states as systemd shows them".
+for u in shown-cond shown-cond@; do
+cat > "$U/$u.service" <<EOF
+[Unit]
+ConditionPathExists=$R/shown-cond-flag
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo ran >> $R/$u.out'
+EOF
+done
+cat > "$U/shown-long.service" <<EOF
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 $W/wait-ready.py $R/shown-ready
+EOF
+cat > "$U/shown-skip.service" <<EOF
+[Unit]
+ConditionPathExists=$R/no-such-file
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
+cat > "$U/shown-one.service" <<EOF
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'while [ ! -e $R/shown-ready ]; do sleep 0.1; done'
+EOF
+cat > "$U/shown-after.service" <<EOF
+[Unit]
+Requires=shown-long.service
+After=shown-long.service
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
+# For "a stop ends a start of another change".
+for t in notify oneshot; do
+cat > "$U/endst-$t.service" <<EOF
+[Service]
+Type=$t
+$([ $t = oneshot ] && echo RemainAfterExit=yes)
+ExecStart=/usr/bin/python3 $W/wait-ready.py $R/endst-ready
+ExecStop=/bin/sh -c 'echo stop >> $R/endst-$t.out'
+ExecStopPost=/bin/sh -c 'echo "post \$SERVICE_RESULT" >> $R/endst-$t.out'
+EOF
+cat > "$U/endst-$t-req.service" <<EOF
+[Unit]
+Requires=endst-$t.service
+After=endst-$t.service
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
+done
+cat > "$U/endst-after.service" <<EOF
+[Unit]
+Wants=endst-notify.service endst-oneshot.service
+After=endst-notify.service endst-oneshot.service
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
 cat > "$U/slow.service" <<EOF
 [Service]
 Type=oneshot

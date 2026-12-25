@@ -411,7 +411,7 @@ impl Daemon {
         .await;
         let (_, unit) = self.load_unit(id);
         let active = self.active_atoms().await;
-        let st = self.unit_status(id, &active, &unit).await;
+        let st = self.shown_status(id, &active, &unit).await;
         let mut changed: HashMap<String, Value<'static>> = HashMap::new();
         changed.insert("ActiveState".into(), Value::from(st.active.to_string()));
         changed.insert("SubState".into(), Value::from(st.sub.to_string()));

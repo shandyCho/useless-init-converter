@@ -763,8 +763,12 @@ arm)
             [ $k = boot ] && echo 'ConditionPathExists=/var/lib/stuck-boot' >>$U/stuck-$k.service
             printf '[Service]\nType=%s\nTimeoutStartSec=infinity\nExecStart=/bin/sleep infinity\nExecStopPost=/bin/sh -c "echo %s >>%s"\n[Install]\nWantedBy=multi-user.target\n' $t $k $out >>$U/stuck-$k.service
         done
+        # Two more that the boot starts, for `systemctl stop` meanwhile.
+        for t in notify oneshot; do
+            printf '[Unit]\nConditionPathExists=/var/lib/stuck-boot\n[Service]\nType=%s\nTimeoutStartSec=infinity\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n' $t >$U/stuck-stop-$t.service
+        done
         # Before the reload that first sees it: later the s6 set decides.
-        systemctl enable --no-reload stuck-boot.service 2>&1 | sed 's/^/   /'
+        systemctl enable --no-reload stuck-boot.service stuck-stop-notify.service stuck-stop-oneshot.service 2>&1 | sed 's/^/   /'
         systemctl daemon-reload
     fi
     rm -f $out
@@ -774,19 +778,31 @@ arm)
         [ "$2" = notify ] && touch /var/lib/stuck-boot
         timeout 20 systemctl start --no-block "stuck-$2.service"
     fi
-    # s6's own state for the boot's: the daemon says inactive for a service
-    # that another s6-rc change is starting (work_history part 282).
-    starting() {
-        if [ "$1" = boot ]; then
-            [ "$(s6-svstat -o up,ready /run/service/stuck-boot.service 2>/dev/null)" = "true false" ]
-        else
-            [ "$(systemctl is-active "stuck-$1.service")" = activating ]
-        fi
-    }
+    # Also for the one that the boot's change is starting, without a job.
+    starting() { [ "$(systemctl is-active "stuck-$1.service")" = activating ]; }
     t=0
     until starting "$2" && [ "$(systemctl is-active stuck-victim.service)" = active ] || [ $t -ge 30 ]; do t=$((t + 1)); sleep 1; done
     x=$(pgrep -a -x s6-rc)
     [ $t -lt 30 ] && [ -n "$x" ] && ok "stuck: $x" || bad "stuck-$2 is $(systemctl is-active "stuck-$2.service"), s6-rc: ${x:-none}"
+    if [ "$2" = boot ]; then
+        # Stopped while the boot's change waits for them: that start ends,
+        # the change and its other starts go on.
+        t0=$(date +%s)
+        for k in notify:inactive oneshot:failed; do
+            u=stuck-stop-${k%:*}.service
+            a=$(systemctl is-active $u)
+            timeout 30 systemctl stop $u
+            r=$?
+            x="$a $r $(systemctl is-active $u) $(systemctl show -p SubState --value $u)"
+            [ "$x" = "activating 0 ${k#*:} $([ ${k#*:} = failed ] && echo failed || echo dead)" ] && ok "$u stopped during the boot's start: $x" || bad "$u stopped during the boot's start: $x"
+        done
+        [ $(($(date +%s) - t0)) -lt 15 ] && ok "both at once" || bad "the stops took $(($(date +%s) - t0)) s"
+        sleep 2
+        x="$(systemctl is-active stuck-stop-notify.service stuck-boot.service | tr '\n' ' ')"
+        [ "$x" = "inactive activating " ] && [ -n "$(pgrep -x s6-rc)" ] && ok "it stays down, the boot's change goes on" || bad "after the stops: $x, s6-rc: $(pgrep -a -x s6-rc)"
+        x=$(awk -v t="$t0" 'match($0, /audit\([0-9]+/) && /avc: +denied/ && substr($0, RSTART + 6, RLENGTH - 6) + 0 >= t' /var/log/audit/audit.log)
+        [ -z "$x" ] && ok "no denials during the stops" || bad "denials: $(head -3 <<<"$x" | cut -c1-240 | tr '\n' ' ')"
+    fi
     sync
     ;;
 check)

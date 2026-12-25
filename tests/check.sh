@@ -639,6 +639,93 @@ touch "$R/cond-flag"
 call StartUnit ss cond2.service replace
 expect_state cond2.service active/running
 
+section "states as systemd shows them"
+# A oneshot with RemainAfterExit= that its condition skipped is inactive, so
+# a later start checks the condition again (it was "active (exited)", and
+# the start did nothing).
+for u in shown-cond.service shown-cond@a.service; do
+    out="$R/shown-cond.out"
+    [ $u = shown-cond.service ] || out="$R/shown-cond@.out"
+    rm -f "$R/shown-cond-flag"
+    call StartUnit ss $u replace
+    expect_state $u inactive/dead
+    expect_eq "$u: ConditionResult" "$(prop $u Unit ConditionResult)" "false"
+    touch "$R/shown-cond-flag"
+    call StartUnit ss $u replace
+    expect_state $u active/exited
+    expect_eq "$u: ran once" "$(cat "$out" 2>/dev/null)" "ran"
+    call StopUnit ss $u replace
+    expect_state $u inactive/dead
+done
+# What a change that isn't the daemon's (the boot's) is starting.
+$L -u change shown-long.service shown-one.service shown-skip.service shown-after.service >/dev/null 2>&1 &
+hold=$!
+expect_state shown-long.service activating/start
+expect_state shown-one.service activating/start
+expect_state shown-skip.service inactive/dead
+expect_state shown-after.service inactive/dead
+$B call $MGR ListUnitsByNames as 1 shown-long.service | grep -q '"activating" "start"' && ok "in the unit list too" || bad "ListUnitsByNames: $($B call $MGR ListUnitsByNames as 1 shown-long.service)"
+kill -0 $hold 2>/dev/null && ok "the change was still running" || bad "the change ended early"
+touch "$R/shown-ready"
+wait $hold
+expect_eq "the change's exit code" "$?" "0"
+expect_state shown-long.service active/running
+expect_state shown-one.service active/exited
+expect_state shown-skip.service inactive/dead
+expect_state shown-after.service active/running
+$L -d change shown-long.service shown-one.service shown-skip.service
+expect_state shown-long.service inactive/dead
+expect_state shown-one.service inactive/dead
+
+section "a stop ends a start of another change"
+# `systemctl stop` of a unit that the boot's change was starting said "done",
+# and the unit came up all the same.
+$L -u change endst-notify.service endst-notify-req.service endst-oneshot.service endst-oneshot-req.service endst-after.service > "$W/endst.out" 2>&1 &
+hold=$!
+expect_state endst-notify.service activating/start
+expect_state endst-oneshot.service activating/start
+call StopUnit ss endst-notify.service replace
+expect_state endst-notify.service inactive/dead
+expect_eq "Result of a longrun" "$(prop endst-notify.service Service Result)" "success"
+expect_eq "its stop commands" "$(cat "$R/endst-notify.out" 2>/dev/null)" "post success"
+kill -0 $hold 2>/dev/null && ok "the change goes on" || bad "the change ended: $(cat "$W/endst.out")"
+expect_state endst-oneshot.service activating/start
+call StopUnit ss endst-oneshot.service replace
+# As systemd shows a oneshot ended by the stop's signal.
+expect_state endst-oneshot.service failed/failed
+expect_eq "Result of a oneshot" "$(prop endst-oneshot.service Service Result)" "signal"
+expect_eq "its stop commands" "$(cat "$R/endst-oneshot.out" 2>/dev/null)" "post signal"
+tries=50
+while [ $tries -gt 0 ] && kill -0 $hold 2>/dev/null; do tries=$((tries - 1)); sleep 0.2; done
+[ $tries -gt 0 ] && ok "the change ended" || { bad "the change still runs"; kill $hold; }
+wait $hold
+expect_eq "the change's exit code" "$?" "0"
+expect_state endst-after.service active/running
+expect_state endst-notify-req.service inactive/dead
+expect_state endst-oneshot-req.service inactive/dead
+expect_state endst-notify.service inactive/dead
+[ -z "$(find "$R/run/units" -name park-requested)" ] && ok "no request left behind" || bad "park-requested left"
+# A later start of what requires them starts them too, and a stop is a stop.
+touch "$R/endst-ready"
+call StartUnit ss endst-notify-req.service replace
+expect_state endst-notify-req.service active/running
+expect_state endst-notify.service active/running
+: > "$R/endst-notify.out"
+call StopUnit ss endst-notify.service replace
+expect_state endst-notify.service inactive/dead
+expect_state endst-notify-req.service inactive/dead
+expect_eq "stop commands once it ran" "$(tr '\n' ' ' < "$R/endst-notify.out")" "stop post success "
+# Parked, then stopped by s6-rc: its commands ran at the first stop.
+rm -f "$R/endst-ready" "$R/endst-notify.out"
+$L -u change endst-notify.service > /dev/null 2>&1 &
+hold=$!
+expect_state endst-notify.service activating/start
+call StopUnit ss endst-notify.service replace
+expect_state endst-notify.service inactive/dead
+wait $hold
+$L -b -d change endst-notify.service endst-oneshot.service endst-after.service
+expect_eq "stop commands ran once" "$(cat "$R/endst-notify.out" 2>/dev/null)" "post success"
+
 section "job queue"
 call StartUnit ss slow.service replace &
 sleep 0.3

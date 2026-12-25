@@ -5,6 +5,21 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+`work_history.md`, part 291-.
+
+### Fixed
+- **A `RemainAfterExit=yes` oneshot skipped by its condition was `active`.** It
+  is `inactive` now, as with systemd, and a later `systemctl start` checks the
+  condition again; before, that start did nothing.
+- **A unit that the boot was still starting was shown as `inactive`.** It is
+  `activating` now, also when another unit's start or an `s6-rc change` by hand
+  is starting it.
+- **`systemctl stop` of such a unit did nothing.** It said it was done, and the
+  unit came up all the same. The stop now ends the start, as with systemd; the
+  rest of the boot goes on, without the units that require the stopped one.
+
 ## 0.5.2 (2026-12-26)
 
 Changes since 0.5.1: security fixes, a shutdown that no longer waits, starts and

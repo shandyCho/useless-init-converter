@@ -255,7 +255,7 @@ impl Daemon {
         }
         // The status (s6-svstat) only for the interfaces that show it.
         let status = if want_unit || (want_type && unit.utype() == "service") {
-            Some(self.unit_status(id, active, unit).await)
+            Some(self.shown_status(id, active, unit).await)
         } else {
             None
         };
