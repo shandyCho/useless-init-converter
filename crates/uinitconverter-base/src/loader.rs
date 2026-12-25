@@ -74,9 +74,18 @@ pub struct UnitName<'a> {
     pub is_template: bool,
 }
 
+/// The longest unit name (systemd's UNIT_NAME_MAX, without its NUL).
+const NAME_MAX: usize = 255;
+
+/// None for what systemd's unit_name_is_valid() refuses: longer than
+/// NAME_MAX, or with anything but ASCII letters, digits and `:-_.\@`.
 pub fn parse_name(name: &str) -> Option<UnitName<'_>> {
+    let valid = |b: u8| b.is_ascii_alphanumeric() || b":-_.\\@".contains(&b);
+    if name.len() > NAME_MAX || !name.bytes().all(valid) {
+        return None;
+    }
     let (stem, suffix) = name.rsplit_once('.')?;
-    if !UNIT_SUFFIXES.contains(&suffix) || stem.is_empty() || name.contains('/') {
+    if !UNIT_SUFFIXES.contains(&suffix) || stem.is_empty() {
         return None;
     }
     match stem.split_once('@') {
@@ -599,6 +608,19 @@ mod tests {
 
     #[test]
     fn names() {
+        assert!(parse_name("dev-disk-by\\x2duuid-a:b_c.d.mount").is_some());
+        assert!(parse_name("sshd@2-::1:22-::1:7000.service").is_some());
+        for bad in [
+            "a/b.service",
+            "a b.service",
+            "a\nb.service",
+            "a@é.service",
+            "@a.service",
+        ] {
+            assert!(parse_name(bad).is_none(), "{bad}");
+        }
+        assert!(parse_name(&format!("{}.service", "a".repeat(247))).is_some());
+        assert!(parse_name(&format!("{}.service", "a".repeat(248))).is_none());
         let n = parse_name("getty@tty1.service").unwrap();
         assert_eq!(
             (n.prefix, n.instance, n.suffix),

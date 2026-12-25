@@ -25,6 +25,20 @@ pub(super) const FLAG_RUNTIME: u64 = 1;
 
 pub(super) const FLAG_FORCE: u64 = 2;
 
+/// systemd's env_assignment_is_valid(): the assignments go to a file, one
+/// per line.
+fn env_valid(s: &str) -> bool {
+    let Some((k, v)) = s.split_once('=') else {
+        return false;
+    };
+    !k.is_empty()
+        && !k.starts_with(|c: char| c.is_ascii_digit())
+        && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !v
+            .chars()
+            .any(|c| c.is_ascii_control() && c != '\t' && c != '\n')
+}
+
 impl Daemon {
     pub(super) async fn unit_entry(
         &self,
@@ -154,13 +168,13 @@ impl Daemon {
         match member {
             "GetUnit" => {
                 let (name,): (String,) = Self::args(msg)?;
+                if crate::loader::parse_name(&name).is_none() {
+                    return Err(err(E_NO_UNIT, format!("Unit {name} not loaded.")));
+                }
                 let (id, unit) = self.load_unit(&name);
                 let known =
                     self.kind_of(&id).is_some() || self.transient.lock().unwrap().contains_key(&id);
-                if !known
-                    && (unit.load_state == LoadState::NotFound
-                        || crate::loader::parse_name(&name).is_none())
-                {
+                if !known && unit.load_state == LoadState::NotFound {
                     return Err(err(E_NO_UNIT, format!("Unit {name} not loaded.")));
                 }
                 self.mac_check(c, msg, Some(&unit), "status").await?;
@@ -411,6 +425,9 @@ impl Daemon {
                     "UnsetEnvironment" => (Self::args::<(Vec<String>,)>(msg)?.0, Vec::new()),
                     _ => Self::args(msg)?,
                 };
+                if !set.iter().all(|s| env_valid(s)) {
+                    return Err(err(E_INVALID_ARGS, "Invalid environment assignments"));
+                }
                 {
                     let mut env = self.manager_env.lock().unwrap();
                     for u in &unset {
@@ -579,6 +596,19 @@ impl Daemon {
                 E_UNKNOWN_METHOD,
                 format!("Unknown method {member} or interface {MANAGER_IFACE}."),
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn environment_assignments() {
+        for ok in ["A=1", "_x=", "LANG=ko_KR.UTF-8", "A=b=c", "A=two\nlines"] {
+            assert!(super::env_valid(ok), "{ok}");
+        }
+        for bad in ["A", "=1", "1A=1", "A B=1", "A\nB=1", "A=\x1b[0m"] {
+            assert!(!super::env_valid(bad), "{bad}");
         }
     }
 }

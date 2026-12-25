@@ -117,10 +117,11 @@ impl Daemon {
                 None => {
                     let v = install::unit_file_state(&self.cfg, id).unwrap_or_default();
                     let v = install::set_file_state(&self.cfg, id, v);
-                    self.file_state_cache
-                        .lock()
-                        .unwrap()
-                        .insert(id.to_string(), v.clone());
+                    let mut cache = self.file_state_cache.lock().unwrap();
+                    if cache.len() >= super::super::UNIT_CACHE_MAX {
+                        cache.clear();
+                    }
+                    cache.insert(id.to_string(), v.clone());
                     v
                 }
             }

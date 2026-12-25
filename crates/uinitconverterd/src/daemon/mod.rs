@@ -185,6 +185,9 @@ fn op(p: String) -> ObjectPath<'static> {
     ObjectPath::try_from(p).unwrap_or_else(|_| ObjectPath::try_from("/").unwrap())
 }
 
+/// Units kept in unit_cache; Fedora has about 600 unit files.
+const UNIT_CACHE_MAX: usize = 4096;
+
 impl Daemon {
     /// Resolve aliases and load the unit file.
     fn load_unit(&self, name: &str) -> (String, Unit) {
@@ -222,12 +225,17 @@ impl Daemon {
             let ld = Loader::new(&self.cfg);
             crate::snapshot::Snapshot::take(&ld, ld.load(resolved))
         });
-        // Not-found units are re-read every time (systemd retries them too).
-        if snap.unit.load_state != LoadState::NotFound {
-            self.unit_cache
-                .lock()
-                .unwrap()
-                .insert(resolved.to_string(), snap.clone());
+        // Not-found units are re-read every time (systemd retries them too),
+        // and what isn't a unit's name is never kept.
+        if snap.unit.load_state != LoadState::NotFound
+            && crate::loader::parse_name(resolved).is_some()
+        {
+            let mut cache = self.unit_cache.lock().unwrap();
+            // Any caller may ask for any instance of a template.
+            if cache.len() >= UNIT_CACHE_MAX {
+                cache.clear();
+            }
+            cache.insert(resolved.to_string(), snap.clone());
         }
         snap
     }

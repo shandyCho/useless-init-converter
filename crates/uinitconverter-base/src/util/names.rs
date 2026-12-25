@@ -28,6 +28,12 @@ pub fn path_component(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Two hex digits as a byte.
+fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let d = |c: u8| (c as char).to_digit(16);
+    Some((d(hi)? * 16 + d(lo)?) as u8)
+}
+
 pub fn bus_label_unescape(s: &str) -> String {
     if s == "_" {
         return String::new();
@@ -37,7 +43,7 @@ pub fn bus_label_unescape(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'_' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(v) = hex_byte(b[i + 1], b[i + 2]) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -81,7 +87,7 @@ pub fn unit_name_unescape(s: &str) -> String {
         if b[i] == b'-' {
             out.push(b'/');
         } else if b[i] == b'\\' && i + 3 < b.len() && b[i + 1] == b'x' {
-            if let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16) {
+            if let Some(v) = hex_byte(b[i + 2], b[i + 3]) {
                 out.push(v);
                 i += 4;
                 continue;
@@ -197,6 +203,9 @@ mod tests {
         assert_eq!(bus_label_unescape("sshd_2eservice"), "sshd.service");
         assert_eq!(unit_name_unescape("dev-sda1"), "dev/sda1");
         assert_eq!(unit_name_unescape("a\\x2db"), "a-b");
+        // Not hex, and no character boundary after it.
+        assert_eq!(unit_name_unescape("a\\x€b"), "a\\x€b");
+        assert_eq!(bus_label_unescape("a_€b"), "a_€b");
     }
 
     #[test]
