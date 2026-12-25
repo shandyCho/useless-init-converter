@@ -14346,3 +14346,25 @@ Part 286's next step 1: the owner rebooted at 21:57, the first shutdown of 6bc75
 4. Part 283's two display bugs.
 5. Owner: which of part 274's "Not done" memory items to do, if any.
 6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 288: part 287's fix on the real machine
+
+Part 287's next step 1. No code change. The owner installed 06e4ea1's core RPMs (0.5.1-1.20261225221443) at 22:52, ran `initconvert init --yes`, powered off at 23:09 and booted s6 again. The daemon had been restarted at 22:53:53, so that shutdown ran 06e4ea1's daemon and rc.shutdown step. Read from the owner's copy of both last-shutdown logs and NetworkManager's lines.
+
+- **"Previous shutdown" row: holds.** 2.6 s from the power-off request (23:09:05.598) to the last service (08.163), against 26.4 s in part 287; 5.7 s from "shutdown starts" to the kernel log's last line. No denials, none of its error lines, no `took` line.
+- **The order is the new one:** NetworkManager stopped in 0.48 s (07.172 to 07.655), `uinitconverterd` began to stop at 07.927 and `dbus` at 07.938.
+- **NetworkManager's dispatcher call still fails, but in 0.003 s instead of 25.020 s:** `a concurrent deactivation request is already in progress`, as NetworkManager-dispatcher stops in the same change.
+- **Two other lines, neither from this fix as far as seen:** `cups.path: starting cups.service: ... Broken pipe` at 22:53:53 is the daemon's restart during the update (pathunit.rs reconnects and retries). `zram-generator --reset-device zram0 exited 1` (`Device or resource busy`) at the shutdown, with no `swapoff ... failed` line before it; the VM's `stuck` and `upgrade` serial logs have it too. It has no effect at a power-off; the cause was not looked into.
+- **The boot after it** (2 minutes after boot): `running`, no failed units (system or `--user`), no core dumps, sessions 2 and 3 only, network connected, SELinux enforcing, the live s6-rc lock 0600, initconvertd RssAnon 5,080 kB and 4 threads. The owner ran the two checks that need root: `ausearch -m AVC -ts boot` has no matches, and the catch-all log has no line matching `fatal|failed|error|cannot|unable|timed out` besides `vtcon` and the condition skips.
+
+### Current state
+
+`hardening-052` has everything for 0.5.2 and is still not to be pushed before the release. The owner's machine runs 06e4ea1's core RPMs and 6bc759d's standalone ones.
+
+### Next steps
+
+1. The 0.5.2 release from `hardening-052` (docs/PACKAGEBUILD pair, section 2); main is fast-forwarded and pushed together with it. notes.md must be out of the tree.
+2. After the release: part 285's details here and in the changelog.
+3. Part 283's two display bugs.
+4. Owner: which of part 274's "Not done" memory items to do, if any.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
