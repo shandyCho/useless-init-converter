@@ -157,7 +157,15 @@ impl Runner {
         if matches!(self.unit.utype(), "mount" | "swap") {
             return self.mount_job(false);
         }
-        if self.unit.get_bool("Service", "RemainAfterExit", false) {
+        // A start that failed was cleaned up then, ExecStopPost= included.
+        let failed = self
+            .st
+            .get(keys::RESULT)
+            .is_some_and(|r| result::is_failure(&r));
+        if self.unit.get_bool("Service", "RemainAfterExit", false)
+            && self.stop_runs_exec_stop()
+            && !failed
+        {
             let _ = self.run_list("ExecStop", &[]);
             self.cleanup(result::SUCCESS, Status::Exited(0), true);
         }

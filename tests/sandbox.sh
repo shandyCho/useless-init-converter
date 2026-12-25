@@ -745,6 +745,37 @@ Type=notify
 ExecStart=/usr/bin/python3 $W/wait-ready.py $R/hold$n-ready
 EOF
 done
+# Which stop commands run for a service that did or didn't start: "stop
+# commands of a service that never started".
+printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/false\n' > "$U/sp-bad.service"
+for t in long one; do
+    for c in ok cond assert dep execcond pre fail; do
+        u=sp-$t-$c
+        {
+            echo "[Unit]"
+            case $c in
+            cond) echo "ConditionPathExists=$R/no-such-file" ;;
+            assert) echo "AssertPathExists=$R/no-such-file" ;;
+            dep) printf 'Requires=sp-bad.service\nAfter=sp-bad.service\n' ;;
+            esac
+            echo "[Service]"
+            [ $t = one ] && printf 'Type=oneshot\nRemainAfterExit=yes\n'
+            case $c in
+            execcond) echo "ExecCondition=/bin/false" ;;
+            pre) echo "ExecStartPre=/bin/false" ;;
+            esac
+            case $t-$c in
+            *-fail) echo "ExecStart=/bin/false" ;;
+            one-*) echo "ExecStart=/bin/true" ;;
+            *) echo "ExecStart=/bin/sleep 1000" ;;
+            esac
+            echo "ExecStop=/bin/sh -c 'echo stop >> $R/$u.out'"
+            echo "ExecStopPost=/bin/sh -c 'echo post >> $R/$u.out'"
+        } > "$U/$u.service"
+    done
+    # On demand, by the daemon.
+    sed "s/$t-cond.out/$t-cond@.out/" "$U/sp-$t-cond.service" > "$U/sp-$t-cond@.service"
+done
 # Starts that never end, for "a shutdown ends running starts".
 cat > "$U/stuck-dep.service" <<EOF
 [Service]

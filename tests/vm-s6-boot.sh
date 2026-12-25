@@ -784,9 +784,6 @@ arm)
     sync
     ;;
 check)
-    # stuck-boot's condition failed in oneshot's boot, and the runner still
-    # runs its ExecStopPost= (part 282): not what is checked here.
-    [ "$2" = oneshot ] && sed -i '/^boot$/d' $out
     x=$(tr '\n' ' ' <$out 2>/dev/null)
     [ "$x" = "$2 victim " ] && ok "$2: ended, then what it needs was stopped" || bad "$2: stops ran: '$x', not '$2 victim '"
     n=$(grep -c 's6-rc: info: service .* successfully stopped' /var/log/uinitconverter/last-shutdown-console.log)

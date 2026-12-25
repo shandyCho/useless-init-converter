@@ -22,6 +22,10 @@
   먼저 끝냅니다(`initconvert rc stop-starts`).
 - **oneshot의 러너가 SIGTERM을 받으면 명령이 계속 실행되었습니다.** 이제 러너가 신호를
   전달하고, 다음 명령을 실행하지 않고, 정리(`ExecStopPost=`)를 합니다.
+- **시작된 적이 없는 서비스에도 정지 명령이 실행되었습니다.** 조건이나 assert, 필요한
+  유닛이 실패한 서비스를 멈출 때도 `ExecStopPost=`이, 경우에 따라 `ExecStop=`도 실행되었고,
+  시작에 실패한 뒤에도 `ExecStop=`이 실행되었습니다. 이제 systemd 262와 같게 실행되며,
+  `ExecCondition=`이 건너뛴 서비스의 `ExecStopPost=`은 정지할 때가 아니라 그때 실행됩니다.
 - **s6-ftrigrd가 죽을 때 나던 SELinux 거부가 없습니다:** systemd-coredump가 죽은
   프로세스의 코어 제한을 묻는데(`getrlimit`), 이제 모듈이 `init_t`에 대해 허용합니다.
   코어는 전에도 저장되었습니다.

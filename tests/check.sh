@@ -1470,6 +1470,31 @@ if [ "$journal" = no ]; then
     call StopUnit ss pipe-new.service replace
 fi
 
+section "stop commands of a service that never started"
+# As systemd 262 does (work_history part 283): "after the start|after the stop".
+sp() { [ ! -e "$R/sp-$1.out" ] || tr '\n' ' ' < "$R/sp-$1.out"; }
+sp_check() {
+    call StartUnit ss "$2.service" replace
+    # The daemon answers the stop once the start is over.
+    sleep 0.7
+    a=$(sp "$1")
+    call StopUnit ss "$2.service" replace
+    tries=30
+    while [ $tries -gt 0 ] && ! $B call $MGR ListJobs | grep -qx 'a(usssoo) 0'; do tries=$((tries - 1)); sleep 0.1; done
+    sleep 0.3
+    expect_eq "$2" "$a|$(sp "$1")" "$3"
+}
+for t in long one; do
+    sp_check $t-ok sp-$t-ok "|stop post "
+    sp_check $t-cond sp-$t-cond "|"
+    sp_check $t-cond@ sp-$t-cond@a "|"
+    sp_check $t-assert sp-$t-assert "|"
+    sp_check $t-dep sp-$t-dep "|"
+    sp_check $t-execcond sp-$t-execcond "post |post "
+    sp_check $t-pre sp-$t-pre "post |post "
+    sp_check $t-fail sp-$t-fail "post |post "
+done
+
 section "a shutdown ends running starts"
 # A start holds s6-rc's lock until its service is ready, and rc.shutdown's
 # `s6-rc -Da change` waited for it: 180 s, then every service was killed.

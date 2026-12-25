@@ -25,6 +25,11 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 - **A oneshot's command ran on when its runner got SIGTERM.** The runner now
   passes the signal on, runs no further command and does its cleanup
   (`ExecStopPost=`).
+- **Stop commands ran for services that never started.** For a service whose
+  condition, assertion or required unit had failed, a stop still ran
+  `ExecStopPost=`, and in some cases `ExecStop=`; `ExecStop=` also ran after a
+  failed start. They now run as with systemd 262, and a service that
+  `ExecCondition=` skips gets its `ExecStopPost=` then, not at the stop.
 - **No SELinux denial when s6-ftrigrd crashes:** systemd-coredump asks for the
   crashed process's core limit (`getrlimit`), which the module now allows for
   `init_t`. The core was saved before, too.

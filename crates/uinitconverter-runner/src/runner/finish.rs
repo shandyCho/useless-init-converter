@@ -215,7 +215,9 @@ impl Runner {
             }
         };
         kill_leftovers();
-        let _ = self.run_list("ExecStopPost", &env);
+        if !self.never_started() {
+            let _ = self.run_list("ExecStopPost", &env);
+        }
         kill_leftovers();
         if let Some(sock) = self.st.get(keys::NOTIFY_SOCKET) {
             let _ = fs::remove_file(sock);

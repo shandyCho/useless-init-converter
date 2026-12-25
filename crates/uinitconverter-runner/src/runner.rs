@@ -294,6 +294,28 @@ impl Runner {
         Ok(())
     }
 
+    /// The last start never got to the service's commands: a condition, an
+    /// assertion or a required unit was in the way. systemd's stop runs
+    /// neither ExecStop= nor ExecStopPost= then.
+    fn never_started(&self) -> bool {
+        [
+            keys::CONDITION_FAILED,
+            keys::ASSERT_FAILED,
+            keys::DEPENDENCY_FAILED,
+        ]
+        .into_iter()
+        .any(|k| self.st.has(k))
+    }
+
+    /// Whether a stop runs ExecStop=: only for a service whose start
+    /// succeeded, as systemd's.
+    fn stop_runs_exec_stop(&self) -> bool {
+        !self.never_started()
+            && ![keys::START_FAILED, keys::PARKED, keys::SOCKET_WAIT]
+                .into_iter()
+                .any(|k| self.st.has(k))
+    }
+
     /// Conditions and ExecCondition=. Ok(false) means "skip".
     fn check_conditions(&self) -> Result<bool, String> {
         let ev = conditions::evaluate(&self.unit);
@@ -311,7 +333,12 @@ impl Runner {
             for cmd in execcmd::parse(&line)? {
                 match self.spawn_wait(&cmd, &[]) {
                     Status::Exited(0) => {}
-                    Status::Exited(c) if (1..255).contains(&c) => {
+                    st @ Status::Exited(c) if (1..255).contains(&c) => {
+                        // Unlike a failed Condition*=, systemd ends this
+                        // one as a service that ran: ExecStopPost= now, not
+                        // at the stop (cleanup() skips it by the key). Not
+                        // a stop: its sockets keep their paths.
+                        self.cleanup("exec-condition", st, false);
                         self.st.set(
                             keys::CONDITION_FAILED,
                             &format!("ExecCondition={} exited {c}", cmd.path),

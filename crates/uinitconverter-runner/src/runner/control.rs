@@ -4,8 +4,12 @@
 use super::*;
 
 impl Runner {
-    /// ExecStop= of a longrun (called by the daemon before s6-rc -d).
+    /// ExecStop= of a longrun (called by the daemon before s6-rc -d), if it
+    /// runs: without a main PID it has ended already.
     pub fn cmd_stop_exec(self, main_pid: Option<u32>) -> i32 {
+        if main_pid.is_none() || !self.stop_runs_exec_stop() {
+            return 0;
+        }
         let env: Vec<(String, String)> = main_pid
             .map(|p| vec![("MAINPID".to_string(), p.to_string())])
             .unwrap_or_default();
@@ -22,16 +26,7 @@ impl Runner {
     /// for socket activity. Always 0: s6-rc would keep a service whose
     /// ExecStop= failed up.
     pub fn cmd_stop_atom(self) -> i32 {
-        let skipped = [
-            keys::SOCKET_WAIT,
-            keys::CONDITION_FAILED,
-            keys::DEPENDENCY_FAILED,
-            keys::START_FAILED,
-            keys::PARKED,
-        ]
-        .into_iter()
-        .any(|k| self.st.has(k));
-        if skipped {
+        if !self.stop_runs_exec_stop() {
             return 0;
         }
         let Some(sv_pid) = supervisor::up_pid(&self.cfg, self.id()) else {
