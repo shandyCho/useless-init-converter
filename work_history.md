@@ -14423,7 +14423,7 @@ Part 289's next step 1. No code change. The owner published 0.5.2 (2026-12-26 00
 
 ## 2026-12-26, part 291: units the boot is still starting, and skipped oneshots
 
-The owner asked for part 283's two display bugs, then for the `systemctl stop` bug found on the way. For the version after 0.5.2. Branch `unit-state-display`, on top of part 290: the commit with this entry.
+The owner asked for part 283's two display bugs, then for the `systemctl stop` bug found on the way. For the version after 0.5.2. Branch `unit-state-display`, on top of part 290: 4486ea6, fast-forwarded into main.
 
 - **A `RemainAfterExit=yes` oneshot that its condition skipped is `inactive`** (was `active (exited)`), template instances too. Not only display: do_start() trusted that state, so a later `systemctl start` did nothing; it checks the condition again now, as systemd does.
 - **A unit that an s6-rc change is starting without a job on it (the boot's, or as a dependency) is `activating`** (was `inactive`): `shown_status()` in status.rs, used only where the state goes out on the bus. What the daemon decides itself (Conflicts=, PartOf=, StopWhenUnneeded=) still goes by `unit_status()`, so those leave such a start alone, as before.
@@ -14433,20 +14433,23 @@ The owner asked for part 283's two display bugs, then for the `systemctl stop` b
 - **`parked` now counts as a requirement that isn't there:** a unit that requires a parked one doesn't start in the same change, and a start of it through the daemon starts the parked one first. The same goes for a unit parked by `reset-failed`.
 - `starting_oneshots()` moved from rc.rs to base (util/supervise.rs), as the daemon needs it too.
 
+**Caller** (the scope rule): an admin running `systemctl stop`, `start` or `is-active`/`status` while the boot, or another unit's start, is still going on. No program or Fedora unit that needs it is known. The three are corrections of commands that already existed; no D-Bus method or property was added.
+
 **Limits:** a unit that the change has not begun to start yet can't be stopped this way and still comes up. A oneshot that handles the SIGTERM and exits 0 is `failed` here and `inactive` under systemd (part 282's choice: its work wasn't finished).
 
 **Tests:**
 - cargo 179/0. Sandbox with SANDBOX_S6NET_BIN: 500/0, `SANDBOX_JOURNAL=no` 514/0, `SANDBOX_FDSTORE=no` 488/0. New sections "states as systemd shows them" (against part 290's daemon it fails 6 checks, covering both display bugs) and "a stop ends a start of another change" (not run against the old daemon; the bug was shown by hand in a sandbox first).
 - VM, core RPMs 0.5.2-1.20261226005402.gcfa7c2e.dirty (this code) and 6bc759d's standalone ones, two lanes, 0 failed (passed): `default` 92, `stuck` 125, `rollback` 110, `update` 124, `upgrade` from 0.5.1 63, `old-config` 42, and vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7. `stuck` now goes by `systemctl is-active` for the boot's own start and stops a service and a oneshot during it: no denials. s6-ftrigrd crashed during reloads in some runs, repaired.
-- Not run: the standalone projects' tests (untouched), and this build on the real machine.
+- Standalone (untouched, run after the commit): fdstore 10, journal-relay 7, linkwatch 7, notify 10, 0 failed.
+- Not run: this build on the real machine.
 
 ### Current state
 
-0.5.2 is published and runs on the owner's machine. `unit-state-display` has this part; main is at part 290 (cfa7c2e), not pushed. This build's RPMs are in `~/uinitconverter-vm/rpmbuild/core/rpms`.
+0.5.2 is published and runs on the owner's machine. main has this part; 4486ea6 is pushed, the correction of this entry after it is not. RPMs of this code are in `~/uinitconverter-vm/rpmbuild/core/rpms`, built just before the commit (0.5.2-1.20261226005402.gcfa7c2e.dirty; only a code comment changed since).
 
 ### Next steps
 
-1. Owner: merge `unit-state-display` into main, push.
+1. Owner: push the correction of this entry.
 2. Owner decides when: part 285's details here and in the changelog pair.
 3. This build on the real machine, with the next release or before.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
