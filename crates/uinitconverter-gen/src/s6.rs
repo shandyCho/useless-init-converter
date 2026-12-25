@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,6 +37,19 @@ fn run(cmd: &mut Command) -> Result<String, String> {
             String::from_utf8_lossy(&out.stderr),
             String::from_utf8_lossy(&out.stdout)
         ))
+    }
+}
+
+/// For what installs a database or makes a live directory: its files for
+/// root only. A lock on the live directory's `lock` file needs no more than
+/// reading it, and stops every change for as long as it is held.
+fn private(cmd: &mut Command) -> &mut Command {
+    // SAFETY: umask() is async-signal-safe and can't fail.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::umask(0o077);
+            Ok(())
+        })
     }
 }
 
@@ -88,7 +102,7 @@ fn commit_and_install(
 
     let live = update_live && fs::symlink_metadata(cfg.live_dir.join("compiled")).is_ok();
     let install = |extra: &[&str]| -> Result<String, String> {
-        run(Command::new(tools::path("s6-rc-set-install"))
+        run(private(&mut Command::new(tools::path("s6-rc-set-install")))
             .arg("-r")
             .arg(repo)
             .arg("-c")
@@ -199,7 +213,7 @@ fn commit_and_install(
         let live_db = fs::canonicalize(cfg.live_dir.join("compiled")).ok();
         res = match &copy {
             Some((name, path)) if live_db.is_some() && live_db == fs::canonicalize(path).ok() => {
-                run(Command::new(tools::path("s6-rc-update"))
+                run(private(&mut Command::new(tools::path("s6-rc-update")))
                     .arg("-b")
                     .arg("-e")
                     .arg("-v2")

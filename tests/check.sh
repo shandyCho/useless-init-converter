@@ -360,6 +360,12 @@ out=$($B call $DEST /org/freedesktop/systemd1/unit/_2e_2e_2f_2e_2e_2fleak_2eserv
 case "$out" in *leak-secret*) bad "unit object path left RUN_DIR: $out" ;;
     *"Unknown object"*) ok "unit object path with ../ refused" ;; *) bad "unit object path with ../: $out" ;; esac
 $B call $MGR GetUnit s ../../leak.service 2>&1 | grep -q "not loaded" && ok "GetUnit refuses ../" || bad "GetUnit accepted ../"
+# What systemd's unit_name_is_valid() refuses, answered and not only dropped.
+long=$(printf '%0250d' 0).service
+for n in 'a@\x€.service' 'a b.service' "$(printf 'a\nb.service')" "$long"; do
+    out=$($B call $MGR LoadUnit s "$n" 2>&1)
+    case "$out" in *"is not valid"*) ok "an invalid name is refused (${#n} characters)" ;; *) bad "LoadUnit $n: $out" ;; esac
+done
 expect_eq "ListUnitsByNames skips ../" "$($B call $MGR ListUnitsByNames as 1 ../../leak.service)" "a(ssssssouso) 0"
 $B call $MGR GetUnitProcesses s ../../leak.service 2>&1 | grep -q "not loaded" && ok "GetUnitProcesses refuses ../" || bad "GetUnitProcesses accepted ../"
 $B call $MGR StartUnit ss ../../leak.service replace 2>&1 | grep -q "is not valid" && ok "StartUnit refuses ../" || bad "StartUnit accepted ../"
@@ -1581,6 +1587,9 @@ wait $hold
 expect_eq "the stop finished by itself" "$?:$(cat "$R/slow-stop.out" 2>/dev/null)" "0:stopped"
 
 section "end state"
+# A shared lock needs only a file one can read: another user could hold up
+# every change (the reloads above made this live directory).
+expect_eq "s6-rc's locks are for their owner only" "$(stat -c %a "$R/live/lock" "$W/repo/lock" | tr '\n' ' ')" "600 600 "
 # A job that never finishes (logind's stop of user@0 did) holds everyone
 # waiting behind it.
 tries=50

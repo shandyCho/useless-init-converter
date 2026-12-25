@@ -211,6 +211,8 @@ systemctl --failed --no-legend --no-pager 2>&1 | sed 's/^/   /'
 # DNS, with systemd-resolved or NetworkManager alone (RESOLVED=).
 r=$(grep -E '^[[:space:]]*RESOLVED=' /etc/uinitconverter/uinitconverter.conf | tail -1)
 until_ok 'getent ahosts fedoraproject.org >/dev/null' 60 && ok "DNS resolves (${r:-RESOLVED default})" || bad "no DNS (${r:-RESOLVED default}): $(cat /etc/resolv.conf 2>&1 | head -3 | tr '\n' ' ')"
+l=$(stat -c %a /run/s6-rc/lock /var/lib/s6-rc/repository/lock 2>&1 | tr '\n' ' ')
+[ "$l" = "600 600 " ] && ok "s6-rc's locks are root's only" || bad "s6-rc's locks: $l"
 s6-rc -a list | grep -qx backlight && ok "backlight is up" || bad "backlight isn't up"
 # Core dumps: systemd-coredump's listener, the coredump s6 service (rule 3:
 # abrt 2.17 reads systemd-coredump's journal entries, it doesn't replace it).

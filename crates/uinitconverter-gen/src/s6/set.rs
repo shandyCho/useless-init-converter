@@ -70,6 +70,11 @@ pub(super) fn repo_sync(cfg: &Config) -> Result<(), String> {
                 .arg(repo))?;
         }
     }
+    // s6-rc-repo-init makes it 0666; whoever can open it can hold up every
+    // s6-rc-set-* command.
+    let lock = cfg.repo_dir.join("lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("{}: {e}", lock.display()))?;
     if !cfg.repo_dir.join("sources").join(&cfg.set_name).is_dir() {
         run(Command::new(tools::path("s6-rc-set-new"))
             .arg("-r")

@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{exit, Command};
@@ -113,6 +114,8 @@ fn init(args: &[String]) -> ! {
         Some(0) => {}
         r => exit(r.unwrap_or(111)),
     }
+    // For root only, as after a reload (uinitconverter-gen's private()).
+    let _ = fs::set_permissions("/run/s6-rc/lock", fs::Permissions::from_mode(0o600));
     // The API file systems and /run's labels first, in a change of their
     // own: systemd's PID 1 sets them up before any unit, and s6-rc orders
     // only by dependency, which units with DefaultDependencies=no don't

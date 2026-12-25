@@ -13,7 +13,7 @@ pub(super) fn pin_live(cfg: &Config) -> Result<(), String> {
     if fs::read_link(&link).ok().as_deref() == Some(db.as_path()) {
         return Ok(());
     }
-    run(Command::new(tools::path("s6-rc-update"))
+    run(private(&mut Command::new(tools::path("s6-rc-update")))
         .arg("-b")
         .arg("-l")
         .arg(&cfg.live_dir)
