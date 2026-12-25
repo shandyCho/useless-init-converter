@@ -9,6 +9,7 @@ mod accept;
 mod access;
 mod beside;
 mod caller;
+mod changes;
 mod dispatch;
 mod dynamic;
 mod errors;
@@ -684,25 +685,37 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         tokio::spawn(private::listen(daemon.clone(), sock));
     }
 
+    let changes = changes::Changes::start(&daemon.cfg.run_dir, &daemon.cfg.live_dir);
     let watcher = daemon.clone();
+    let mut changed = changes.clone();
     tokio::spawn(async move {
         let mut last = HashMap::new();
         let mut mtimes = HashMap::new();
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            changed.settle().await;
             watcher.watch_dynamic(&mut last).await;
             watcher.watch_states(&mut mtimes, &mut last).await;
+            // An on-demand unit that isn't up is unloaded after a while.
+            let pending = watcher
+                .dynamic
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|n| last.get(n).is_none_or(|(active, _)| active != "active"));
+            changed.wait(pending).await;
         }
     });
 
     let mut current: Option<(Connection, MessageStream)> = Some(first);
 
     let rec = daemon.clone();
+    let mut changed = changes;
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            rec.reconcile_beside().await;
-            rec.reconcile_stop_atoms().await;
+            changed.settle().await;
+            let beside = rec.reconcile_beside().await;
+            let stops = rec.reconcile_stop_atoms().await;
+            changed.wait(!beside || !stops).await;
         }
     });
 

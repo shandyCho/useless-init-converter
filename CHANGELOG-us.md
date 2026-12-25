@@ -42,6 +42,9 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 - **A path unit no longer asks for its target's state every 2 seconds:** it
   waits for the daemon's `PropertiesChanged` and for inotify, with a fallback
   look that backs off from 2 to 60 seconds.
+- **`initconvertd` rests while nothing changes:** what it checked every second
+  it now checks when a unit's state files or s6-rc's state change (inotify),
+  while something is pending, and every 5 seconds at the latest.
 
 ## 0.5.1 (2026-12-25)
 

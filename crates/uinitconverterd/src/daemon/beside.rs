@@ -164,13 +164,17 @@ impl Daemon {
     }
 
     /// Record the longruns start_beside() started as up in s6-rc, once no
-    /// other change holds the lock.
-    pub(super) async fn reconcile_beside(&self) {
-        if self.s6.beside.lock().unwrap().is_empty() || self.s6rc_lock_held() {
-            return;
+    /// other change holds the lock. False: some are left.
+    pub(super) async fn reconcile_beside(&self) -> bool {
+        if self.s6.beside.lock().unwrap().is_empty() {
+            return true;
+        }
+        if self.s6rc_lock_held() {
+            return false;
         }
         let _guard = self.s6.lock.lock().await;
         self.reconcile_beside_locked().await;
+        self.s6.beside.lock().unwrap().is_empty()
     }
 
     /// The caller holds `s6_lock`.
@@ -196,20 +200,25 @@ impl Daemon {
     /// s6-rc-update adds it down. Not while a change runs: one that stops
     /// the longrun takes the oneshot down first, and starting it again
     /// would bring the longrun back. Units with a job are left to it.
-    pub(super) async fn reconcile_stop_atoms(&self) {
-        if self.cfg.shutting_down() || self.s6rc_lock_held() {
-            return;
+    /// False: something is left to do or couldn't be looked at.
+    pub(super) async fn reconcile_stop_atoms(&self) -> bool {
+        if self.cfg.shutting_down() {
+            return true;
+        }
+        if self.s6rc_lock_held() {
+            return false;
         }
         let order = self.atom_order().await;
         if !order.iter().any(|a| a.ends_with(".stop")) {
-            return;
+            return true;
         }
         let Ok(_guard) = self.s6.lock.try_lock() else {
-            return;
+            return false;
         };
         let active = self.active_atoms_live().await;
         let mut names = Vec::new();
         let mut job_guards = Vec::new();
+        let mut done = true;
         for a in &order {
             let Some(base) = a.strip_suffix(".stop") else {
                 continue;
@@ -220,10 +229,12 @@ impl Daemon {
             if let Ok(g) = self.unit_lock(base).try_lock_owned() {
                 job_guards.push(g);
                 names.push(a.clone());
+            } else {
+                done = false;
             }
         }
         if names.is_empty() {
-            return;
+            return done;
         }
         // Without -b: if a change took the lock since, fail and retry later
         // with the state it leaves.
@@ -245,6 +256,8 @@ impl Daemon {
             Err(e) => eprintln!("initconvertd: s6-rc: {e}"),
             _ => {}
         }
+        // Looked at again: the change may not have started them all.
+        false
     }
 
     /// Stop a longrun that start_beside() started and s6-rc does not know
