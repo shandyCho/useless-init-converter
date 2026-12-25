@@ -113,7 +113,9 @@ impl Runner {
                     events: libc::POLLIN,
                     revents: 0,
                 };
-                unsafe { libc::poll(&mut p, 1, 1000) };
+                // The pidfd reports the main process; the timeout only
+                // bounds how long other children stay unreaped.
+                unsafe { libc::poll(&mut p, 1, 60_000) };
                 if p.revents != 0 {
                     // Reap it if it is our (reparented) child.
                     let mut s = 0;

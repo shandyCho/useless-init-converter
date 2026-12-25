@@ -37,6 +37,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 ### Changed
 - **`initconvert-linkwatch` 0.3.1 uses less CPU at idle:** it reads each
   process's name twice instead of every process's every 2 seconds.
+- **The runner of a `Type=forking` service no longer wakes every second:** the
+  pidfd reports the end of the main process at once.
 
 ## 0.5.1 (2026-12-25)
 
