@@ -5,9 +5,11 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.5.1 (2026-12-25)
 
-`work_history.md`, parts 265-.
+Changes since 0.5.0: fixes for package updates on a running s6 boot, found in
+three weeks of daily use, and less memory for the daemon. Details in
+`work_history.md`, parts 265-278.
 
 ### Changed
 - **A live reload logs what the update stopped:** gen runs s6-rc-set-install
@@ -17,6 +19,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 - **`initconvertd` runs two worker threads**, not one per CPU. Each thread's
   malloc arena keeps what a burst of D-Bus calls left in it: on a 12-CPU
   machine, the same calls left 2.5 MB of private memory instead of 4.9 MB.
+- **The source is split into smaller modules**, with one copy of each helper
+  and path constant. No change in behaviour is intended.
 
 ### Fixed
 - **0.5.0's second known issue was wrong about running services.** When

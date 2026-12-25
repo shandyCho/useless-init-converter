@@ -56,6 +56,9 @@ install -Dm0755 target/release/initconvert-devices %{buildroot}%{_libexecdir}/ui
 %{_libexecdir}/uinitconverter/initconvert-devices
 
 %changelog
+* Fri Dec 25 2026 uinitconverter developers
+- 0.5.1, see CHANGELOG-us.md
+
 * Fri Nov 13 2026 uinitconverter developers
 - 0.5.0, see CHANGELOG-us.md
 

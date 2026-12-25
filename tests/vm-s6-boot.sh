@@ -24,8 +24,9 @@
 # DIR/rpmbuild/standalone/rpms (the newest build of each package);
 # SKARNET_RPMS: default ~/rpmbuild-skarnet/rpms (devel packages left out).
 # OLD_RPMS (upgrade): the previous release's core RPMs, default
-# DIR/rpmbuild/core-0.4.0; DIR/rpmbuild/core-0.3.0 (uinitconverter-user among
-# them) checks the s6 user manager's removal too.
+# DIR/rpmbuild/core-0.5.0; DIR/rpmbuild/core-0.4.0 has no uinitconverter-devices
+# yet, and DIR/rpmbuild/core-0.3.0 (uinitconverter-user among them) checks the
+# s6 user manager's removal too.
 # UPGRADE_HOOK=FILE (upgrade): a script run as root in the VM between the
 # `dnf upgrade` and `initconvert init --yes`, to look at that mixed state.
 # SELINUX=permissive|enforcing (default enforcing) is init's --selinux=.
@@ -46,7 +47,7 @@ D=$(cd "$D" && pwd)
 MODE=${2:-default}
 case $MODE in default | old-config | upgrade | rollback) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
 CORE=${CORE_RPMS:-$D/rpmbuild/core/rpms}
-OLD=${OLD_RPMS:-$D/rpmbuild/core-0.4.0}
+OLD=${OLD_RPMS:-$D/rpmbuild/core-0.5.0}
 STANDALONE=${STANDALONE_RPMS:-$D/rpmbuild/standalone/rpms}
 SKARNET=${SKARNET_RPMS:-$HOME/rpmbuild-skarnet/rpms}
 SELINUX=${SELINUX:-enforcing}
@@ -74,10 +75,12 @@ for p in "${core[@]}"; do
     if [ "$MODE" = upgrade ]; then cp "$f" "$S/new/"; else cp "$f" "$S/rpms/"; fi
 done
 if [ "$MODE" = upgrade ]; then
-    # The old release's packages: no uinitconverter-devices yet (the daemon
-    # watched udev itself); 0.3.0's also the s6 user manager.
+    # The old release's packages: before 0.5.0 no uinitconverter-devices (the
+    # daemon watched udev itself); 0.3.0's also the s6 user manager.
     old=(uinitconverter uinitconverterd uinitconverter-gen uinitconverter-runner uinitconverter-timers)
-    [ -z "$(newest "$OLD" uinitconverter-user)" ] || old+=(uinitconverter-user)
+    for p in uinitconverter-devices uinitconverter-user; do
+        [ -z "$(newest "$OLD" $p)" ] || old+=("$p")
+    done
     for p in "${old[@]}"; do
         f=$(newest "$OLD" $p)
         [ -n "$f" ] || { echo "no $p RPM in $OLD (the old release's)" >&2; exit 1; }
@@ -302,8 +305,10 @@ if [ "${ov%.*}" = 0.3 ]; then
     rpm -q uinitconverter-user >/dev/null && ok "uinitconverter-user is installed" || bad "no uinitconverter-user"
     [ -e /etc/systemd/system/user@.service.d/90-uinitconverter.conf ] && ok "initconvert-user-setup's drop-in is there" || bad "no drop-in"
     [ -e /run/s6-rc/servicedirs/uinitconverter-units ] && bad "0.3.0's database has the holder" || ok "0.3.0's database has no holder"
-else
+elif [ "${ov%.*}" = 0.4 ]; then
     rpm -q uinitconverter-devices >/dev/null && bad "$ov has uinitconverter-devices" || ok "$ov has no uinitconverter-devices"
+else
+    rpm -q uinitconverter-devices >/dev/null && ok "$ov has uinitconverter-devices" || bad "$ov has no uinitconverter-devices"
 fi
 # The config and the sysinit bundle before the update: it keeps both.
 conf0=$(grep -E '^(JOURNAL|RESOLVED)=' /etc/uinitconverter/uinitconverter.conf | sort)

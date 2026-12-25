@@ -309,7 +309,7 @@ subvolumes). `user@1000` must run `systemd --user`, owning
 |---|---|
 | `default` (default) | every package; then a reboot from the s6 boot and the same checks |
 | `old-config` | every package, with `USER_MANAGER=s6` and `USER_FALLBACK_ON=` left in `uinitconverter.conf` (as 0.3.0's s6 user manager wrote them): ignored |
-| `upgrade` | the previous release's core RPMs (`OLD_RPMS=`, default `DIR/rpmbuild/core-0.4.0`), booted with s6; there `dnf upgrade` to the new RPMs and `initconvert init --yes`, as the README updates: `uinitconverter-devices` installed, `JOURNAL=`/`RESOLVED=` and the sysinit bundle kept, the daemon on the bus throughout, then a reboot and the checks. With `OLD_RPMS=DIR/rpmbuild/core-0.3.0` (`uinitconverter-user` among them, `initconvert-user-setup on`): also `uinitconverter-user` and its drop-in gone |
+| `upgrade` | the previous release's core RPMs (`OLD_RPMS=`, default `DIR/rpmbuild/core-0.5.0`), booted with s6; there `dnf upgrade` to the new RPMs and `initconvert init --yes`, as the README updates: `uinitconverter-devices` installed, `JOURNAL=`/`RESOLVED=` and the sysinit bundle kept, the daemon on the bus throughout, then a reboot and the checks. `OLD_RPMS=DIR/rpmbuild/core-0.4.0` upgrades from 0.4.0 (no `uinitconverter-devices` yet). With `OLD_RPMS=DIR/rpmbuild/core-0.3.0` (`uinitconverter-user` among them, `initconvert-user-setup on`): also `uinitconverter-user` and its drop-in gone |
 | `rollback` | after the checks, `rbtest.service` enabled and one `daemon-reload` (a second database); a boot with `uinitconverter.db=previous` runs the first database (its index, no `rbtest`, the checks), a boot without it the second |
 
 For quick rebuilds of the RPMs, `packages/build-rpms.sh --test DIR` (see the
@@ -657,7 +657,7 @@ per running service; write both down).
 
 | Event | What to do | Expected |
 |---|---|---|
-| Package update | `sudo dnf upgrade`, then `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | no `stopped by the update` line (logged from the release after 0.5.0 on; a service the package update itself restarts, as chronyd in stage 6, is not one). `not applied to the running system`: known issue 1 (the update waits for the next boot; reboot soon). `installing the set failed`: known issue 2; count it. A `stopped by the update` line is a bug: send the archive |
+| Package update | `sudo dnf upgrade`, then `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | no `stopped by the update` line (logged from 0.5.1 on; a service the package update itself restarts, as chronyd in stage 6, is not one). `not applied to the running system`: known issue 1 (the update waits for the next boot; reboot soon). `installing the set failed`: known issue 2; count it. A `stopped by the update` line is a bug: send the archive |
 | Suspend | `systemctl suspend` (or close the lid), wake it, unlock; then `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | the screen unlocks; `running`; `connected` within a few seconds; your session still there |
 | Log out and in | log out from GNOME, log in again; after a minute `loginctl list-sessions` and `findmnt -n /run/user/$UID \| wc -l` | the old session gone (none left `closing`); `1` |
 | Another user | log in as a second user from GNOME's menu, log out, then back to yours | both sessions work; the second one's session ends at its logout |
@@ -673,7 +673,7 @@ can't start; s6 2.15.1.1's `s6-ftrigrd` sometimes crashes during a reload,
 and gen relinks the services and retries. The crash costs a log line and a
 core file, and stops no service. 0.5.0's release notes say a few running
 services can be stopped or restarted by it; that was wrong (CHANGELOG:
-Unreleased). On-demand D-Bus services such as hostnamed and localed exit
+0.5.1). On-demand D-Bus services such as hostnamed and localed exit
 when idle, and that is what was seen. How often the crash happens on a real
 machine is what this week should show.
 

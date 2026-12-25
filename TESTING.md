@@ -274,7 +274,7 @@ tester의 자동 로그인 세션(자기 유닛 안의 gnome-shell, 세션 타�
 |---|---|
 | `default`(기본) | 모든 패키지. 이어서 s6 부팅에서 재부팅하고 같은 확인 |
 | `old-config` | 모든 패키지, `uinitconverter.conf`에 `USER_MANAGER=s6`과 `USER_FALLBACK_ON=`을 남김(0.3.0의 s6 사용자 매니저가 쓰던 것): 무시됨 |
-| `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.4.0`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.3.0`(`uinitconverter-user` 포함, `initconvert-user-setup on`)이면 `uinitconverter-user`와 드롭인 제거도 확인 |
+| `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.0`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음). `OLD_RPMS=DIR/rpmbuild/core-0.3.0`(`uinitconverter-user` 포함, `initconvert-user-setup on`)이면 `uinitconverter-user`와 드롭인 제거도 확인 |
 | `rollback` | 확인 뒤 `rbtest.service`를 켜고 `daemon-reload` 한 번(두 번째 데이터베이스). `uinitconverter.db=previous`로 부팅하면 첫 번째 데이터베이스(그 인덱스, `rbtest` 없음, 확인 항목), 옵션 없이 부팅하면 두 번째 |
 
 RPM을 빨리 다시 빌드하려면 `packages/build-rpms.sh --test DIR`(packages README 참고)과 `CORE_RPMS=DIR/rpms`.
@@ -592,7 +592,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 
 | 사건 | 할 일 | 기대 결과 |
 |---|---|---|
-| 패키지 업데이트 | `sudo dnf upgrade`, 그다음 `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | `stopped by the update` 줄 없음(0.5.0 다음 릴리스부터 기록됨; 6단계의 chronyd처럼 패키지 업데이트 자체가 재시작하는 서비스는 해당하지 않음). `not applied to the running system`: 알려진 문제 1(업데이트는 다음 부팅을 기다림; 곧 재부팅하세요). `installing the set failed`: 알려진 문제 2; 횟수를 세세요. `stopped by the update` 줄은 버그입니다: 압축 파일을 보내 주세요 |
+| 패키지 업데이트 | `sudo dnf upgrade`, 그다음 `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | `stopped by the update` 줄 없음(0.5.1부터 기록됨; 6단계의 chronyd처럼 패키지 업데이트 자체가 재시작하는 서비스는 해당하지 않음). `not applied to the running system`: 알려진 문제 1(업데이트는 다음 부팅을 기다림; 곧 재부팅하세요). `installing the set failed`: 알려진 문제 2; 횟수를 세세요. `stopped by the update` 줄은 버그입니다: 압축 파일을 보내 주세요 |
 | 절전 | `systemctl suspend`(또는 덮개를 닫기), 깨우고 잠금 해제; 그다음 `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | 잠금이 풀림; `running`; 몇 초 안에 `connected`; 세션이 그대로 있음 |
 | 로그아웃 후 다시 로그인 | GNOME에서 로그아웃하고 다시 로그인; 1분 뒤 `loginctl list-sessions`와 `findmnt -n /run/user/$UID \| wc -l` | 이전 세션이 사라짐(`closing`으로 남은 것 없음); `1` |
 | 다른 사용자 | GNOME 메뉴에서 두 번째 사용자로 로그인, 로그아웃, 그다음 원래 사용자로 | 두 세션 모두 동작; 두 번째 세션은 로그아웃할 때 끝남 |
@@ -606,7 +606,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 데이터베이스에만 있는 유닛은 시작할 수 없습니다; s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에 가끔
 크래시하고, gen이 서비스를 다시 연결하고 재시도합니다. 크래시의 비용은 로그 한 줄과 코어 파일이고,
 멈추는 서비스는 없습니다. 0.5.0 릴리스 노트는 그 때문에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
-있다고 하지만, 틀렸습니다(CHANGELOG: Unreleased). hostnamed와 localed 같은 주문형 D-Bus 서비스는
+있다고 하지만, 틀렸습니다(CHANGELOG: 0.5.1). hostnamed와 localed 같은 주문형 D-Bus 서비스는
 유휴 상태에서 스스로 종료하고, 관찰된 것은 그것입니다. 크래시가 실제 머신에서 얼마나 자주 일어나는지가
 이 일주일 동안 알아낼 것입니다.
 
