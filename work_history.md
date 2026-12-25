@@ -14183,3 +14183,41 @@ main has parts 279-281, to push. 0.5.1 is published without this fix. The owner'
 3. Before the next release: `update` with the other modes, on that release's RPMs.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 282: a start in progress held up the shutdown, fixed
+
+The owner asked to reproduce the slow shutdown of part 280's VM (a hung `systemctl start` kept a power-off over 60 s), then to fix it and include it in 0.5.2. Branch `shutdown-running-start`: de6a541 (the fix) and the commit with this entry, fast-forwarded into main.
+
+**Reproduced** (6fa104f's RPMs, two throwaway VMs): with a `Type=notify` service that is never ready, and with a missing logger pipe, 183.8 s from "shutdown starts" to the restart instead of 4-5 s, and s6-rc stopped 0 services instead of 177. A change keeps s6-rc's lock until its last service is ready; rc.shutdown's `s6-rc -bDa change` waits for the lock, its 180 s ran out, and shutdownd killed everything without a stop. A start that does end holds the shutdown for as long as it takes (by the same reasoning; not measured).
+
+**Fix:**
+- **`initconvert rc stop-starts`** (rc.rs, first in `rc shutdown`): F_GETLK names the process that holds the lock (`lock_holder()` in base). If it is an `s6-rc change` that starts services, it gets SIGTERM; s6-rc then starts nothing more, sends the services it waits for `s6-svc -d` and exits. It keeps waiting for its oneshots, so each `initconvert-runner up` below s6rc-oneshot-runner gets SIGTERM too. Stops and s6-rc-update are left to finish. Bounded at 30 s.
+- **Then `settle_started()`, before the final change:** services that run but that s6-rc has down (started beside the held lock), and the `.stop` oneshots that couldn't come up under it, are recorded as up when ready, so they are stopped in order with their `ExecStop=`. What isn't ready is stopped there and waited for. Found by the first VM run: without it the stuck service's dependency lost its `ExecStop=`.
+- **runner:** `up` passes SIGTERM on to its command (SIGKILL after 5 s), runs no further command and does its cleanup. Before, only the runner died and the command ran on, also when s6-sudod ended it.
+- **initconvertd:** once the shutdown marker exists, no `s6-rc -u change` any more, wait_ready() gives up ("canceled"), and a oneshot start it runs itself gets SIGTERM. A stuck on-demand unit held its unit lock, which the shutdown's stop of it needs.
+- **Not covered:** mounts in progress are left to finish, so mount(8) on an unreachable share can still hold the shutdown for the 180 s.
+
+**Tests:**
+- Unit: 175 passed, 0 failed (`starts_told_from_stops` new, `lock_holder` in the svstatus test).
+- Sandbox, new section "a shutdown ends running starts": default 424/0, `SANDBOX_JOURNAL=no` 438/0, `SANDBOX_FDSTORE=no` 412/0.
+- **`tests/vm-s6-boot.sh stuck`, new:** three reboots while a start never ends (a notify service, the boot's own change, a oneshot): 4-5 s each, 170-175 services stopped by s6-rc, `ExecStop=` of what they need run after them, no denials.
+- VM, RPMs 0.5.1-1.20261225193357.gde6a541, 0 failed: `stuck` 115, `update` 121 (one real s6-ftrigrd crash, the new service's pipe made: part 281's fix), `rollback` 108, `upgrade` from 0.5.1 61, `default` 89, `old-config` 41. `stuck` failed 3 checks on these RPMs before its last correction (next two points); the product code didn't change after.
+- Not run: vm-user-manager.sh, the standalone projects' `cargo test` (untouched), and this build on the real machine.
+
+**Found on the way, older, not fixed:**
+1. The runner runs `ExecStopPost=` when a service whose condition failed is stopped (`ExecStop=` is skipped then; systemd runs neither).
+2. `systemctl is-active` says `inactive`, not `activating`, for a service that a change other than the daemon's is starting (the boot's).
+
+The `stuck` mode works around both, with comments.
+
+### Current state
+
+main has parts 279-282, to push. 0.5.1 is published without parts 281 and 282. The owner's machine runs the 0.5.1 RPMs; `core/rpms` has de6a541's.
+
+### Next steps
+
+1. Owner: push main; install de6a541's RPMs on the real machine, `initconvert init --yes`, reboot and check.
+2. Then the 0.5.2 release with parts 281-282 (docs/PACKAGEBUILD pair, section 2). Before it: vm-user-manager.sh with `BOOT=s6`; notes.md must be out of the tree.
+3. The two findings above.
+4. Owner: which of part 274's "Not done" memory items to do, if any.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
