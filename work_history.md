@@ -14113,3 +14113,40 @@ main is pushed up to 00a9eaa (part 278); this entry is to push. The owner's mach
 2. The three VM checks of part 278's next step 2, after the release. The kernel update has now worked once on the real machine; the VM check would repeat it for every release.
 3. Owner: which of part 274's "Not done" memory items to do, if any.
 4. Owner, at the next cups update (cockpit is not installed): no `cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 280: 0.5.1 published; package, kernel and shutdown checks in the VM tests
+
+The owner published 0.5.1 (tag v0.5.1 on b96763e; the 10 RPMs' checksums on GitHub are the local ones) and asked for part 278's three VM checks. Branch `vm-update-checks`; tests and docs only, no product code changed.
+
+**What was added (tests/vm-s6-boot.sh):**
+- **Mode `update`**, on the s6 boot: `dnf upgrade`, then `dnf reinstall` of tuned, tuned-ppd and cups (the reinstall gives a transaction even when the base image has the newest). After each: dnf's exit, no `Job for ... failed`, no `marked ... cannot be managed`, no held-back or failed reload, no logger pipe missing from s6rc-fdholder, no newly failed unit, no AVC denial, and each service has a new PID and is active. Then `dnf upgrade 'kernel*'`: before the reboot the default entry is the new kernel's s6 entry, the systemd entry and the old kernel's s6 entry are there, and so is the s6 initramfs; after it that kernel runs. `SKIP` if the base image has the newest kernel.
+- **The previous shutdown** (shutdown.sh), after the s6 reboots of `default` and `update`: the TESTING pair's row on both last-shutdown logs, their time against the reboot's, and under 25 s from the request to the logs' writing.
+- check.sh takes the first image of the initrd line: tuned's kernel hook appends ` $tuned_initrd` to a new kernel's entry. setup.sh turns off GNOME Software's background downloads: `dnf5daemon-server` finished the check of a downloaded offline update before it stopped, a 29 s shutdown in one run.
+
+The base image has tuned 2.28.0, cups 2.4.19 and kernel 7.2.11, so `update` runs part 269's upgrade (tuned 2.28.0 -> 2.29.0) and a kernel change today.
+
+**Bug found, not fixed: a new service can't start after s6-ftrigrd's crash in a reload.** Seen once, in a hand test in the VM: a new unit (vmt.service) and `daemon-reload`, in which s6-ftrigrd crashed (known issue 2). gen relinked and retried, the daemon logged `reloaded: 316 units`, but the logger of vmt.service failed once a second with `s6-fdholder-retrieve: fatal: unable to retrieve fd for id pipe:s6rc-r-vmt.service.log`, and `systemctl start vmt.service` did not return (over 5 minutes).
+- Cause: s6-rc-update (0.8.0.2, s6-rc-update.c) links the service directories (line 791, where it exits when s6-ftrigrd dies) before it makes the new pipes in s6rc-fdholder (update_fdholder, line 804). By then the live state is on the new database, so gen's second s6-rc-update sees old = new and makes none. Exactly the new service's pipe was missing (`autofilled` against `s6-fdholder-list`).
+- Effect: only services that are new in that reload and have a logger; running ones keep their pipes. An installed package's new service would hang at its start. The VM's power-off with the hung start did not finish within 60 s (it was killed); that the waiting `s6-rc change` caused it is likely, not checked.
+- Part 270 saw the crash in 0 of 10 real-machine reloads and tied it to the upgrade from 0.4.0. Here it came in one reload of the first `dnf upgrade` in all three `update` runs (3 of 18 reloads), so ordinary package updates can hit it in the VM.
+- A fix on our side would be in gen: after the retry, compare `autofilled` with s6rc-fdholder's list and store the missing pairs of pipes with s6's own fdholder tools. Not designed further.
+
+**Also seen:**
+- An AVC on that crash: `systemd_coredump_t` -> `init_t`, `process { getrlimit }`. Our `coredump` service uses systemd-coredump's socket, where it asks for the crashed process's limit; Fedora's stock boot pipes the core and gets it as `%c`. The core was saved. Crashes of a user's process (unconfined_t) and of chronyd (chronyd_t) gave no AVC. `update` lists it as known and doesn't count it. One CIL line would allow it.
+- malcontent-timerd.service was `failed` in one of three runs. It had exited on its inactivity timeout (09:24:53.97) between the crash (53.34) and gen's repair (54.17). Why that became `failed` is not known; it still counts as a failure, and the test now prints the unit's result and log.
+
+**Tests** (0.5.1's published RPMs, two VMs at a time): `update` 41, 18, 10, 1, 7, 41 and `default` 41, 7, 41, 0 failed. The two earlier `update` runs had 3 failures each: the test's own patterns, the AVC, malcontent-timerd and the 29 s shutdown above. After the last run one pattern was corrected (`initconvert-gen: `, a failed reload's line); checked against sample lines and the runs' serial logs, not in another VM run. `bash -n` and `shellcheck -S warning` clean, also on the embedded scripts. Not run: `old-config`, `upgrade`, `rollback` and vm-user-manager.sh with the changed setup.sh/check.sh; the `SKIP` path of the kernel step.
+
+Docs: the TESTING pair, CLAUDE.md.
+
+### Current state
+
+0.5.1 is published. main has part 279 (7c9c437), to push; `vm-update-checks` has this entry, not merged. The owner's machine runs the 0.5.1 RPMs on kernel 7.3.11.
+
+### Next steps
+
+1. Owner: whether to fix the missing logger pipes in gen (recommended: a hung `systemctl start` after a package install), and the coredump AVC with it.
+2. Owner: merge `vm-update-checks`, push main.
+3. Before the next release: `update` with the other modes, on that release's RPMs.
+4. Owner: which of part 274's "Not done" memory items to do, if any.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270). `update` now checks the same in the VM.
