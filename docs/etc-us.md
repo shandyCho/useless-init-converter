@@ -580,8 +580,9 @@ sudo initconvert --config /etc/uinitconverter/uinitconverter.conf plan | less
 
 ## GNOME and the user manager
 
-GNOME 49 starts the whole session through a user service manager, and gnome-shell
-places applications in transient scopes there. uinitconverter therefore doesn't
+GNOME 51, which Fedora 45 has, starts the whole session through a user service
+manager (as GNOME has since 49), and gnome-shell places applications in
+transient scopes there. uinitconverter therefore doesn't
 reimplement `systemd --user`: it runs the **real user manager as an ordinary
 supervised service**, and provides the PID 1 API that logind and the user
 manager use. systemd is still not PID 1. What happens at login:

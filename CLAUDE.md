@@ -97,6 +97,8 @@ if they turned out to be wrong.
   (test and release builds), and each standalone project's README pair.
   Change both together.
 - The owner pushes to GitHub; this machine has no GitHub credentials.
-- The development machine runs Artix with s6 as the real init. Never kill
-  processes by a pattern that could match the system's or the owner's own s6
-  trees, and use `pkill -x` rather than `pkill -f`.
+- The development machine is the owner's own Fedora 45, booted with this
+  project's s6 boot: s6 is the real init here, and the installed
+  uinitconverter runs the system. Never kill processes by a pattern that
+  could match the system's or the owner's own s6 trees (their `initconvert*`
+  processes included), and use `pkill -x` rather than `pkill -f`.

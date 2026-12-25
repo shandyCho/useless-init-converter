@@ -501,8 +501,8 @@ sudo initconvert --config /etc/uinitconverter/uinitconverter.conf plan | less
 
 ## GNOME과 사용자 매니저
 
-GNOME 49는 세션 전체를 사용자 서비스 매니저를 통해 시작하고, gnome-shell은 그 안의
-임시 scope에 애플리케이션을 배치합니다. 그래서 uinitconverter는 `systemd --user`를 다시
+Fedora 45의 GNOME 51은 (49부터 그랬듯이) 세션 전체를 사용자 서비스 매니저를 통해
+시작하고, gnome-shell은 그 안의 임시 scope에 애플리케이션을 배치합니다. 그래서 uinitconverter는 `systemd --user`를 다시
 구현하지 않습니다. **실제 사용자 매니저를 일반 감독 서비스로 실행**하고, logind와
 사용자 매니저가 쓰는 PID 1 API를 제공합니다. systemd는 여전히 PID 1이 아닙니다.
 로그인할 때 일어나는 일:
