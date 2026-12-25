@@ -69,8 +69,26 @@ stops as with systemd, and less CPU at idle. Details in `work_history.md`, parts
 
 ### Security
 - **A security review of all the code, with fixes for what it found** (the core
-  and the standalone tools). Updating to 0.5.2 is recommended. Details follow
-  after the release.
+  and the standalone tools). Updating to 0.5.2 is recommended. All four need a
+  local account or a service that is already compromised; none can be used over
+  the network by itself. They were reproduced on 0.5.1, and the code concerned
+  is in every release since 0.2.0:
+  - **A compromised service could take over a directory of root's.** With a
+    nested `StateDirectory=` (or another of its family, as in Fedora's
+    `passim.service`: `passim passim/data`), the service's user could put a
+    symlink in place of the inner directory, and the next start gave the
+    symlink's target to that user. The runner now works on the opened directory
+    and refuses such a symlink.
+  - **Any local user could block every start, stop and reload.** s6-rc's lock
+    files could be opened by everyone, and holding a lock on one was enough.
+    The shutdown then took 3 minutes and killed the services without their stop.
+    The files are now root's only.
+  - **Any local user could make `initconvertd` use more and more memory**, by
+    asking it over D-Bus for ever new unit names. Names are now checked first,
+    and the caches have a limit.
+  - **Any local user could keep one CPU core busy** (only with `JOURNAL=no`), by
+    opening more than about 1,000 log connections to
+    `uinitconverter-journal-relay`. Fixed in its 0.2.1.
 - Libraries: rustix 1.1.7 (RUSTSEC-2026-0486; the affected functions aren't
   used).
 - What changes: s6-rc's lock files are now readable by root only, so an

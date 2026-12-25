@@ -14277,6 +14277,14 @@ Read: the core's crates, the four standalone tools, the s6 services, the D-Bus p
 - fdstore 0.2.1 and journal-relay 0.2.1 raise their soft open file limit to the hard one; journal-relay waits when it is reached.
 - rustix 1.1.7 (RUSTSEC-2026-0486; the functions concerned aren't used). zvariant and zbus_names have "unmaintained" notices only.
 
+**What was found** (added on 2026-12-26, after the release; see part 293). Reproduced on 0.5.1's code; the code concerned is in every release since v0.2.0, where it was read, not run:
+1. **A service's user gets a directory of root's** (needs a compromised service). `StateDirectory=passim passim/data` with `User=passim` (Fedora's passim.service): the first directory belongs to the user, who can replace the second with a symlink; the runner's next start did create_dir_all, chmod and chown by path, so on the symlink's target. Fixed in 2f929be: base/owndir.rs opens one component at a time and follows a symlink only in a directory that only root can write; fchmod and fchown on the result.
+2. **Any local user blocks every s6-rc change.** A read lock is enough, and /run/s6-rc/lock was 0644, the repository's lock 0666 (s6-rc's own defaults). Starts hang; the shutdown takes 180 s and kills the services without a stop. Fixed in 6859ead, on our side.
+3. **Any local user grows initconvertd's memory without limit**, about 50 MB in 3 s: GetUnit with invalid names and LoadUnit of a template's instances were all cached. Fixed in cd7efb9: names are checked first, and the caches hold at most 4096.
+4. **Any local user keeps a CPU core busy, with `JOURNAL=no` only.** Above 1024 stream connections accept() failed at once, again and again, and journal-relay ran at 99 % CPU. Fixed in 5942a21 (0.2.1).
+
+Hardening, with no attack shown: a panic on a non-ASCII unit name (it ended that one request only), a listening socket's chmod and chown by path, `SetEnvironment`'s names, fdstore's limit of 1024 open files.
+
 **Looked at and left:** what parts 47 and earlier reviews accepted; the per-unit-file methods without an SELinux check, as in systemd 262.
 
 **Tests:** unit 179/0; standalone fdstore 10, journal-relay 7, notify 10, linkwatch 7; sandbox 447/0, `SANDBOX_JOURNAL=no` 461/0, `SANDBOX_FDSTORE=no` 435/0, with new checks for the names and the locks. VM with 6bc759d's RPMs (0.5.1-1.20261225211119), all 0 failed: `default`, `stuck`, `rollback`, `update`, `upgrade` from 0.5.1, `old-config`, and vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. By hand in the VM: nested service directories have the right owner, mode and label; no AVC denials. Not run: this build on the real machine.
@@ -14475,3 +14483,15 @@ Part 291's third next step. No code change. The owner installed part 291's core 
 
 1. Owner decides when: part 285's details here and in the changelog pair.
 2. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-26, part 293: the 0.5.2 security details
+
+No code change. The owner decided to publish what part 285's review found, on the day of the release. The details are in part 285 ("What was found") and in 0.5.2's Security section of the changelog pair. Checked against the fix commits (cd7efb9, 2f929be, 6859ead, 5942a21); that the code concerned is in every tagged release since v0.2.0 comes from reading those trees. No attack commands are given.
+
+### Current state
+
+As in part 292.
+
+### Next steps
+
+1. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
