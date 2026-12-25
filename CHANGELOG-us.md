@@ -22,6 +22,10 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   ends, for 3 minutes, after which every service was killed without its stop.
   The shutdown now ends starts in progress first (`initconvert rc
   stop-starts`), as systemd does.
+- **A shutdown could take 25 seconds longer.** `initconvertd` stopped beside the
+  services that use the bus. When NetworkManager, while stopping, called its
+  dispatcher after that, the bus held the call for its 25 s limit. The daemon
+  and the bus now stop after all the others (`initconvert rc stop-services`).
 - **A oneshot's command ran on when its runner got SIGTERM.** The runner now
   passes the signal on, runs no further command and does its cleanup
   (`ExecStopPost=`).

@@ -160,6 +160,7 @@ on its own, and the core works without them.
 | `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore`, `journal-relay`, `linkwatch` and `notify` run the standalone tools when they are installed. |
 | | `log UNIT [-f]` | A service's log, wherever this install keeps it: `journalctl -u`, or `tail` on its s6-log directory with `JOURNAL=no`. To start or stop a unit use `systemctl` or `s6-rc`; `initconvertd` itself is only the daemon. |
 | | `rc stop-starts` | What `rc.shutdown` does first: ends the `s6-rc` change that is starting services (the boot's, or one of the daemon's) and the oneshots it runs, then records in s6-rc what was started meanwhile (so it is stopped in order, with its `ExecStop=`) and stops what isn't ready. `--live DIR` for another live directory (tests). |
+| | `rc stop-services` | The last step of `rc.shutdown`: stops every s6-rc service, initconvertd and what it needs (the bus among them) after all the others, within 3 minutes. `--live DIR` as above. |
 | | `rc stop-instances` | What `rc.shutdown` does next (`initconvert rc shutdown`): one `dbus-send` call asking the daemon to stop the on-demand instances (`user@UID`, ...) before s6-rc stops the services they are ordered after. |
 | | `init` | Sets up the s6 boot entry (see [What `initconvert init` does](#what-initconvert-init-does)). |
 | | `--version` | This build and each installed tool's build. Says so and exits 1 when the core tools are from different builds. Each tool also has `--version`. |
@@ -541,6 +542,10 @@ manager is stopped, as on systemd. Then it
 stops the on-demand instances (user@UID, user-runtime-dir@UID, systemd-backlight@, ...),
 while logind and D-Bus still run, as their `After=` asks; only then does
 s6-rc stop its services (this first step has its own limit of 2 minutes).
+s6-rc stops all that initconvertd doesn't need first (`rc stop-services`,
+`s6-rc -u -p change uinitconverterd`), and initconvertd, the bus and the early
+services after that: a service that calls another over D-Bus while it stops, as
+NetworkManager does, gets its answer at once instead of after 25 s.
 Services still not down 3 minutes after s6-rc began are killed, so a stop that
 never finishes can't keep the machine up.
 

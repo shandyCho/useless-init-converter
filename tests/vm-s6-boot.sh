@@ -729,6 +729,10 @@ s=$(($(stat -c %Y "$ker" 2>/dev/null || echo 0) - $1))
 grep -q 'uinitconverter: shutdown starts' "$ker" 2>/dev/null && ok "the kernel log begins at the shutdown" || bad "no 'shutdown starts' in $ker"
 x=$(grep -hE 'unable to rename|Failed to activate service .* timed out|initconvertd: stopping .* took|still not down|instances failed|s6-rc change exited' "$con" "$ker" 2>/dev/null)
 [ -z "$x" ] && ok "every service stopped in time" || bad "in the logs: $(echo "$x" | head -5 | cut -c1-240 | tr '\n' ' ')"
+# Stopped beside the bus's users, the daemon left NetworkManager's last call
+# to the bus's 25 s limit.
+x=$(awk '/service uinitconverterd: stopping/ { d = 1 } /service NetworkManager.service successfully stopped/ { print d ? "after" : "before" }' "$con" 2>/dev/null)
+[ "$x" = before ] && ok "NetworkManager was down before the daemon's stop" || bad "NetworkManager's stop ended '${x:-not at all}', want before the daemon's stop"
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
 EOS

@@ -1586,6 +1586,45 @@ stop_starts "a stop in progress"
 wait $hold
 expect_eq "the stop finished by itself" "$?:$(cat "$R/slow-stop.out" 2>/dev/null)" "0:stopped"
 
+section "a shutdown stops the bus's users before the daemon"
+# NetworkManager called its dispatcher while stopping. initconvertd, with
+# nothing of its own to stop, was gone, and the bus held the call for 25 s.
+# A tree of its own: a bus, the daemon, and a client that is slow to stop.
+D="$W/down"
+mkdir -p "$D/src" "$D/scan"
+for s in dbus uinitconverterd client; do
+    mkdir -p "$D/src/$s/dependencies.d"
+    echo longrun > "$D/src/$s/type"
+    [ $s = dbus ] || : > "$D/src/$s/dependencies.d/dbus"
+    printf '#!/bin/sh\nexec sleep 1000\n' > "$D/src/$s/run"
+done
+cat > "$D/src/client/run" <<EOF
+#!/bin/sh
+trap 'sleep 1; s6-svstat -o up $D/live/servicedirs/uinitconverterd > $D/daemon-up; exit 0' TERM
+: > $D/client-ready
+while :; do sleep 0.1; done
+EOF
+s6-rc-compile "$D/db" "$D/src"
+s6-svscan "$D/scan" > "$D/svscan.log" 2>&1 &
+downscan=$!
+tries=50
+while [ $tries -gt 0 ] && ! s6-svscanctl -a "$D/scan" 2>/dev/null; do tries=$((tries - 1)); sleep 0.1; done
+s6-rc-init -c "$D/db" -l "$D/live" "$D/scan"
+s6-rc -l "$D/live" -u change client uinitconverterd
+tries=50
+while [ $tries -gt 0 ] && [ ! -e "$D/client-ready" ]; do tries=$((tries - 1)); sleep 0.1; done
+timeout 60 "$IC" rc stop-services --live "$D/live" > "$D/stop.out" 2>&1
+expect_eq "stop-services" "$?" "0"
+expect_eq "the daemon runs until the bus's user is down" "$(cat "$D/daemon-up" 2>/dev/null)" "true"
+expect_eq "then everything is down" "$(s6-rc -l "$D/live" -a list)" ""
+# Without the daemon up, everything else is still stopped, and it isn't started.
+s6-rc -l "$D/live" -u change dbus
+timeout 60 "$IC" rc stop-services --live "$D/live" > "$D/stop2.out" 2>&1
+expect_eq "stop-services without the daemon" "$?:$(s6-rc -l "$D/live" -a list)" "0:"
+grep -q 'uinitconverterd: starting' "$D/stop2.out" && bad "the daemon was started" || ok "the daemon isn't started for it"
+s6-svscanctl -t "$D/scan"
+wait $downscan
+
 section "end state"
 # A shared lock needs only a file one can read: another user could hold up
 # every change (the reloads above made this live directory).

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{exit, Command};
 use std::time::{Duration, Instant};
 
-use uinitconverter_base::config::{self, runner_cmd};
+use uinitconverter_base::config::{self, runner_cmd, Config};
 use uinitconverter_base::index::stop_atom;
 use uinitconverter_base::util::{lock_holder, s6_control, svstatus, SvRead};
 
@@ -350,6 +350,33 @@ fn settle_started(live: &Path) {
     }
 }
 
+/// Every s6-rc service down, within 180 s for both steps (the second gets at
+/// least 10). First all that initconvertd doesn't need (-p, prune), then it
+/// and the rest. systemd's PID 1 answers the bus until the end; stopped
+/// beside the bus's users, initconvertd was gone when NetworkManager, while
+/// stopping, called its dispatcher, and the bus held that call for 25 s
+/// (work_history part 287). s6-rc can't know that order. -u starts nothing
+/// here: with initconvertd up, all it needs is up.
+fn stop_services(live: &Path) -> i32 {
+    let l = live.to_string_lossy();
+    let end = Instant::now() + Duration::from_secs(180);
+    let change = |args: &[&str]| {
+        let left = end.saturating_duration_since(Instant::now()).as_secs();
+        let left = left.max(10);
+        let ms = (left * 1000).to_string();
+        let args = [&["-l", &l, "-v2", "-t", &ms, "-b"], args].concat();
+        run_limited(left, "s6-rc", &args).unwrap_or(111)
+    };
+    let daemon = Config::load(None)
+        .unwrap_or_else(|_| Config::defaults())
+        .daemon_service;
+    let up = lines_of("s6-rc", &["-l", &l, "-b", "-a", "list"]);
+    if up.is_some_and(|up| up.contains(&daemon)) {
+        change(&["-u", "-p", "change", &daemon]);
+    }
+    change(&["-Da", "change"])
+}
+
 fn shutdown() -> ! {
     let run = Path::new(config::DEFAULT_RUN_DIR);
     let _ = fs::create_dir_all(run);
@@ -365,7 +392,7 @@ fn shutdown() -> ! {
         _ => kmsg("uinitconverter: asking initconvertd to stop the on-demand instances failed\n"),
     }
     settle_started(live);
-    let rc = run_limited(180, "s6-rc", &["-v2", "-t", "180000", "-bDa", "change"]).unwrap_or(111);
+    let rc = stop_services(live);
     match rc {
         0 => {}
         2 | 137 => kmsg("uinitconverter: services still not down after 180 s, killing the rest\n"),
@@ -532,25 +559,31 @@ pub fn init_selinux(args: &[String]) -> ! {
 }
 
 const USAGE: &str =
-    "usage: initconvert rc init RUNLEVEL | shutdown | shutdown-final | stop-starts [--live DIR] | stop-instances [--bus ADDRESS]";
+    "usage: initconvert rc init RUNLEVEL | shutdown | shutdown-final | stop-starts [--live DIR] | stop-services [--live DIR] | stop-instances [--bus ADDRESS]";
+
+/// `[--live DIR]`: another live directory (the sandbox suite's).
+fn live_arg(args: &[String]) -> &Path {
+    match args {
+        [] => Path::new(LIVE),
+        [o, dir] if o == "--live" => Path::new(dir),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(100)
+        }
+    }
+}
 
 pub fn main(args: &[String]) -> ! {
     match args.first().map(String::as_str).unwrap_or("") {
         "init" => init(&args[1..]),
         "shutdown" => shutdown(),
         "stop-starts" => {
-            let live = match &args[1..] {
-                [] => LIVE,
-                [o, dir] if o == "--live" => dir,
-                _ => {
-                    eprintln!("{USAGE}");
-                    exit(100)
-                }
-            };
-            stop_starts(Path::new(live));
-            settle_started(Path::new(live));
+            let live = live_arg(&args[1..]);
+            stop_starts(live);
+            settle_started(live);
             exit(0)
         }
+        "stop-services" => exit(stop_services(live_arg(&args[1..]))),
         "stop-instances" => stop_instances(&args[1..]),
         "shutdown-final" => shutdown_final(),
         _ => {
