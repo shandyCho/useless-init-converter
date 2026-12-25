@@ -1,6 +1,6 @@
 [package]
 name = "uinitconverter-linkwatch"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Unblocks s6-rc-update and s6-svlink when they missed a new supervisor's start event"
 

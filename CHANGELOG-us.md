@@ -34,6 +34,10 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   crashed process's core limit (`getrlimit`), which the module now allows for
   `init_t`. The core was saved before, too.
 
+### Changed
+- **`initconvert-linkwatch` 0.3.1 uses less CPU at idle:** it reads each
+  process's name twice instead of every process's every 2 seconds.
+
 ## 0.5.1 (2026-12-25)
 
 Changes since 0.5.0: fixes for package updates on a running s6 boot, found in

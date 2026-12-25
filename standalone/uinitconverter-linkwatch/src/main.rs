@@ -30,7 +30,7 @@
 //!
 //! Standalone: reads no configuration. Polls /proc.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -174,6 +174,11 @@ struct Watch {
     uid: u32,
     /// (s6-ftrigrd PID, fifo) already sent to.
     sent: HashSet<(u32, PathBuf)>,
+    /// PIDs that were something else than s6-ftrigrd, and how often: after
+    /// two looks (one may fall between a fork and its exec) their name isn't
+    /// read again. Reading every process's name each time was two thirds of
+    /// uinitconverter's CPU use at idle.
+    others: HashMap<u32, u8>,
 }
 
 impl Watch {
@@ -187,6 +192,7 @@ impl Watch {
             return done;
         };
         let mut alive = HashSet::new();
+        let mut others = HashMap::new();
         let Ok(dir) = fs::read_dir(&self.proc_dir) else {
             return done;
         };
@@ -194,7 +200,13 @@ impl Watch {
             let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
                 continue;
             };
+            let seen = self.others.get(&pid).copied().unwrap_or(0);
+            if seen >= 2 {
+                others.insert(pid, seen);
+                continue;
+            }
             if comm(&self.proc_dir, pid).as_deref() != Some("s6-ftrigrd") {
+                others.insert(pid, seen + 1);
                 continue;
             }
             let Some((ppid, start)) = fs::read_to_string(e.path().join("stat"))
@@ -273,6 +285,8 @@ impl Watch {
             }
         }
         self.sent.retain(|(pid, _)| alive.contains(pid));
+        // Only those still there: a PID used again is looked at afresh.
+        self.others = others;
         done
     }
 }
@@ -323,6 +337,7 @@ fn main() {
         under,
         uid: effective_uid(),
         sent: HashSet::new(),
+        others: HashMap::new(),
     };
     loop {
         w.scan();
@@ -513,6 +528,7 @@ mod tests {
             under: None,
             uid: me,
             sent: HashSet::new(),
+            others: HashMap::new(),
         };
         assert!(w.scan().is_empty());
         w.after = 10.0;
@@ -524,6 +540,17 @@ mod tests {
         let _ = reader.read_to_end(&mut got);
         assert_eq!(got, b"s");
         assert!(w.scan().is_empty(), "sent once only");
+        // Others are read twice, then no more; gone, they are forgotten.
+        assert_eq!(w.others.get(&50), Some(&2));
+        assert!(!w.others.contains_key(&100), "a waiter is always looked at");
+        fs::rename(proc_dir.join("60"), tmp.join("gone")).unwrap();
+        w.scan();
+        assert!(!w.others.contains_key(&60));
+        proc_entry(60, "bash", 1, 0);
+        w.scan();
+        fs::write(proc_dir.join("60/comm"), "s6-ftrigrd\n").unwrap();
+        w.scan();
+        assert!(!w.others.contains_key(&60), "exec after the first look");
         assert_eq!(
             fs::read(&reg).unwrap(),
             b"",
