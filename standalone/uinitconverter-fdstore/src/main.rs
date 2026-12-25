@@ -19,6 +19,20 @@ usage: initconvert-fdstore [--socket PATH] [--ready-fd N]
   --ready-fd N    write a newline to fd N once listening (s6 readiness)
 ";
 
+/// Every stored fd is one of ours: journald's streams alone can be more than
+/// the usual soft limit (1024; its FileDescriptorStoreMax= is 4224).
+fn raise_fd_limit() {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let maximum = getrlimit(Resource::Nofile).maximum;
+    let _ = setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: maximum,
+            maximum,
+        },
+    );
+}
+
 fn die(msg: &str) -> ! {
     eprintln!("initconvert-fdstore: {msg}");
     exit(1)
@@ -49,6 +63,7 @@ fn main() {
             o => die(&format!("unknown option {o}")),
         }
     }
+    raise_fd_limit();
     let st = store::Store::default();
     if let Err(e) = st.serve(&socket, |key| store::key_limit(key).unwrap_or(0)) {
         die(&e);

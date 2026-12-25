@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-journal-relay
-Version:        0.2.0
+Version:        0.2.1
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        journald's client sockets, forwarded to syslog
 # Choose a license before distributing.
@@ -38,6 +38,10 @@ install -Dm0755 target/release/initconvert-journal-relay %{buildroot}%{_libexecd
 %{_libexecdir}/uinitconverter/initconvert-journal-relay
 
 %changelog
+* Fri Dec 25 2026 uinitconverter developers - 0.2.1-1
+- Raises its own open file limit and waits when it is reached
+- rustix 1.1.7
+
 * Mon Nov 09 2026 uinitconverter developers - 0.2.0-1
 - The command is now initconvert-journal-relay (the package keeps its name)
 

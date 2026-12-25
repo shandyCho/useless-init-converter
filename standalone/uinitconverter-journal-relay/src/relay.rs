@@ -317,8 +317,13 @@ impl Relay {
         });
         std::thread::spawn(move || {
             let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for conn in listener.incoming().flatten() {
+            for conn in listener.incoming() {
                 use std::sync::atomic::Ordering;
+                let Ok(conn) = conn else {
+                    // Out of fds: it stays so until a stream ends.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                };
                 // As journald's STDOUT_STREAMS_MAX: one thread per stream,
                 // but not without bound (the socket is world-writable).
                 if active.load(Ordering::SeqCst) >= STREAMS_MAX {
@@ -372,8 +377,22 @@ impl Relay {
     }
 }
 
+/// One fd per stream: the usual soft limit (1024) is below STREAMS_MAX.
+fn raise_fd_limit() {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let maximum = getrlimit(Resource::Nofile).maximum;
+    let _ = setrlimit(
+        Resource::Nofile,
+        Rlimit {
+            current: maximum,
+            maximum,
+        },
+    );
+}
+
 /// Serve until killed.
 pub fn serve_forever(dir: &Path, syslog: &Path, ready_fd: Option<RawFd>) -> i32 {
+    raise_fd_limit();
     if let Err(e) = Relay::new(dir, syslog).and_then(Relay::start) {
         eprintln!("initconvert-journal-relay: {e}");
         return 1;
