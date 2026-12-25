@@ -14221,3 +14221,45 @@ main has parts 279-282, to push. 0.5.1 is published without parts 281 and 282. T
 3. The two findings above.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 283: stop commands only for services that started
+
+Part 282's first finding, the owner's word, for 0.5.2. Branch `stop-post-not-started`: 41ecf57, fast-forwarded into main.
+
+What systemd 262 does was checked in the VM's stock boot; the runner was wrong in five cases, not one:
+
+| The service didn't start because | Before | Now, as systemd |
+|---|---|---|
+| its condition failed | `ExecStop=` and `ExecStopPost=` at the stop | neither |
+| its assertion failed | `ExecStopPost=`; `ExecStop=` too for oneshots | neither |
+| a unit it requires failed | `ExecStopPost=`; `ExecStop=` too for oneshots | neither |
+| `ExecCondition=` skipped it | `ExecStopPost=` at the stop; `ExecStop=` too for oneshots | `ExecStopPost=` once, at once |
+| its start command failed | `ExecStop=` too at the stop | only `ExecStopPost=`, at the failure |
+
+One rule in one place (runner.rs, `never_started()` and `stop_runs_exec_stop()`), used by the stop, the finish and the `.stop` oneshot. Fedora's alsa-restore.service (conditions and an `ExecStop=` that saves the mixer) is a real case.
+
+**Tests:** unit 175/0; the comparison is a sandbox section now: default 440/0, `SANDBOX_JOURNAL=no` 454/0, `SANDBOX_FDSTORE=no` 428/0. VM with 41ecf57's RPMs, 0 failed: `stuck`, `rollback`, `update`, `upgrade` from 0.5.1, `default`, `old-config`, and vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. One real s6-ftrigrd crash each in `update`, `rollback` and `upgrade`, repaired.
+
+**Known, not fixed (only what is shown):** a `RemainAfterExit=yes` oneshot whose condition failed is `active` (systemd: `inactive`); part 282's second finding (`inactive` for a unit the boot's change is starting).
+
+## 2026-12-25, part 284: less CPU at idle
+
+The owner asked for less CPU use by uinitconverter itself, for 0.5.2. Branch `less-idle-cpu`, four commits, fast-forwarded into main (6b1e0fd).
+
+Measured first, on the real machine (0.5.1, 45 s idle): 11.6 wakeups and 5.0 ms of CPU a second for our programs and s6's; linkwatch 3.3 ms of it (it read every process's name every 2 s), initconvertd 1.5 ms and 5.8 wakeups, cups.path 3.6 wakeups, auditd's runner 1.
+
+- **linkwatch 0.3.1 (f8a1e26):** a process that was not s6-ftrigrd in two looks isn't read again until its PID is gone (two, as the name changes at exec).
+- **runner (784bb34):** a forking service's runner waits on the pidfd for 60 s instead of 1 s; the pidfd reports the end at once.
+- **path units (bea15dc):** the target's state comes from the daemon's `PropertiesChanged` and the paths from inotify, with a fallback look every 2 to 60 s. `inotify.rs` moved to base.
+- **initconvertd (6b1e0fd):** the loops that looked every second wait for a change of the units' state files or s6-rc's state (daemon/changes.rs): 500 ms after a change or while something is pending, else 5 s.
+
+**Result** (VM `default`, both builds side by side, two 45 s samples each):
+
+| | before (41ecf57) | after (6b1e0fd) |
+|---|---|---|
+| wakeups per second | 11.6, 12.4 | 4.0, 3.4 |
+| CPU per second | 4.97, 5.00 ms | 1.16, 0.99 ms |
+
+That is about 0.1% of one CPU: what it saves in power is too small to feel on a laptop, and was not measured. The real machine is to be measured with 0.5.2's RPMs.
+
+**Tests:** unit 176/0, linkwatch 7/0; sandbox 442/0, `SANDBOX_JOURNAL=no` 456/0, `SANDBOX_FDSTORE=no` 430/0. VM with 6b1e0fd's RPMs, 0 failed: the same nine runs as in part 283. One s6-ftrigrd crash each in `update`, `rollback` and `upgrade`, repaired.
