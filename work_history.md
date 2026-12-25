@@ -14400,3 +14400,23 @@ Publish line: `gh release create v0.5.2 -R shandyCho/useless-init-converter --ta
 3. Part 283's two display bugs.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-26, part 290: 0.5.2 published, and its RPMs on the real machine
+
+Part 289's next step 1. No code change. The owner published 0.5.2 (2026-12-26 00:15 KST): origin/main is at ea4d720, the tag v0.5.2 on 7ce5b66, and the digests GitHub gives for the ten RPMs match the local SHA256SUMS. The owner then installed the ten release RPMs at 00:16 and rebooted from the s6 boot at 00:18. This is the first run of the release RPMs themselves.
+
+- **This boot** (kernel 7.3.11, SELinux enforcing, checked 5 to 7 minutes after boot): `running`, no failed units (system or `--user`), sessions 2 and 3 only, network connected, the live s6-rc lock 0600 and refused to an ordinary user, initconvertd RssAnon 4,888 kB and 4 threads. `rpm -V` lists only the owner's `uinitconverter.conf`. `ausearch -m AVC -ts boot`: no matches. Catch-all log: 22 condition skips, nothing else.
+- **"Previous shutdown" row: holds.** Both logs are from 00:18, 0 denials, none of its error lines, no `took` line; 5.9 s from "shutdown starts" to the kernel log's last line. NetworkManager stopped in 0.50 s (24.130 to 24.631), `uinitconverterd` began to stop at 24.789 and `dbus` at 24.800. The dispatcher call failed after 0.004 s, as in part 288. `zram-generator --reset-device zram0 exited 1` (`Device or resource busy`) came again; cause still not looked into.
+- **Idle CPU** (two 45 s samples from about 5 minutes after boot, a new script): 6.0 and 3.3 wakeups and 1.35 and 1.18 ms of CPU a second; part 286 had 3.9/3.3 and 1.27/1.14.
+- **Correction to part 286:** this machine has `JOURNAL=no`, so `coredumpctl` lists nothing whatever happened, and its "none" there proved nothing. /var/lib/systemd/coredump is what to look at: its newest file is from 2026-12-24 01:18, so there was no dump in the boots of parts 286-288 or in this one.
+
+### Current state
+
+0.5.2 is published and runs on the owner's machine (all ten release RPMs). main is pushed up to part 289.
+
+### Next steps
+
+1. Owner decides when: part 285's details here and in the changelog pair. 0.5.2 is out, but they also show how 0.5.1 can be attacked.
+2. Part 283's two display bugs.
+3. Owner: which of part 274's "Not done" memory items to do, if any.
+4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
