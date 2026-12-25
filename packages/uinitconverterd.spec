@@ -69,6 +69,9 @@ install -Dm0644 dist/dbus/uinitconverter.conf %{buildroot}%{_datadir}/dbus-1/sys
 %{_datadir}/dbus-1/system.d/uinitconverter.conf
 
 %changelog
+* Sat Dec 26 2026 uinitconverter developers
+- 0.5.2, see CHANGELOG-us.md
+
 * Fri Dec 25 2026 uinitconverter developers
 - 0.5.1, see CHANGELOG-us.md
 

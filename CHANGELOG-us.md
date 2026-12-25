@@ -5,9 +5,11 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.5.2 (2026-12-26)
 
-`work_history.md`, parts 280-.
+Changes since 0.5.1: security fixes, a shutdown that no longer waits, starts and
+stops as with systemd, and less CPU at idle. Details in `work_history.md`, parts
+280-288.
 
 ### Fixed
 - **A newly installed service could hang at its start.** When s6 2.15.1.1's

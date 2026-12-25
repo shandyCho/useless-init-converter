@@ -33,7 +33,7 @@
 # DIR/rpmbuild/standalone/rpms (the newest build of each package);
 # SKARNET_RPMS: default ~/rpmbuild-skarnet/rpms (devel packages left out).
 # OLD_RPMS (upgrade): the previous release's core RPMs, default
-# DIR/rpmbuild/core-0.5.0; DIR/rpmbuild/core-0.4.0 has no uinitconverter-devices
+# DIR/rpmbuild/core-0.5.1; DIR/rpmbuild/core-0.4.0 has no uinitconverter-devices
 # yet, and DIR/rpmbuild/core-0.3.0 (uinitconverter-user among them) checks the
 # s6 user manager's removal too.
 # UPGRADE_HOOK=FILE (upgrade): a script run as root in the VM between the
@@ -56,7 +56,7 @@ D=$(cd "$D" && pwd)
 MODE=${2:-default}
 case $MODE in default | old-config | upgrade | rollback | update | stuck) ;; *) echo "unknown mode $MODE" >&2; exit 2 ;; esac
 CORE=${CORE_RPMS:-$D/rpmbuild/core/rpms}
-OLD=${OLD_RPMS:-$D/rpmbuild/core-0.5.0}
+OLD=${OLD_RPMS:-$D/rpmbuild/core-0.5.1}
 STANDALONE=${STANDALONE_RPMS:-$D/rpmbuild/standalone/rpms}
 SKARNET=${SKARNET_RPMS:-$HOME/rpmbuild-skarnet/rpms}
 SELINUX=${SELINUX:-enforcing}
