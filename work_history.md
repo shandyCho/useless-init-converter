@@ -14368,3 +14368,35 @@ Part 287's next step 1. No code change. The owner installed 06e4ea1's core RPMs 
 3. Part 283's two display bugs.
 4. Owner: which of part 274's "Not done" memory items to do, if any.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-25, part 289: release 0.5.2 built
+
+The owner asked to prepare 0.5.2, then to commit and build it if all tests pass (docs/PACKAGEBUILD pair, section 2). On `hardening-052`, which the owner then fast-forwarded main to; nothing is pushed.
+
+- **7ce5b66, "Release 0.5.2":** version 0.5.2 (Cargo.toml, Cargo.lock), README pair, CHANGELOG pair (`Unreleased` became `0.5.2 (2026-12-26)`), release notes pair `packages/release-notes/0.5.2*.md` (the security part only says that there are fixes; one of part 283's display bugs is listed as a known issue), a `%changelog` entry in the six specs. No product code changed since 06e4ea1.
+- **`tests/vm-s6-boot.sh upgrade` starts from 0.5.1 by default** (TESTING pair, CLAUDE.md). 0.5.2's core RPMs are in `core-0.5.2` for the next release, 06e4ea1's in `core-06e4ea1`.
+- **notes.md** (the owner's 0.5.0 release text) was moved to `~/uinitconverter-release/notes.md`, so github-release.sh ran in the tree itself.
+
+**Tests on the release tree** (before the commit; the same files):
+- `cargo fmt` clean, cargo 179/0; standalone fdstore 10, journal-relay 7, linkwatch 7, notify 10, 0 failed. `bash -n` and `shellcheck -S warning` clean on the changed script and the packaging ones.
+- Sandbox with SANDBOX_S6NET_BIN, the three suites side by side (about 3 minutes together): 452/0, `SANDBOX_JOURNAL=no` 466/0, `SANDBOX_FDSTORE=no` 440/0, 3 skips each.
+- VM, core RPMs 0.5.2-1.20261225231930.g851977c.dirty and 6bc759d's standalone ones, two lanes, all 0 failed (passed checks): `default` 92, `stuck` 120, `rollback` 110, `update` 124, `old-config` 42, `upgrade` from 0.5.1 63 and from 0.5.0 63, and vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7. mcelog.service the only failed system unit. One s6-ftrigrd crash each in `rollback` and both upgrades, repaired.
+- Not run: the release RPMs themselves on any machine (the owner's runs 06e4ea1: the same code apart from the version); `tests/bpf-root.sh` (needs sudo). skarnet.org was not checked for newer versions.
+
+**Two commits' author:** 06e4ea1 and 3af3f9b had been made as `fraufaust37@localhost.localdomain`. At the owner's word they are now by `shandy-c`, before anything was pushed (`git filter-branch`, the same trees, dates and messages). Every commit from there on has a new hash: 06e4ea1 is 0092355, 3af3f9b 3a9b874, 851977c 7ba1b63, and the first release commit b8bc4ec 7ce5b66. Parts 287-289 and the names of RPMs built before that keep the old hashes; the old commits are in the local branch `backup/052-before-author`, not to be pushed.
+
+**Build:** `packages/github-release.sh` on 7ce5b66, in a temporary `git worktree`, exit 0, 23:54 to 00:09 (a first build on b8bc4ec, 23:36 to 23:51, was replaced by it), `%check` 532/0 over all the packages. ~/uinitconverter-release/assets: 10 RPMs (core 0.5.2-1.20261225235421.g7ce5b66; fdstore 0.2.1, journal-relay 0.2.1, linkwatch 0.3.1, notify 0.2.0) and SHA256SUMS, `sha256sum -c` 10 OK. The first build's core packages had the file lists of the tested build.
+
+Publish line: `gh release create v0.5.2 -R shandyCho/useless-init-converter --target 7ce5b6680cb49516370c5fbe6f58a0e11c54e8b8 --title "uinitconverter 0.5.2" --notes-file ~/uinitconverter-release/NOTES.md ~/uinitconverter-release/assets/*`.
+
+### Current state
+
+0.5.2 is built, not published. main and `hardening-052` have everything; origin/main is at 76369cf. The owner's machine runs 06e4ea1's core RPMs and 6bc759d's standalone ones.
+
+### Next steps
+
+1. Owner: push main and run the publish line right after: the pushed diffs show what was fixed.
+2. After the release: part 285's details here and in the changelog.
+3. Part 283's two display bugs.
+4. Owner: which of part 274's "Not done" memory items to do, if any.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
