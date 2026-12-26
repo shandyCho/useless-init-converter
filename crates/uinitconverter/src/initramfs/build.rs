@@ -1,5 +1,8 @@
 //! The builder: `initconvert mkinitramfs`.
 
+use std::ffi::{CString, OsString};
+use std::os::unix::ffi::OsStringExt;
+
 use super::*;
 
 const DI: &str = "/usr/lib/dracut/dracut-install";
@@ -209,6 +212,20 @@ pub(super) fn wants_luks(crypttab: &str, cmdline: &str) -> bool {
             .any(|w| w.starts_with("rd.luks.uuid=") || w.starts_with("rd.luks.name="))
 }
 
+/// A new directory in BASE (the world-writable /tmp) for one build: mkdtemp
+/// makes it 0700 under a random name and never takes one that exists, so no
+/// other user can own it and change what root packs into the image.
+fn work_dir(base: &Path) -> std::io::Result<PathBuf> {
+    let name = base.join("uinitconverter-initramfs.XXXXXX");
+    let mut name = CString::new(name.into_os_string().into_vec())?.into_bytes_with_nul();
+    // SAFETY: a NUL-terminated buffer of ours; mkdtemp only replaces the Xs.
+    if unsafe { libc::mkdtemp(name.as_mut_ptr().cast()) }.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    name.pop();
+    Ok(PathBuf::from(OsString::from_vec(name)))
+}
+
 pub fn mkinitramfs(args: &[String]) -> ! {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     // Programs come from the system, not from the caller's PATH (tests set
@@ -260,9 +277,9 @@ pub fn mkinitramfs(args: &[String]) -> ! {
     if !Path::new(DI).exists() {
         die(&format!("{DI} missing (dnf install dracut)"));
     }
-    let work =
-        std::env::temp_dir().join(format!("uinitconverter-initramfs.{}", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
+    let tmp = std::env::temp_dir();
+    let work = work_dir(&tmp)
+        .unwrap_or_else(|e| die(&format!("no work directory in {}: {e}", tmp.display())));
     let _ = WORK.set(work.clone());
     let b = Builder {
         root: work.join("root"),
@@ -553,6 +570,29 @@ mod tests {
             microcode_file(intel).unwrap().1,
             "/usr/lib/firmware/intel-ucode/06-97-02"
         );
+    }
+
+    #[test]
+    fn work_dir_is_new_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = std::env::temp_dir().join(format!("uinitconverter-workdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        // What another user could have made beforehand: the name with the PID.
+        let planted = t.join(format!("uinitconverter-initramfs.{}", std::process::id()));
+        fs::create_dir_all(planted.join("root/usr/bin")).unwrap();
+        let (a, b) = (work_dir(&t).unwrap(), work_dir(&t).unwrap());
+        assert!(a != b && a != planted && b != planted);
+        for d in [&a, &b] {
+            assert_eq!(d.parent(), Some(t.as_path()));
+            let m = fs::symlink_metadata(d).unwrap();
+            assert!(m.is_dir());
+            assert_eq!(m.permissions().mode() & 0o7777, 0o700);
+            assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+        }
+        assert!(planted.join("root/usr/bin").is_dir());
+        // No directory to make it in: an error, not a build elsewhere.
+        assert!(work_dir(&t.join("missing")).is_err());
+        let _ = fs::remove_dir_all(&t);
     }
 
     #[test]
