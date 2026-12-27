@@ -221,6 +221,7 @@ standalone/uinitconverter-fdstore/build-rpm.sh --srpm
 | 메시지 | 원인과 할 일 |
 |---|---|
 | `error: P failed, see DIR/P.log` | 패키지 P의 rpmbuild가 실패했습니다. 로그에 rpmbuild의 출력이 있습니다 |
+| `error: cargo would run in DIR and read settings that other users can change (P)` | 다른 사용자가 P에 쓸 수 있습니다. P는 DIR이나 그 상위 디렉터리, 또는 그 안의 cargo 설정입니다. 상위 디렉터리까지 자신과 root만 쓸 수 있는 결과 디렉터리를 쓰세요(`/tmp` 아래가 아니라 홈 디렉터리 안). DIR이 지정한 결과 디렉터리 안이 아니면 `~/.rpmmacros`의 `%_builddir`가 정한 것입니다 |
 | `uncommitted changes in ...: commit them first` | `github-release.sh`는 커밋된 트리만 빌드합니다 |
 | skarnet tarball이 없다고 나오거나 SHA-256이 맞지 않음 | `~/skarnet-sources`에 다시 받으세요. 값은 `dist/skarnet.versions`에 있습니다 |
 | `rpmbuild missing` / `cargo missing` | 0단계의 `dnf install` |

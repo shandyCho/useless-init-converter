@@ -42,6 +42,13 @@ then runs `rpmbuild -bb` for each spec. rpmbuild builds without network
 (`--offline`). Nothing is installed and no sudo is used. Needs `rpm-build`,
 `cargo` and `rust`.
 
+`DIR` must be a directory that only you and root can write to, its parent
+directories included, so not one below `/tmp`: cargo runs below it, and reads
+`.cargo/config.toml`, which can name programs for it to run, from every parent
+directory. The script stops with an error otherwise. Write permission for a
+group is fine only if it's your own private group (Fedora gives each user one)
+or root's, with nobody else in it, and the directory has no ACL.
+
 **Faster builds for testing.** Each spec builds in its own tree, so a
 normal build compiles every crate six times over and runs `cargo test` in each
 spec's `%check`. For RPMs you only test (in a VM, for example), two opt-in
@@ -93,6 +100,7 @@ packages/github-release.sh             # result: ~/uinitconverter-release
 packages/github-release.sh DIR         # somewhere else
 ```
 
+`DIR` has to meet the same condition as `build-rpms.sh`'s (see Building).
 It needs a committed tree, then runs `packages/build-rpms.sh` and
 `standalone/*/build-rpm.sh` in a fresh `DIR/work` and collects:
 

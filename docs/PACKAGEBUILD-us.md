@@ -243,6 +243,7 @@ go with `--srpm`.
 | Message | Cause, and what to do |
 |---|---|
 | `error: P failed, see DIR/P.log` | rpmbuild failed for package P; the log has rpmbuild's output |
+| `error: cargo would run in DIR and read settings that other users can change (P)` | other users can write to P, which is DIR, one of its parent directories or cargo's settings in one. Use an output directory that only you and root can write to, parent directories included: one in your home directory, not below `/tmp`. If DIR isn't in the output directory you gave, `%_builddir` in `~/.rpmmacros` sets it |
 | `uncommitted changes in ...: commit them first` | `github-release.sh` builds only a committed tree |
 | a skarnet tarball listed as missing, or a SHA-256 mismatch | download it again into `~/skarnet-sources`; the sums are in `dist/skarnet.versions` |
 | `rpmbuild missing` / `cargo missing` | step 0's `dnf install` |

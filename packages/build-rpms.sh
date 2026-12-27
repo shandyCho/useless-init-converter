@@ -32,6 +32,10 @@
 # changes), so dnf sees a rebuild of changed code as an upgrade even when the
 # version did not change. UINITCONVERTER_RELEASE=N overrides it (e.g. for a
 # published release).
+#
+# OUTDIR must be a directory that only you and root can write to, parent
+# directories included, so not one below /tmp: cargo runs below it, and reads
+# settings from every parent directory (check_dir).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -48,10 +52,48 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-OUT=${1:-$HOME/rpmbuild-uinitconverter}
+# The real path, so that what check_dir passes is what gets used.
+OUT=$(realpath -m -- "${1:-$HOME/rpmbuild-uinitconverter}")
+# Other users get no write permission on what is created below it.
+umask go-w
 PACKAGES=(uinitconverter-runner uinitconverterd uinitconverter-timers uinitconverter-devices uinitconverter-gen uinitconverter)
 
 die() { echo "error: $*" >&2; exit 1; }
+# Whether nobody but the builder and root can change $1. A group that can
+# write to it must be the builder's own (Fedora gives each user one) or
+# root's, with nobody else in it, and there must be no ACL then.
+only_ours() {
+    local uid gid mode group me
+    me=$(id -un)
+    read -r uid gid mode group <<<"$(stat -Lc '%u %g %a %G' -- "$1")"
+    # / belongs to root, also where a user namespace shows it as nobody's.
+    case $uid in 0 | "$(id -u)" | "$(stat -c %u /)") ;; *) return 1 ;; esac
+    [ $((8#$mode & 8#002)) = 0 ] || return 1
+    [ $((8#$mode & 8#020)) != 0 ] || return 0
+    [ "$gid" = 0 ] || [ "$group" = "$me" ] || return 1
+    [[ $(ls -Lld -- "$1") != ??????????+* ]] || return 1
+    # Members, and users whose primary group it is; the system accounts in
+    # root's (operator, halt, ...) don't count.
+    [ -z "$({ getent group "$gid" | cut -d: -f4 | tr , '\n'
+        getent passwd | awk -F: -v g="$gid" '$4 == g && (g > 0 || $3 >= 1000) { print $1 }'
+    } | grep -vxF -e '' -e root -e "$me")" ]
+}
+# cargo reads .cargo/config.toml, which can name programs for it to run, from
+# the directory it runs in and from every parent, whoever owns the file (a
+# rustup cargo does the same with rust-toolchain.toml). So it runs only in
+# directories where, up to /, nobody but the builder and root can put one.
+# The sticky bit of /tmp doesn't help: anyone can add files there.
+check_dir() {
+    local d=$1 p
+    while :; do
+        for p in "$d" "$d"/.cargo{,/config{,.toml}} "$d"/rust-toolchain{,.toml}; do
+            [ -e "$p" ] || [ -L "$p" ] || continue
+            only_ours "$p" || die "cargo would run in $1 and read settings that other users can change ($p): use an OUTDIR that only you and root can write to, parent directories included"
+        done
+        [ "$d" != / ] || return 0
+        d=$(dirname -- "$d")
+    done
+}
 command -v rpmbuild >/dev/null || die "rpmbuild missing: sudo dnf install rpm-build"
 command -v cargo >/dev/null || die "cargo missing: sudo dnf install cargo rust"
 
@@ -68,19 +110,26 @@ else
 fi
 
 mkdir -p "$OUT"/{SOURCES,SPECS,SRPMS,RPMS,BUILD,rpms,srpms}
-TOP=(--define "_topdir $OUT")
+# Where rpmbuild runs cargo: OUTDIR/BUILD, unless ~/.rpmmacros sets %_builddir.
+BUILD=$(realpath -m -- "$(rpmbuild --define "_topdir $OUT" --eval '%{_builddir}')")
+TARGET=$(realpath -m -- "$OUT/cargo-target")
+TOP=(--define "_topdir $OUT" --define "_builddir $BUILD")
 if [ "$SRPM" = 1 ] && [ $((SHARED + NOCHECK)) -gt 0 ]; then
     die "--shared-target, --nocheck and --test build binary RPMs; not with --srpm"
 fi
 # The specs link target to it (%{uinitconverter_target}, unset otherwise).
 # No debuginfo or debugsource packages then: the sources are outside the
 # package's build directory, so debugsource would be empty (an rpmbuild error).
-[ "$SHARED" = 1 ] && TOP+=(--define "uinitconverter_target $OUT/cargo-target" --define "debug_package %{nil}") \
-    && mkdir -p "$OUT/cargo-target"
+[ "$SHARED" = 1 ] && TOP+=(--define "uinitconverter_target $TARGET" --define "debug_package %{nil}") \
+    && mkdir -p "$TARGET"
 [ "$NOCHECK" = 1 ] && TOP+=(--nocheck)
+check_dir "$OUT"
+[ "$SRPM" = 1 ] || check_dir "$BUILD"
+[ "$SHARED" = 0 ] || check_dir "$TARGET"
 
 echo "==> uinitconverter $VERSION-$RELEASE: making uinitconverter-$VERSION.tar.gz with vendored crates"
-stage=$(mktemp -d)
+# Not in /tmp: cargo runs in it (see check_dir).
+stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/uinitconverter-$VERSION
 mkdir -p "$src/.cargo"

@@ -73,7 +73,9 @@ sudo install -Dm0755 target/release/initconvert-linkwatch /usr/libexec/uinitconv
 RPM: `./build-rpm.sh [OUTDIR]`가 `uinitconverter-linkwatch.spec`을 `~/rpmbuild-uinitconverter-standalone/rpms`에
 빌드합니다(sudo 불필요. 빌드할 때마다 릴리스 번호가 갱신되어 `sudo dnf upgrade`로
 업그레이드할 수 있습니다). 설치는 `sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/uinitconverter-linkwatch-*.rpm`입니다. `./build-rpm.sh --srpm`은
-다른 곳에서 다시 빌드할(`rpmbuild --rebuild`, mock) 소스 RPM만 만듭니다.
+다른 곳에서 다시 빌드할(`rpmbuild --rebuild`, mock) 소스 RPM만 만듭니다. `OUTDIR`은 상위 디렉터리까지
+자신과 root만 쓸 수 있는 디렉터리여야 합니다(`/tmp` 아래는 안 됩니다). cargo가 그 모든 디렉터리에서 설정을
+읽기 때문입니다.
 uinitconverter는 이것을 s6 서비스 `uinitconverter-linkwatch`로 실행합니다(도구가 설치되지
 않았으면 아무 일도 하지 않습니다).
 

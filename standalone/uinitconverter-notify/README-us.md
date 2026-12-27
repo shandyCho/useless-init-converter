@@ -25,7 +25,9 @@ RPM: `./build-rpm.sh [OUTDIR]` builds `uinitconverter-notify.spec` into
 `~/rpmbuild-uinitconverter-standalone/rpms` (no sudo; each rebuild gets a newer release, so
 `sudo dnf upgrade` takes it). Install it with
 `sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/uinitconverter-notify-*.rpm`. `./build-rpm.sh --srpm` makes only
-the source RPM, to rebuild elsewhere (`rpmbuild --rebuild`, mock).
+the source RPM, to rebuild elsewhere (`rpmbuild --rebuild`, mock). `OUTDIR` must be a
+directory that only you and root can write to, parent directories included (not one below
+`/tmp`): cargo reads settings from all of them.
 
 ## Run
 

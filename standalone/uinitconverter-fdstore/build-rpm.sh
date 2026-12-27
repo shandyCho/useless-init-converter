@@ -15,6 +15,10 @@
 # gets a newer release, 1.YYYYMMDDHHMMSS.gCOMMIT (.dirty with uncommitted
 # changes), so dnf sees a rebuild as an upgrade. UINITCONVERTER_RELEASE=N
 # overrides it (e.g. for a published release).
+#
+# OUTDIR must be a directory that only you and root can write to, parent
+# directories included, so not one below /tmp: cargo runs below it, and reads
+# settings from every parent directory (check_dir).
 set -euo pipefail
 
 NAME=uinitconverter-fdstore
@@ -24,9 +28,47 @@ if [ "${1:-}" = --srpm ]; then
     SRPM=1
     shift
 fi
-OUT=${1:-$HOME/rpmbuild-uinitconverter-standalone}
+# The real path, so that what check_dir passes is what gets used.
+OUT=$(realpath -m -- "${1:-$HOME/rpmbuild-uinitconverter-standalone}")
+# Other users get no write permission on what is created below it.
+umask go-w
 
 die() { echo "error: $*" >&2; exit 1; }
+# Whether nobody but the builder and root can change $1. A group that can
+# write to it must be the builder's own (Fedora gives each user one) or
+# root's, with nobody else in it, and there must be no ACL then.
+only_ours() {
+    local uid gid mode group me
+    me=$(id -un)
+    read -r uid gid mode group <<<"$(stat -Lc '%u %g %a %G' -- "$1")"
+    # / belongs to root, also where a user namespace shows it as nobody's.
+    case $uid in 0 | "$(id -u)" | "$(stat -c %u /)") ;; *) return 1 ;; esac
+    [ $((8#$mode & 8#002)) = 0 ] || return 1
+    [ $((8#$mode & 8#020)) != 0 ] || return 0
+    [ "$gid" = 0 ] || [ "$group" = "$me" ] || return 1
+    [[ $(ls -Lld -- "$1") != ??????????+* ]] || return 1
+    # Members, and users whose primary group it is; the system accounts in
+    # root's (operator, halt, ...) don't count.
+    [ -z "$({ getent group "$gid" | cut -d: -f4 | tr , '\n'
+        getent passwd | awk -F: -v g="$gid" '$4 == g && (g > 0 || $3 >= 1000) { print $1 }'
+    } | grep -vxF -e '' -e root -e "$me")" ]
+}
+# cargo reads .cargo/config.toml, which can name programs for it to run, from
+# the directory it runs in and from every parent, whoever owns the file (a
+# rustup cargo does the same with rust-toolchain.toml). So it runs only in
+# directories where, up to /, nobody but the builder and root can put one.
+# The sticky bit of /tmp doesn't help: anyone can add files there.
+check_dir() {
+    local d=$1 p
+    while :; do
+        for p in "$d" "$d"/.cargo{,/config{,.toml}} "$d"/rust-toolchain{,.toml}; do
+            [ -e "$p" ] || [ -L "$p" ] || continue
+            only_ours "$p" || die "cargo would run in $1 and read settings that other users can change ($p): use an OUTDIR that only you and root can write to, parent directories included"
+        done
+        [ "$d" != / ] || return 0
+        d=$(dirname -- "$d")
+    done
+}
 command -v rpmbuild >/dev/null || die "rpmbuild missing: sudo dnf install rpm-build"
 command -v cargo >/dev/null || die "cargo missing: sudo dnf install cargo rust"
 
@@ -45,9 +87,14 @@ else
 fi
 
 mkdir -p "$OUT"/{SOURCES,SPECS,SRPMS,RPMS,BUILD,rpms,srpms}
+# Where rpmbuild runs cargo: OUTDIR/BUILD, unless ~/.rpmmacros sets %_builddir.
+BUILD=$(realpath -m -- "$(rpmbuild --define "_topdir $OUT" --eval '%{_builddir}')")
+check_dir "$OUT"
+[ "$SRPM" = 1 ] || check_dir "$BUILD"
 
 echo "==> $NAME $VERSION-$RELEASE: making $NAME-$VERSION.tar.gz with vendored crates"
-stage=$(mktemp -d)
+# Not in /tmp: cargo runs in it (see check_dir).
+stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/$NAME-$VERSION
 mkdir -p "$src/.cargo"
@@ -80,7 +127,7 @@ if [ "$SRPM" = 1 ]; then
 fi
 
 echo "==> Building $NAME"
-rpmbuild --define "_topdir $OUT" -bb "$OUT/SPECS/$NAME.spec" >"$OUT/$NAME.log" 2>&1 \
+rpmbuild --define "_topdir $OUT" --define "_builddir $BUILD" -bb "$OUT/SPECS/$NAME.spec" >"$OUT/$NAME.log" 2>&1 \
     || die "failed, see $OUT/$NAME.log"
 # rpms/ holds the last build of each standalone tool; debuginfo stays in RPMS/.
 rm -f "$OUT/rpms/$NAME-"[0-9]*.rpm

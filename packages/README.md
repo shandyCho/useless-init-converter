@@ -41,6 +41,12 @@ packages/build-rpms.sh --test     # 테스트용 빠른 빌드(아래 참고)
 실행합니다. rpmbuild는 네트워크 없이(`--offline`) 빌드합니다. 아무것도 설치하지 않고
 sudo도 쓰지 않습니다. 필요한 것: `rpm-build`, `cargo`, `rust`.
 
+`DIR`은 상위 디렉터리까지 모두 자신과 root만 쓸 수 있는 디렉터리여야 하므로, `/tmp` 아래는 쓸 수
+없습니다. cargo가 그 아래에서 실행되고, 실행할 프로그램을 지정할 수 있는 `.cargo/config.toml`을
+모든 상위 디렉터리에서 읽기 때문입니다. 그렇지 않으면 스크립트가 오류를 내고 멈춥니다. 그룹 쓰기
+권한은 다른 구성원이 없는 자신의 개인 그룹(Fedora는 사용자마다 하나씩 만듭니다)이나 root 그룹이고
+디렉터리에 ACL이 없을 때만 괜찮습니다.
+
 **테스트용 빠른 빌드.** spec마다 자기 트리에서 빌드하므로, 보통 빌드는 모든 크레이트를
 여섯 번 컴파일하고 spec마다 `%check`에서 `cargo test`를 실행합니다. VM 등에서 시험만 할
 RPM이라면 다음 옵션으로 줄일 수 있습니다(기본은 꺼짐):
@@ -88,6 +94,7 @@ packages/github-release.sh             # 결과: ~/uinitconverter-release
 packages/github-release.sh DIR         # 다른 위치
 ```
 
+`DIR`의 조건은 `build-rpms.sh`와 같습니다(빌드 절 참고).
 커밋된 트리가 필요하고, 새로 만든 `DIR/work`에서 `packages/build-rpms.sh`와
 `standalone/*/build-rpm.sh`를 실행한 뒤 다음을 모읍니다.
 

@@ -11,11 +11,18 @@
 # this machine's Fedora release and architecture. The tree must be committed
 # (the release names the commit). Nothing is installed and no sudo is needed.
 # See packages/README-us.md ("GitHub releases").
+#
+# OUTDIR must be a directory that only you and root can write to, parent
+# directories included, so not one below /tmp: the build scripts refuse others
+# (cargo reads settings from every parent directory).
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
-OUT=${1:-$HOME/uinitconverter-release}
+# The real path, which is the one the build scripts check.
+OUT=$(realpath -m -- "${1:-$HOME/uinitconverter-release}")
+# Other users get no write permission on what is created below it.
+umask go-w
 GITHUB_REPO=shandyCho/useless-init-converter
 
 die() { echo "error: $*" >&2; exit 1; }
