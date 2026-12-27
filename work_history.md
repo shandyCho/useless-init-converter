@@ -14532,3 +14532,48 @@ A scan of the whole repository at f0c5bdd (380 files), then a fix for each of it
 2. This build on the real machine, then the next release (core, fdstore and linkwatch).
 3. The findings still open: the local report's notes.
 4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 295: the security review's remaining findings, and three older bugs
+
+Part 294's third next step: the 21 medium findings that were still open, again one commit per fix and two independent reviewers each. The report and the notes to every fix are local (`CLAUDE-SECURITY-20261225-172824/patches/`); the details follow after the next release. The owner pushed up to 1099d09; the nine commits after it are not pushed.
+
+**Commits**, on top of ff97412:
+
+- 99ee0b2 stdio files (`StandardOutput=file:` and the like) through owndir; 831bfd5 no read-write pass after the read-only paths; 2d9f3e7 `MakeDirectory=` changes only what it made
+- 4cebfce the memory and hardening scripts write as the user; fe8b497, 2a31c4e tests/private-dir.sh; 9857cdd confine-vm.sh keeps /proc and /dev
+- 4c2c1c2 a sender's descriptors never enter the daemon (`initconvertd-fd`, `initconvertd-st`, one SELinux rule); 1436b17 the docs for it
+- c1b4659 a symlink in `Where=` fails the start; 72ddfa7 mountinfo split at plain spaces only
+- b402793 journal-relay: SO_PASSRIGHTS off; 76b19a6 root's `EnvironmentFile=` before the sandbox; 2e03035 IP sockets with address lists are refused
+- 452e2c0 the notify socket's path is hidden; 0bc8943 limits for the `ListUnits*` lists; 1099d09 a transient unit gets its confinement or fails
+- 0f8198c a firewall starts before the network
+- 47c85ad, 31a2900, 0d973ef three older bugs (below)
+- 677a3d7 confine-vm.sh copies the system's programs into its VM: with a wrapper for `rm` first in PATH, that one was copied, didn't run there, and three udevd checks failed
+
+**The older bugs**
+- **`systemctl restart chronyd` left it stopped** in 8 to 15 of 20 restarts in the VM. chronyd sends `STOPPING=1` at every stop; `watch_states()` looks about once a second, found it when the next chronyd was up, and stopped that one. The key now holds the INVOCATION of the run that sent it, and the daemon acts only while that run is the current one. gnome-session-monitor's STOPPING=1 (part 139) works as before.
+- **A quoted `;` separated commands**, because the quotes were gone before it was looked for. `split_marked()` keeps whether a word was written without quotes. A transient `ExecStart=` whose path begins with a prefix character is refused.
+- **`SetUnitProperties` and `SetProperties` decoded their arguments before the caller was checked.** One 4 MB call took the daemon to 530 MB. Above 16 KiB the check comes first, as for AttachProcessesToUnit.
+
+**Decisions** (the owner's, 2026-12-27 and 28)
+- **Small versions** of the mount, socket, journal relay and `EnvironmentFile=` fixes, instead of large ones that were written first (a private mount namespace, address programs for sockets, a second process with a kernel filter): each closes the finding's own case, and what stays is in the commit message and the docs. The sandbox stays frozen: no unit of Fedora's has address lists on a socket, so they are refused, not enforced.
+- **4c2c1c2 is in with one limit**, named in its message: it needs its SELinux rule where SELinux enforces.
+- **`ListUnitsByNames` still has no visibility check**, as decided before (as in systemd 262).
+- **The firewall's order is an s6-rc change of its own at boot, not a dependency:** as a dependency, stopping the firewall would stop the network. Bundles `uinitconverter-before-network-NNN`, see "Contracts between the tools". All of them get 30 s together; the limits are in the docs/etc pair.
+- From 2026-12-28 on, where a decision is needed, the recommended option is taken and reported, not asked for (not: pushing, the real machine, reversing decisions in this file).
+
+**Tests** (the tree of 0f8198c; the RPMs 0.5.2-1.20261228034733.g02915b4 are of the same tree): unit 249/0, standalone 12, 9, 9, 10; sandbox 640/0, `SANDBOX_JOURNAL=no` 654/0, `SANDBOX_FDSTORE=no` 638/0, `SANDBOX_BUS=broker` 641/0; confine-vm.sh as real root 143/0; memtest-check 92/0, hardencompare-check 49/0. VM, SELinux enforcing, no AVC denials: `default` 96, `stuck` 129, `rollback` 114, `upgrade` from 0.5.1 64, `old-config` 44, vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7, all 0 failed; `update` 128/0 in 7 of 8 runs.
+- **`update` failed once:** "failed now: nfsdcld.service" after the first `dnf upgrade`, exit code 1, while s6-svstat said `down (not started yet)`. Nothing in the boot wants that service and the packages have nothing to do with it. s6-ftrigrd had crashed in that reload (known issue 2), as in 6 of the 7 runs that passed. Likely the service was run for a moment while s6-rc-update was replacing the supervisors; not shown, its log was gone with the reboot. The check now prints the unit's lines of the catch-all log (9aa1df6).
+- By hand in the VM: chronyd up after 10 of 10 restarts; a 4 MB SetUnitProperties of a user refused, the daemon's peak 15 MB; firewalld up 0.46 s before NetworkManager starts, SSH 16-17 s after the reboot request as before; with Fedora's ipset-service and iptables-services, ipset, iptables, NetworkManager in that order with the rules loaded, and stopping iptables leaves the network; with a firewall that never finishes the boot goes on after 30 s (logged), SSH after 45 s.
+- Not run: this build on the real machine.
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 291's core RPMs and 0.5.2's standalone ones, so none of parts 294 and 295. The changes since 0.5.2 are under `Unreleased` in the changelog pair. All high and medium findings of the review are dealt with; most of the low ones are open (the local report).
+
+### Next steps
+
+1. Owner: push; decide on `BindToDevice=` (part 294).
+2. This build on the real machine with a reboot (services keep their old notify socket until they are restarted): the firewall before the network in `systemctl show -p ActiveEnterTimestampMonotonic firewalld`, `systemctl restart chronyd`. Then the next release (core, fdstore, journal-relay and linkwatch).
+3. The low findings: the local report.
+4. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
