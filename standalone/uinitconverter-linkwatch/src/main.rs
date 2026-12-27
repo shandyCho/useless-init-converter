@@ -20,13 +20,19 @@
 //! an up event of a service nobody asked up, until its timeout, holding
 //! s6-rc's lock. When such a wait has lasted --after seconds, the service's
 //! supervisor runs, and `s6-svstat` says it was never started and isn't
-//! wanted up, this runs `s6-svc -u -- DIR` again: the command the waiter
-//! sent. A service that ran and went down is left alone.
+//! wanted up, this sends the command again, the `u` that `s6-svc -u` writes
+//! into supervise/control. A service that ran and went down is left alone.
 //!
 //! Only waiters that run entirely as our own user are considered (root on
 //! the real system): a process's name is anyone's to choose. The event is
 //! written through the waiter's own descriptor (/proc/PID/fd/N), never by
 //! path, and only into a FIFO of our user that is the file the path names.
+//!
+//! The start command can only go by path, so a start's waiter must also be in
+//! our own mount, PID and user namespaces: root in a container or a sandboxed
+//! service has our uid too. The command goes only into the control FIFO of
+//! the directory that holds the waiter's fifo, and no symlink is followed to
+//! it.
 //!
 //! Standalone: reads no configuration. Polls /proc.
 
@@ -38,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::time::Duration;
 
-use rustix::fs::OFlags;
+use rustix::fs::{open, openat2, statat, AtFlags, Mode, OFlags, ResolveFlags};
 use rustix::process::{fcntl_getlk, Flock, FlockType};
 
 const USAGE: &str = "\
@@ -70,9 +76,9 @@ fn never_asked_up(svstat: &str) -> bool {
     svstat.starts_with("down (not started yet)") && !svstat.contains("want up")
 }
 
-/// Send the start command the waiter's s6-svc lost: `s6-svc -u -- DIR`, if
-/// s6-svstat still says nobody asked DIR up.
-fn send_up(svc: &Path) -> Result<bool, String> {
+/// Send the start command the waiter's s6-svc lost, if s6-svstat still says
+/// nobody asked `svc` up. `fd_link` and `fifo`: as for send_event().
+fn send_up(svc: &Path, fd_link: &Path, fifo: &Path, uid: u32) -> Result<bool, String> {
     let out = std::process::Command::new("s6-svstat")
         .arg("--")
         .arg(svc)
@@ -81,17 +87,43 @@ fn send_up(svc: &Path) -> Result<bool, String> {
     if !out.status.success() || !never_asked_up(&String::from_utf8_lossy(&out.stdout)) {
         return Ok(false);
     }
-    let st = std::process::Command::new("s6-svc")
-        .arg("-u")
-        .arg("--")
-        .arg(svc)
-        .status()
-        .map_err(|e| format!("s6-svc: {e}"))?;
-    if st.success() {
-        Ok(true)
-    } else {
-        Err(format!("s6-svc -u: {st}"))
+    open_control(svc, fd_link, fifo, uid)
+        .and_then(|mut control| control.write_all(b"u"))
+        .map_err(|e| format!("supervise/control: {e}"))?;
+    Ok(true)
+}
+
+/// Open the service directory's supervise/control for writing. Not left to
+/// s6-svc: it takes a path and follows symlinks, and `svc` is only the text
+/// of the waiter's descriptor `fd_link`. The directory opened must hold the
+/// waiter's own fifo, and control must be a FIFO reached without a symlink.
+fn open_control(svc: &Path, fd_link: &Path, fifo: &Path, uid: u32) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let dir = open(
+        svc,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let got = fs::metadata(fd_link)?;
+    let name = Path::new("event").join(fifo.file_name().unwrap_or_default());
+    let named = statat(&dir, &name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if !got.file_type().is_fifo()
+        || got.uid() != uid
+        || (got.dev(), got.ino()) != (named.st_dev, named.st_ino)
+    {
+        return Err(std::io::Error::other("not the waiter's fifo, left alone"));
     }
+    let control = fs::File::from(openat2(
+        &dir,
+        "supervise/control",
+        OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?);
+    if !control.metadata()?.file_type().is_fifo() {
+        return Err(std::io::Error::other("not a fifo, left alone"));
+    }
+    Ok(control)
 }
 
 fn die(msg: &str) -> ! {
@@ -118,6 +150,20 @@ fn runs_as(proc_dir: &Path, pid: u32, uid: u32) -> bool {
     };
     let ids: Vec<&str> = line.split_whitespace().collect();
     ids.len() == 4 && ids.iter().all(|i| i.parse() == Ok(uid))
+}
+
+/// Whether the process is in our own mount, PID and user namespaces. One in
+/// others (a container, a sandboxed service) may be confined though its uid is
+/// ours, and its descriptors' paths are those of its own mounts.
+fn in_our_namespaces(proc_dir: &Path, pid: u32) -> bool {
+    ["mnt", "pid", "user"].iter().all(|kind| {
+        let ns = |who: &str| fs::read_link(proc_dir.join(who).join("ns").join(kind));
+        match ns("self") {
+            Ok(ours) => ns(&pid.to_string()).is_ok_and(|theirs| theirs == ours),
+            // A kernel built without this kind has no such file for anyone.
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+    })
 }
 
 /// Write the start event through the waiter's descriptor `fd_link`
@@ -231,6 +277,14 @@ impl Watch {
             if !runs_as(&self.proc_dir, pid, self.uid) || !runs_as(&self.proc_dir, ppid, self.uid) {
                 continue;
             }
+            // Only for a start: the event goes through the waiter's own
+            // descriptor, and s6-rc-update's wait has no timeout.
+            if start_waiter
+                && !(in_our_namespaces(&self.proc_dir, pid)
+                    && in_our_namespaces(&self.proc_dir, ppid))
+            {
+                continue;
+            }
             alive.insert(pid);
             let waited = uptime - start as f64 / self.hz;
             if waited < self.after {
@@ -259,7 +313,7 @@ impl Watch {
                 }
                 self.sent.insert((pid, fifo.clone()));
                 if start_waiter {
-                    match send_up(svc) {
+                    match send_up(svc, &fd_link, &fifo, self.uid) {
                         Ok(true) => {
                             eprintln!(
                                 "initconvert-linkwatch: {parent} (pid {ppid}) waited {waited:.0} s for {} to come up, but nobody asked it up (its supervisor started after the command): sent s6-svc -u",
@@ -355,7 +409,7 @@ mod tests {
     use std::process::{Command, Stdio};
 
     fn make_fifo(p: &Path) {
-        use rustix::fs::{mknodat, FileType, Mode, CWD};
+        use rustix::fs::{mknodat, FileType, CWD};
         mknodat(CWD, p, FileType::Fifo, Mode::from_raw_mode(0o600), 0).unwrap();
     }
 
@@ -421,11 +475,115 @@ mod tests {
         assert!(!never_asked_up("up (pid 12 pgid 12) 6 seconds\n"));
     }
 
+    /// The start command goes into the control fifo of the directory that
+    /// holds the waiter's fifo, and nowhere a symlink or a name leads.
+    #[test]
+    fn a_start_command_goes_only_to_the_waiters_directory() {
+        use std::os::unix::fs::symlink;
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-lw-control-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let me = effective_uid();
+        let name = "event/ftrig1:@40000000:abc";
+        let service = |svc: &str| {
+            let d = tmp.join(svc);
+            fs::create_dir_all(d.join("event")).unwrap();
+            fs::create_dir_all(d.join("supervise")).unwrap();
+            make_fifo(&d.join(name));
+            make_fifo(&d.join("supervise/control"));
+            // As s6-supervise: reads its control fifo and holds a writer.
+            let reader = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(OFlags::NONBLOCK.bits() as i32)
+                .open(d.join("supervise/control"))
+                .unwrap();
+            let writer = fs::OpenOptions::new()
+                .write(true)
+                .open(d.join("supervise/control"))
+                .unwrap();
+            (d, reader, writer)
+        };
+        let (a, mut a_reads, _a_writer) = service("a");
+        let (b, mut b_reads, _b_writer) = service("b");
+        let received = |r: &mut fs::File| {
+            let mut buf = [0; 8];
+            r.read(&mut buf).map_or(0, |n| n)
+        };
+        // The waiter's descriptor, as /proc/PID/fd/N leads to its fifo.
+        let fd = tmp.join("fd");
+        symlink(a.join(name), &fd).unwrap();
+        let send = |svc: &Path, uid: u32| {
+            open_control(svc, &fd, &svc.join(name), uid).and_then(|mut c| c.write_all(b"u"))
+        };
+
+        send(&a, me).unwrap();
+        assert_eq!(received(&mut a_reads), 1);
+        // Another directory than the one that holds the waiter's fifo, and
+        // a fifo of another user.
+        assert!(send(&b, me).is_err());
+        assert!(send(&a, me.wrapping_add(1)).is_err());
+        // The directory itself, supervise and control as symlinks to b's.
+        let link = tmp.join("link");
+        symlink(&a, &link).unwrap();
+        assert!(send(&link, me).is_err());
+        fs::rename(a.join("supervise"), a.join("real")).unwrap();
+        symlink(b.join("supervise"), a.join("supervise")).unwrap();
+        assert!(send(&a, me).is_err());
+        fs::remove_file(a.join("supervise")).unwrap();
+        fs::create_dir(a.join("supervise")).unwrap();
+        symlink(b.join("supervise/control"), a.join("supervise/control")).unwrap();
+        assert!(send(&a, me).is_err());
+        // Control as a symlink to a file, and as a file.
+        let file = tmp.join("file");
+        fs::write(&file, "root:").unwrap();
+        fs::remove_file(a.join("supervise/control")).unwrap();
+        symlink(&file, a.join("supervise/control")).unwrap();
+        assert!(send(&a, me).is_err());
+        fs::remove_file(a.join("supervise/control")).unwrap();
+        fs::rename(&file, a.join("supervise/control")).unwrap();
+        assert!(send(&a, me).is_err());
+        assert_eq!(fs::read(a.join("supervise/control")).unwrap(), b"root:");
+        assert_eq!(received(&mut a_reads), 0);
+        assert_eq!(received(&mut b_reads), 0);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn stat_fields() {
         let s = "77 (s6 (x) y) S 42 77 77 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 12345 0 0";
         assert_eq!(parse_stat(s), Some((42, 12345)));
         assert_eq!(parse_stat("1 (init) S"), None);
+    }
+
+    #[test]
+    fn namespaces_other_than_ours() {
+        let tmp = std::env::temp_dir().join(format!("uinitconverter-lw-ns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let link = |who: &str, kind: &str, target: &str| {
+            let d = tmp.join(who).join("ns");
+            fs::create_dir_all(&d).unwrap();
+            let _ = fs::remove_file(d.join(kind));
+            std::os::unix::fs::symlink(target, d.join(kind)).unwrap();
+        };
+        for who in ["self", "7"] {
+            for kind in ["mnt", "pid", "user"] {
+                link(who, kind, &format!("{kind}:[1]"));
+            }
+        }
+        assert!(in_our_namespaces(&tmp, 7));
+        for kind in ["mnt", "pid", "user"] {
+            link("7", kind, &format!("{kind}:[2]"));
+            assert!(!in_our_namespaces(&tmp, 7), "another {kind} namespace");
+            link("7", kind, &format!("{kind}:[1]"));
+        }
+        assert!(!in_our_namespaces(&tmp, 8), "gone");
+        // A kernel without user namespaces.
+        fs::remove_file(tmp.join("self/ns/user")).unwrap();
+        fs::remove_file(tmp.join("7/ns/user")).unwrap();
+        assert!(in_our_namespaces(&tmp, 7));
+        let _ = fs::remove_dir_all(&tmp);
+        // The real /proc: this process is in its own namespaces.
+        assert!(in_our_namespaces(Path::new("/proc"), std::process::id()));
     }
 
     #[test]
@@ -463,7 +621,17 @@ mod tests {
         };
         let (up, down) = (fifo("up.service"), fifo("down.service"));
         let me = effective_uid();
+        let namespaces = |who: &str, mnt: &str| {
+            let d = proc_dir.join(who).join("ns");
+            fs::create_dir_all(&d).unwrap();
+            for (kind, target) in [("mnt", mnt), ("pid", "pid:[2]"), ("user", "user:[3]")] {
+                let _ = fs::remove_file(d.join(kind));
+                std::os::unix::fs::symlink(target, d.join(kind)).unwrap();
+            }
+        };
+        namespaces("self", "mnt:[1]");
         let proc_as = |pid: u32, comm: &str, ppid: u32, start: u64, uid: u32| {
+            namespaces(&pid.to_string(), "mnt:[1]");
             let d = proc_dir.join(pid.to_string());
             fs::create_dir_all(d.join("fd")).unwrap();
             fs::write(d.join("comm"), format!("{comm}\n")).unwrap();
@@ -494,6 +662,35 @@ mod tests {
         // user is left alone, though its parent is our s6-rc-update.
         let d3 = proc_as(102, "s6-ftrigrd", 50, 100, me.wrapping_add(1));
         std::os::unix::fs::symlink(&up, d3.join("fd/3")).unwrap();
+        // An s6-rc-update in another mount namespace still gets its event.
+        let elsewhere = tmp.join("up.service/event/ftrig1:@40000000:elsewhere");
+        make_fifo(&elsewhere);
+        proc_entry(51, "s6-rc-update", 1, 0);
+        namespaces("51", "mnt:[9]");
+        let d4 = proc_entry(103, "s6-ftrigrd", 51, 100);
+        std::os::unix::fs::symlink(&elsewhere, d4.join("fd/3")).unwrap();
+        namespaces("103", "mnt:[9]");
+        // A start's waiter doesn't get its command if it (105) or its parent
+        // (106) is in another mount namespace (a sandboxed service); 104 is in
+        // ours.
+        for (listener, mnt) in [(52, "mnt:[1]"), (53, "mnt:[9]")] {
+            let d = proc_entry(listener, START_WAITER, 1, 0);
+            fs::write(
+                d.join("cmdline"),
+                b"s6-svlisten\0-U\0--\0/d\0\0s6-svc\0-u\0--\0/d\0",
+            )
+            .unwrap();
+            namespaces(&listener.to_string(), mnt);
+        }
+        for (pid, listener, mnt) in [
+            (104, 52, "mnt:[1]"),
+            (105, 52, "mnt:[9]"),
+            (106, 53, "mnt:[1]"),
+        ] {
+            let d = proc_entry(pid, "s6-ftrigrd", listener, 100);
+            std::os::unix::fs::symlink(&up, d.join("fd/3")).unwrap();
+            namespaces(&pid.to_string(), mnt);
+        }
         // A descriptor of the right name that is no fifo is not written to.
         let reg = tmp.join("up.service/event/ftrig1:@40000000:reg");
         fs::write(&reg, "").unwrap();
@@ -513,12 +710,15 @@ mod tests {
             .read_line(&mut line)
             .unwrap();
         assert_eq!(line.trim(), "locked");
-        // The waiter's read end.
-        let mut reader = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(OFlags::NONBLOCK.bits() as i32)
-            .open(&up)
-            .unwrap();
+        // The waiters' read ends.
+        let read_end = |fifo: &Path| {
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(OFlags::NONBLOCK.bits() as i32)
+                .open(fifo)
+                .unwrap()
+        };
+        let (mut reader, mut elsewhere_reader) = (read_end(&up), read_end(&elsewhere));
 
         // Started at 100 ticks = 1 s, so waited 19.5 s: not yet with --after 30.
         let mut w = Watch {
@@ -535,10 +735,20 @@ mod tests {
         w.under = Some(tmp.join("elsewhere"));
         assert!(w.scan().is_empty(), "not below --under");
         w.under = Some(tmp.clone());
-        assert_eq!(w.scan(), vec![up.clone()]);
-        let mut got = Vec::new();
-        let _ = reader.read_to_end(&mut got);
-        assert_eq!(got, b"s");
+        let mut sent_to = w.scan();
+        sent_to.sort();
+        assert_eq!(sent_to, vec![up.clone(), elsewhere.clone()]);
+        for r in [&mut reader, &mut elsewhere_reader] {
+            let mut got = Vec::new();
+            let _ = r.read_to_end(&mut got);
+            assert_eq!(got, b"s");
+        }
+        // Which start waiters got as far as send_up() (it sends nothing here:
+        // no supervisor wrote this directory's supervise/status).
+        let tried = |pid: u32| w.sent.contains(&(pid, up.clone()));
+        assert!(tried(104), "a start's waiter in our namespaces");
+        assert!(!tried(105), "a start's waiter in another namespace");
+        assert!(!tried(106), "a start's waiter whose parent is in another");
         assert!(w.scan().is_empty(), "sent once only");
         // Others are read twice, then no more; gone, they are forgotten.
         assert_eq!(w.others.get(&50), Some(&2));

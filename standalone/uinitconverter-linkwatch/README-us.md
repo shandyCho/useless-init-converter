@@ -39,10 +39,13 @@ service nobody asked up, until its timeout (the unit's start timeout),
 holding s6-rc's lock. So it also looks for an `s6-ftrigrd` whose parent is an
 `s6-svlisten` that sent `s6-svc -u` and has waited `--after` seconds: if the
 service's supervisor runs and `s6-svstat` says the service was never started
-and isn't wanted up, it runs `s6-svc -u -- DIR` again, once. A service that
-ran and went down, or that is wanted up, is left alone. Nothing else is
-touched: other programs' waits (s6-svwait, an s6-svlisten for a stop) stay as
-they are. This part runs s6's `s6-svstat` and `s6-svc` (from `PATH`).
+and isn't wanted up, it sends the command of `s6-svc -u -- DIR` again, once. A
+service that ran and went down, or that is wanted up, is left alone. Nothing
+else is touched: other programs' waits (s6-svwait, an s6-svlisten for a stop)
+stay as they are. This part runs s6's `s6-svstat` (from `PATH`). It writes the
+`u` into `supervise/control` itself, as `s6-svc` takes a path and follows
+symlinks: only into a FIFO, in the directory that holds the waiter's own fifo,
+and only if neither `supervise` nor `control` is a symlink.
 
 It needs to read the waiting processes' `/proc/PID/fd`: run it as the same
 user as they are (root on a real system). Waiters that don't run entirely
@@ -50,6 +53,13 @@ as that user (real, effective, saved and fs uid), or whose parent doesn't,
 are ignored, since any process can take those names. The `s` is written
 through the waiter's own descriptor (`/proc/PID/fd/N`), never by path, and
 only into a FIFO owned by that user that is the same file as the path.
+
+For a start it also ignores an `s6-svlisten`, or its `s6-ftrigrd`, in another
+mount, PID or user namespace than its own: root in a container or in a
+sandboxed service has the same uid. Run it in the namespaces that `s6-rc` is
+run in; a start from a private mount namespace (`PrivateTmp=`, pam_namespace,
+`unshare -m`) that lost its `s6-svc -u` waits until its timeout, if it has one.
+`s6-rc-update` and `s6-svlink` are unblocked there too.
 
 ## Build
 
