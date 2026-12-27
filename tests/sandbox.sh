@@ -1106,16 +1106,20 @@ fi
 freeport() { python3 -c 'import socket, sys; s = socket.socket(getattr(socket, sys.argv[1])); s.bind((sys.argv[2], 0)); print(s.getsockname()[1])' "$1" "$2"; }
 freeport AF_INET 127.0.0.1 > "$W/tcp.port"
 cat > "$W/tcp.py" <<'PYT'
-import os, stat, sys
+import os, socket, stat, sys
 line = sys.stdin.readline().strip()
-print("tcp:%s addr=%s port=%s fds=%s fd3=%s inst=%s" % (
+sock = socket.socket(fileno=3)
+dev = sock.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16)
+print("tcp:%s addr=%s port=%s fds=%s fd3=%s dev=%s inst=%s" % (
     line, os.environ.get("REMOTE_ADDR"), os.environ.get("REMOTE_PORT"),
-    os.environ.get("LISTEN_FDS"), stat.S_ISSOCK(os.fstat(3).st_mode), sys.argv[1]), flush=True)
+    os.environ.get("LISTEN_FDS"), stat.S_ISSOCK(os.fstat(3).st_mode),
+    dev.rstrip(b"\0").decode(), sys.argv[1]), flush=True)
 PYT
 cat > "$U/tcpacc.socket" <<EOF
 [Socket]
 Accept=yes
 ListenStream=127.0.0.1:$(cat "$W/tcp.port")
+BindToDevice=lo
 [Install]
 WantedBy=sockets.target
 EOF
@@ -1142,6 +1146,42 @@ ExecStart=/usr/bin/python3 $W/tcp.py %i
 StandardInput=socket
 EOF
 fi
+
+# --- BindToDevice= in one of two Accept=no sockets with the same fd name ---
+python3 -c 'import socket; s = [socket.create_server(("127.0.0.1", 0)) for _ in range(3)]; print(*[x.getsockname()[1] for x in s])' > "$W/dev.ports"
+read -r dev_a dev_b dev_c < "$W/dev.ports"
+cat > "$W/dev.py" <<'PYT'
+import os, select, socket, sys
+socks = [socket.socket(fileno=3 + i) for i in range(int(os.environ["LISTEN_FDS"]))]
+open(sys.argv[1], "a").write("started\n")
+while True:
+    for s in select.select(socks, [], [])[0]:
+        dev = s.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16)
+        with s.accept()[0] as c:
+            c.sendall(b"dev=" + dev.rstrip(b"\0"))
+PYT
+cat > "$U/dev.socket" <<EOF
+[Install]
+WantedBy=sockets.target
+[Socket]
+FileDescriptorName=web
+ListenStream=127.0.0.1:$dev_a
+ListenStream=127.0.0.1:$dev_b
+EOF
+cat > "$U/dev-lo.socket" <<EOF
+[Install]
+WantedBy=sockets.target
+[Socket]
+FileDescriptorName=web
+Service=dev.service
+BindToDevice=lo
+ListenStream=127.0.0.1:$dev_c
+EOF
+cat > "$U/dev.service" <<EOF
+[Service]
+ExecStart=/usr/bin/python3 $W/dev.py $R/dev.out
+TimeoutStartSec=2
+EOF
 
 # --- path units ---
 cat > "$U/watch.service" <<EOF
@@ -1184,7 +1224,7 @@ disable *
 EOF
 
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"

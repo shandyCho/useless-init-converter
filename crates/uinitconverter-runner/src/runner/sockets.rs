@@ -44,6 +44,7 @@ impl Runner {
         socks: &[Unit],
     ) -> Result<Vec<(String, std::os::fd::OwnedFd)>, String> {
         use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+        socket::wait_for_devices(socks, self.device_deadline)?;
         let store = self.cfg.run_dir.join("fdstore");
         let key = format!("{}#sockets", self.unit.id);
         // As systemd: the sockets carry the label of the service's domain.
@@ -85,6 +86,30 @@ impl Runner {
             .is_some_and(|d| std::time::Instant::now() >= d)
     }
 
+    /// The sockets the fd store holds for the service. With BindToDevice=
+    /// they are dropped, for bind_sockets() to bind them anew, when they are
+    /// not the ones the socket units describe by now.
+    fn held_sockets(&self, socks: &[Unit]) -> Result<Vec<(String, std::os::fd::OwnedFd)>, String> {
+        let store = self.cfg.run_dir.join("fdstore");
+        let key = format!("{}#sockets", self.unit.id);
+        let until = self.deadline.get();
+        let held = crate::fdstore::get_until(&store, &key, until)?;
+        if socket::held_on_devices(socks, &held) {
+            return Ok(held);
+        }
+        log(
+            self.id(),
+            "BindToDevice=: the held sockets are from other settings, binding them anew",
+        );
+        crate::fdstore::del_until(&store, &key, None, until);
+        if self.is_late() {
+            // Not for the next run either.
+            let _ = crate::fdstore::owe_del(&store, &key);
+            return Err("the fd store does not answer".into());
+        }
+        Ok(Vec::new())
+    }
+
     /// The first start of an on-demand service: listen on its sockets
     /// (held by the fd store) and wait for activity, like systemd's socket
     /// unit in front of an inactive service. Not when s6 restarts one that
@@ -112,12 +137,13 @@ impl Runner {
     fn hold_sockets(&self, socks: &[Unit]) -> Result<bool, String> {
         let store = self.cfg.run_dir.join("fdstore");
         let key = format!("{}#sockets", self.unit.id);
-        let until = self.deadline.get();
-        if crate::fdstore::get_until(&store, &key, until)?.is_empty() {
+        if self.held_sockets(socks)?.is_empty() {
             // Dropped here; the store keeps its own copies.
             self.bind_sockets(socks)?;
         }
-        Ok(!crate::fdstore::get_until(&store, &key, until)?.is_empty())
+        // A job may have asked while bind_sockets() waited for an interface.
+        Ok(!self.st.take(keys::START_REQUESTED)
+            && !crate::fdstore::get_until(&store, &key, self.deadline.get())?.is_empty())
     }
 
     /// Sockets (kept open by the daemon across restarts) and FDSTORE=
@@ -129,8 +155,7 @@ impl Runner {
         let mut fds: Vec<(String, OwnedFd)> = Vec::new();
         let socks = self.socket_units();
         if !socks.is_empty() {
-            let key = format!("{}#sockets", self.unit.id);
-            let held = crate::fdstore::get_until(&store, &key, until)?;
+            let held = self.held_sockets(&socks)?;
             fds = if held.is_empty() {
                 self.bind_sockets(&socks)?
             } else {

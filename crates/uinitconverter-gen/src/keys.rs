@@ -75,10 +75,22 @@ const MOUNT_KEYS: &[&str] = &[
     "ReadWriteOnly",
 ];
 const SWAP_KEYS: &[&str] = &["What", "Priority", "Options", "TimeoutSec"];
-/// What an Accept=yes socket's `accept` acts on (see socket::bind_all).
+/// What the runner acts on (see socket::bind_all).
 const SOCKET_KEYS: &[&str] = &[
     "Accept",
     "ListenStream",
+    "ListenDatagram",
+    "ListenSequentialPacket",
+    "ListenFIFO",
+    "ListenSpecial",
+    "Writable",
+    "FileDescriptorName",
+    "BindToDevice",
+    "BindIPv6Only",
+    "FreeBind",
+    "ReusePort",
+    "KeepAlive",
+    "NoDelay",
     "Service",
     "SocketMode",
     "SocketUser",

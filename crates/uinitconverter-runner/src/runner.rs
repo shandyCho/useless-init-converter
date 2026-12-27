@@ -83,6 +83,8 @@ pub struct Runner {
     /// `run --on-demand` (initconvert-gen): bind the sockets and wait for
     /// activity before the first start, as systemd's socket activation.
     pub on_demand: bool,
+    /// Until when bind_sockets() waits for the interfaces of BindToDevice=.
+    device_deadline: std::time::Instant,
     /// `connection` (Accept=yes): the client's socket, and whether the
     /// command being started gets it (ExecStart= only).
     conn: Option<i32>,
@@ -144,6 +146,7 @@ impl Runner {
 
         let mut r = Runner {
             on_demand: false,
+            device_deadline: socket::device_deadline(&unit),
             sandbox: Sandbox::from_unit(&unit, &st.dir, Vec::new()),
             cfg,
             unit,

@@ -949,6 +949,29 @@ fi
 call StopUnit ss lazy.service replace
 call StopUnit ss lazydep.service replace
 
+section "BindToDevice="
+dev_cli() { python3 -c 'import socket, sys; print(socket.create_connection(("127.0.0.1", int(sys.argv[1])), 10).recv(99).decode())' "$1" 2>&1 | tail -n 1; }
+read -r dev_a dev_b dev_c < "$W/dev.ports"
+# On demand: the client that starts the service is served, not reset.
+expect_eq "BindToDevice=lo: the first client is served" "$(dev_cli "$dev_c")" "dev=lo"
+expect_eq "a socket of the same name without it: every interface" "$(dev_cli "$dev_b")" "dev="
+# A port moves to the unit with the setting: its held socket is not reused.
+printf 'ListenStream=\nListenStream=127.0.0.1:%s\n' "$dev_a" >> "$W/units/dev.socket"
+echo "ListenStream=127.0.0.1:$dev_b" >> "$W/units/dev-lo.socket"
+call Reload
+call RestartUnit ss dev.service replace
+tries=30
+while [ $tries -gt 0 ] && [ "$(lines "$R/dev.out")" -lt 2 ]; do tries=$((tries - 1)); sleep 0.2; done
+expect_eq "a port moved to BindToDevice=lo: bound anew" "$(dev_cli "$dev_b")" "dev=lo"
+expect_eq "and the other one still on every interface" "$(dev_cli "$dev_a")" "dev="
+echo "BindToDevice=uinitconv-none" >> "$W/units/dev-lo.socket"
+call Reload
+call RestartUnit ss dev.service replace
+expect_state dev.service failed/failed
+expect_eq "an interface that is not there: not started" "$(lines "$R/dev.out")" "2"
+expect_eq "and nothing listens" "$(dev_cli "$dev_b")" "ConnectionRefusedError: [Errno 111] Connection refused"
+call StopUnit ss dev.service replace
+
 section "transient scope"
 sleep 1000 &
 spid=$!
@@ -1511,13 +1534,13 @@ if [ -x "$W/bin/s6-tcpserverd" ] || command -v s6-tcpserverd >/dev/null; then
     r=$(tcp_cli 127.0.0.1 "$port")
     rport=$(echo "$r" | sed -n 's/.* port=\([0-9]*\) .*/\1/p')
     expect_eq "TCP connection: REMOTE_ADDR/PORT, fd 3, instance name" "$r" \
-        "tcp:hi addr=127.0.0.1 port=$rport fds=1 fd3=True inst=0-127.0.0.1:$port-127.0.0.1:$rport"
+        "tcp:hi addr=127.0.0.1 port=$rport fds=1 fd3=True dev=lo inst=0-127.0.0.1:$port-127.0.0.1:$rport"
     if [ -e "$W/tcp6.port" ]; then
         port6=$(cat "$W/tcp6.port")
         r=$(tcp_cli ::1 "$port6")
         rport=$(echo "$r" | sed -n 's/.* port=\([0-9]*\) .*/\1/p')
         expect_eq "IPv6 connection: instance name without brackets" "$r" \
-            "tcp:hi addr=::1 port=$rport fds=1 fd3=True inst=0-::1:$port6-::1:$rport"
+            "tcp:hi addr=::1 port=$rport fds=1 fd3=True dev= inst=0-::1:$port6-::1:$rport"
     else
         echo "SKIP IPv6 Accept=yes (no ::1 on the loopback)"
     fi

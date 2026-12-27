@@ -448,9 +448,14 @@ pub fn plan(cfg: &Config) -> Plan {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         // Service= may name an alias of the service.
-        let has_sockets = socket_service
+        let sockets: Vec<&Unit> = socket_service
             .iter()
-            .any(|(s, svc)| s.ends_with(".socket") && plan.aliases.get(svc).unwrap_or(svc) == id);
+            .filter(|(s, svc)| {
+                s.ends_with(".socket") && plan.aliases.get(*svc).unwrap_or(svc) == id
+            })
+            .filter_map(|(s, _)| plan.loaded.get(s))
+            .collect();
+        let has_sockets = !sockets.is_empty();
         if unit.utype() == "service"
             && (fdstore_max > 0 || has_sockets)
             && plan.extra_names.contains(FDSTORE_SERVICE)
@@ -488,6 +493,11 @@ pub fn plan(cfg: &Config) -> Plan {
         };
         if unit.utype() == "socket" {
             warnings.extend(accept_warnings(&ld, unit));
+        }
+        // Accept=no sockets aren't planned on their own either.
+        for sock in &sockets {
+            let ignored = ignored_settings(sock).into_iter();
+            warnings.extend(ignored.map(|m| format!("{}: {m}", sock.id)));
         }
 
         let log_atom = (kind == Kind::Longrun

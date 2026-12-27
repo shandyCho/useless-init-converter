@@ -262,6 +262,33 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// The report lists what the runner ignores of an Accept=no socket with
+    /// the service that gets it.
+    #[test]
+    fn ignored_settings_of_sockets_are_reported() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-sockets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let units = tmp.join("units");
+        fs::create_dir_all(&units).unwrap();
+        let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        write(
+            "web.socket",
+            "[Socket]\nListenStream=80\nListenDatagram=80\nBindToDevice=wg0\nFileDescriptorName=w\nIPAddressDeny=any\n",
+        );
+        write(
+            "web.service",
+            "[Unit]\nRequires=web.socket\n[Service]\nExecStart=/bin/true\n",
+        );
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units];
+        assert_eq!(
+            plan(&cfg).units["web.service"].warnings,
+            ["web.socket: [Socket] IPAddressDeny= is ignored"]
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     /// A service the boot reaches only through its enabled socket waits
     /// for activity; one also wanted by name starts at boot. What an
     /// on-demand service requires does not count.

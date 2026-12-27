@@ -4,9 +4,11 @@
 use std::ffi::CString;
 use std::fs;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use uinitconverter_base::owndir;
 
@@ -20,6 +22,13 @@ pub struct BoundSocket {
     pub path: Option<String>,
 }
 
+/// The settings that name sockets, in the order bind_all() binds them.
+const LISTEN_KEYS: [(&str, i32); 3] = [
+    ("ListenStream", libc::SOCK_STREAM),
+    ("ListenDatagram", libc::SOCK_DGRAM),
+    ("ListenSequentialPacket", libc::SOCK_SEQPACKET),
+];
+
 fn set_opt(fd: i32, level: i32, opt: i32, val: i32) {
     unsafe {
         libc::setsockopt(
@@ -30,6 +39,153 @@ fn set_opt(fd: i32, level: i32, opt: i32, val: i32) {
             std::mem::size_of::<i32>() as u32,
         );
     }
+}
+
+fn get_opt(fd: i32, opt: i32) -> io::Result<i32> {
+    let mut val = 0i32;
+    let mut len = std::mem::size_of::<i32>() as u32;
+    let p = &mut val as *mut i32 as *mut libc::c_void;
+    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, opt, p, &mut len) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(val)
+}
+
+fn is_path(spec: &str) -> bool {
+    spec.starts_with('/') || spec.starts_with('@')
+}
+
+/// The name a unit's descriptors get in LISTEN_FDNAMES.
+fn fd_name(sock: &Unit) -> String {
+    sock.get("Socket", "FileDescriptorName")
+        .unwrap_or_else(|| sock.id.clone())
+}
+
+/// BindToDevice=: the interface the unit's network sockets are limited to.
+/// None: every interface (unset, empty or "*", as systemd), or the unit has
+/// no network socket. A name no interface can have is an error: systemd
+/// ignores it, and the socket then listens on every interface.
+fn bind_device(sock: &Unit) -> Result<Option<String>, String> {
+    let Some(dev) = sock.get("Socket", "BindToDevice").filter(|d| d != "*") else {
+        return Ok(None);
+    };
+    if !LISTEN_KEYS
+        .iter()
+        .flat_map(|(k, _)| sock.get_all("Socket", k))
+        .any(|spec| !is_path(&spec))
+    {
+        return Ok(None);
+    }
+    // The kernel takes "" for every interface and cuts a longer name short.
+    if dev.is_empty()
+        || dev.len() >= libc::IFNAMSIZ
+        || dev.contains(|c: char| c == '/' || c == ':' || c.is_whitespace() || c.is_control())
+    {
+        return Err(format!(
+            "{}: BindToDevice={dev:?} is not an interface name",
+            sock.id
+        ));
+    }
+    Ok(Some(dev))
+}
+
+/// SO_BINDTODEVICE; the kernel wants no capability for a socket's first.
+fn bind_to_device(fd: i32, dev: &str) -> io::Result<()> {
+    let p = dev.as_ptr() as *const libc::c_void;
+    let len = dev.len() as u32;
+    if unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_BINDTODEVICE, p, len) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The index of interface `dev`, found with SO_BINDTODEVICE on a socket of
+/// its own: if_nametoindex() has the kernel run modprobe for a missing one.
+fn device_index(dev: &str) -> io::Result<i32> {
+    let s = std::os::unix::net::UnixDatagram::unbound()?;
+    bind_to_device(s.as_raw_fd(), dev)?;
+    get_opt(s.as_raw_fd(), libc::SO_BINDTOIFINDEX)
+}
+
+/// How long a start waits for BindToDevice='s interface: systemd's
+/// DefaultDeviceTimeoutSec=, within the start timeout of `unit`.
+pub fn device_deadline(unit: &Unit) -> Instant {
+    Instant::now() + Duration::from_micros(unit.start_timeout_usec().min(90_000_000))
+}
+
+/// Wait for the interfaces the units are limited to, as systemd's sockets
+/// wait for the device unit: a VPN's appears during the boot.
+pub fn wait_for_devices(socks: &[Unit], deadline: Instant) -> Result<(), String> {
+    for sock in socks {
+        let Some(dev) = bind_device(sock)? else {
+            continue;
+        };
+        let mut told = false;
+        while let Err(e) = device_index(&dev) {
+            if e.raw_os_error() != Some(libc::ENODEV) || Instant::now() >= deadline {
+                return Err(format!("{}: BindToDevice={dev}: {e}", sock.id));
+            }
+            if !told {
+                eprintln!("uinitconverter: {}: waiting for interface {dev}", sock.id);
+                told = true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Ok(())
+}
+
+/// Whether every IP socket the fd store holds for `socks` is one they
+/// describe now: name, type, address and the interface of BindToDevice=. A
+/// held one may be from before the setting was there, or from before its
+/// port moved to a unit with the setting, or on an interface that was
+/// removed and made anew since. Only looked at when a unit has the setting.
+pub fn held_on_devices(socks: &[Unit], held: &[(String, OwnedFd)]) -> bool {
+    if socks.iter().all(|s| matches!(bind_device(s), Ok(None))) {
+        return true;
+    }
+    // In bind_all()'s order, which is the store's too.
+    let mut listeners = Vec::new();
+    for sock in socks {
+        // Index 0: no limit; -1: an interface no held socket can be on.
+        let on = match bind_device(sock) {
+            Ok(None) => 0,
+            Ok(Some(dev)) => device_index(&dev).unwrap_or(-1),
+            Err(_) => -1,
+        };
+        for (key, ty) in LISTEN_KEYS {
+            for spec in sock.get_all("Socket", key) {
+                if let (false, Ok(Some(addr))) = (is_path(&spec), inet_addr(&spec)) {
+                    listeners.push((fd_name(sock), ty, on, addr));
+                }
+            }
+        }
+    }
+    held.iter().all(|(name, fd)| {
+        let raw = fd.as_raw_fd();
+        match get_opt(raw, libc::SO_DOMAIN) {
+            Ok(libc::AF_UNIX) => return true,
+            // A FIFO or a device.
+            Err(e) if e.raw_os_error() == Some(libc::ENOTSOCK) => return true,
+            _ => {}
+        }
+        let socket = || -> io::Result<_> {
+            // std reads the address of any IP socket this way.
+            let addr = std::net::UdpSocket::from(fd.try_clone()?).local_addr()?;
+            let on = get_opt(raw, libc::SO_BINDTOIFINDEX)?;
+            Ok((get_opt(raw, libc::SO_TYPE)?, on, addr))
+        };
+        let Ok((ty, on, addr)) = socket() else {
+            return false;
+        };
+        let own = listeners.iter().position(|(n, t, o, a)| {
+            // For port 0 the kernel chose one.
+            let port = a.port() == addr.port() || a.port() == 0;
+            (n, *t, *o, a.ip()) == (name, ty, on, addr.ip()) && port
+        });
+        // Each listener once: two of a name can share an address.
+        own.map(|i| listeners.remove(i)).is_some()
+    })
 }
 
 pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
@@ -134,8 +290,9 @@ fn ipv6_supported() -> bool {
     Path::new("/proc/net/if_inet6").exists()
 }
 
-/// None: an IPv6 address the kernel can't serve, skipped as systemd skips it.
-fn bind_inet(spec: &str, ty: i32, unit: &Unit) -> Result<Option<i32>, String> {
+/// The address a Listen*= without a path names. None: an IPv6 address the
+/// kernel can't serve.
+fn inet_addr(spec: &str) -> Result<Option<SocketAddr>, String> {
     // Accepted forms: "80", "0.0.0.0:80", "[::1]:80", "[::]:80"
     let (host, port) = if let Ok(p) = spec.parse::<u16>() {
         (None, p)
@@ -157,27 +314,44 @@ fn bind_inet(spec: &str, ty: i32, unit: &Unit) -> Result<Option<i32>, String> {
         )
     };
 
-    let mut v4: Option<std::net::Ipv4Addr> = host.as_deref().and_then(|h| h.parse().ok());
-    if v4.is_none() && !ipv6_supported() {
+    let v4: Option<Ipv4Addr> = host.as_deref().and_then(|h| h.parse().ok());
+    let ip = match (v4, host) {
+        (Some(ip), _) => IpAddr::V4(ip),
         // As systemd's socket_address_parse(): a bare port is IPv4's any
         // address then; an IPv6 address is left out with a warning.
-        if host.is_some() {
-            eprintln!(
-                "uinitconverter: {}: {spec}: IPv6 is not available, ignoring",
-                unit.id
-            );
-            return Ok(None);
-        }
-        v4 = Some(std::net::Ipv4Addr::UNSPECIFIED);
-    }
-    let family = if v4.is_some() {
+        (None, None) if !ipv6_supported() => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        (None, Some(_)) if !ipv6_supported() => return Ok(None),
+        (None, None) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        (None, Some(h)) => IpAddr::V6(h.parse().map_err(|_| format!("bad address {spec}"))?),
+    };
+    Ok(Some(SocketAddr::new(ip, port)))
+}
+
+/// None: an IPv6 address the kernel can't serve, skipped as systemd skips it.
+fn bind_inet(spec: &str, ty: i32, unit: &Unit) -> Result<Option<i32>, String> {
+    let Some(addr) = inet_addr(spec)? else {
+        eprintln!(
+            "uinitconverter: {}: {spec}: IPv6 is not available, ignoring",
+            unit.id
+        );
+        return Ok(None);
+    };
+    let port = addr.port();
+    let family = if addr.is_ipv4() {
         libc::AF_INET
     } else {
         libc::AF_INET6
     };
+    let device = bind_device(unit)?;
     let fd = unsafe { libc::socket(family, ty | libc::SOCK_CLOEXEC, 0) };
     if fd < 0 {
         return Err(format!("socket: {}", errno()));
+    }
+    if let Some(dev) = device {
+        if let Err(e) = bind_to_device(fd, &dev) {
+            unsafe { libc::close(fd) };
+            return Err(format!("bind {spec}: BindToDevice={dev}: {e}"));
+        }
     }
     set_opt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1);
     if unit.get_bool("Socket", "ReusePort", false) {
@@ -193,39 +367,38 @@ fn bind_inet(spec: &str, ty: i32, unit: &Unit) -> Result<Option<i32>, String> {
         set_opt(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, 1);
     }
 
-    let r = if let Some(ip) = v4 {
-        let addr = libc::sockaddr_in {
-            sin_family: libc::AF_INET as u16,
-            sin_port: port.to_be(),
-            sin_addr: libc::in_addr {
-                s_addr: u32::from(ip).to_be(),
-            },
-            sin_zero: [0; 8],
-        };
-        unsafe {
-            libc::bind(
-                fd,
-                &addr as *const _ as *const libc::sockaddr,
-                std::mem::size_of::<libc::sockaddr_in>() as u32,
-            )
+    let r = match addr.ip() {
+        IpAddr::V4(ip) => {
+            let addr = libc::sockaddr_in {
+                sin_family: libc::AF_INET as u16,
+                sin_port: port.to_be(),
+                sin_addr: libc::in_addr {
+                    s_addr: u32::from(ip).to_be(),
+                },
+                sin_zero: [0; 8],
+            };
+            unsafe {
+                libc::bind(
+                    fd,
+                    &addr as *const _ as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in>() as u32,
+                )
+            }
         }
-    } else {
-        let ip: std::net::Ipv6Addr = match host.as_deref() {
-            None => std::net::Ipv6Addr::UNSPECIFIED,
-            Some(h) => h.parse().map_err(|_| format!("bad address {spec}"))?,
-        };
-        let only = unit.get("Socket", "BindIPv6Only").unwrap_or_default() == "ipv6-only";
-        set_opt(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, i32::from(only));
-        let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
-        addr.sin6_family = libc::AF_INET6 as u16;
-        addr.sin6_port = port.to_be();
-        addr.sin6_addr.s6_addr = ip.octets();
-        unsafe {
-            libc::bind(
-                fd,
-                &addr as *const _ as *const libc::sockaddr,
-                std::mem::size_of::<libc::sockaddr_in6>() as u32,
-            )
+        IpAddr::V6(ip) => {
+            let only = unit.get("Socket", "BindIPv6Only").unwrap_or_default() == "ipv6-only";
+            set_opt(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, i32::from(only));
+            let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+            addr.sin6_family = libc::AF_INET6 as u16;
+            addr.sin6_port = port.to_be();
+            addr.sin6_addr.s6_addr = ip.octets();
+            unsafe {
+                libc::bind(
+                    fd,
+                    &addr as *const _ as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in6>() as u32,
+                )
+            }
         }
     };
     if r < 0 {
@@ -238,9 +411,7 @@ fn bind_inet(spec: &str, ty: i32, unit: &Unit) -> Result<Option<i32>, String> {
 
 /// Bind all Listen*= entries of a socket unit.
 pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
-    let name = sock
-        .get("Socket", "FileDescriptorName")
-        .unwrap_or_else(|| sock.id.clone());
+    let name = fd_name(sock);
     let backlog = sock
         .get("Socket", "Backlog")
         .and_then(|b| b.parse().ok())
@@ -262,14 +433,9 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
     let (rcvbuf, sndbuf) = (size("ReceiveBuffer"), size("SendBuffer"));
     let mut out = Vec::new();
 
-    for (key, ty) in [
-        ("ListenStream", libc::SOCK_STREAM),
-        ("ListenDatagram", libc::SOCK_DGRAM),
-        ("ListenSequentialPacket", libc::SOCK_SEQPACKET),
-    ] {
+    for (key, ty) in LISTEN_KEYS {
         for spec in sock.get_all("Socket", key) {
-            let is_path = spec.starts_with('/') || spec.starts_with('@');
-            let fd = if is_path {
+            let fd = if is_path(&spec) {
                 bind_unix(&spec, ty, sock)?
             } else {
                 match bind_inet(&spec, ty, sock)? {
@@ -466,5 +632,189 @@ mod tests {
         assert!(!d.join("target/b").exists());
         assert_eq!(mode(&d.join("target")), 0o700);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn unit(id: &str, text: &str) -> Unit {
+        let mut file = crate::unit::UnitFile::default();
+        file.parse_str(text);
+        Unit {
+            id: id.into(),
+            names: vec![id.into()],
+            fragment: None,
+            dropins: Vec::new(),
+            load_state: crate::loader::LoadState::Loaded,
+            load_error: None,
+            file,
+        }
+    }
+
+    /// Binds the unit's sockets as the runner would hold them.
+    fn held(sock: &Unit) -> Result<Vec<(String, OwnedFd)>, String> {
+        use std::os::fd::FromRawFd;
+        let own = |b: BoundSocket| (b.name, unsafe { OwnedFd::from_raw_fd(b.fd) });
+        bind_all(sock).map(|v| v.into_iter().map(own).collect())
+    }
+
+    /// The interface index each of the unit's sockets is limited to, 0: none.
+    fn limited_to(sock: &Unit) -> Vec<i32> {
+        let index = |(_, fd): &(_, OwnedFd)| get_opt(fd.as_raw_fd(), libc::SO_BINDTOIFINDEX);
+        let held = held(sock).unwrap();
+        held.iter().map(|h| index(h).unwrap()).collect()
+    }
+
+    // No interface has this name.
+    const NONE: &str = "uinitconv-none";
+
+    #[test]
+    fn bind_to_device_limits_network_sockets() {
+        let lo = device_index("lo").unwrap();
+        let sock = |set: &str| {
+            let v6 = if ipv6_supported() {
+                "ListenStream=[::1]:0\nListenDatagram=[::1]:0\n"
+            } else {
+                ""
+            };
+            let text = format!(
+                "[Socket]\nListenStream=127.0.0.1:0\nListenDatagram=127.0.0.1:0\n{v6}{set}"
+            );
+            unit("t@lo.socket", &text)
+        };
+        for set in ["lo", "%i", "\nBindToDevice=lo", "*\nBindToDevice=lo"] {
+            let l = limited_to(&sock(&format!("BindToDevice={set}\n")));
+            assert!(l.len() >= 2 && l.iter().all(|i| *i == lo), "{set}: {l:?}");
+        }
+        for set in ["", "BindToDevice=*\n", "BindToDevice=lo\nBindToDevice=\n"] {
+            let l = limited_to(&sock(set));
+            assert!(l.iter().all(|i| *i == 0), "{set}: {l:?}");
+        }
+        // A unix socket next to it is bound as before.
+        let name = format!("@uinitconverter-dev-{}", std::process::id());
+        let mixed = sock(&format!("ListenSequentialPacket={name}\nBindToDevice=lo\n"));
+        assert_eq!(limited_to(&mixed).last(), Some(&0));
+    }
+
+    #[test]
+    fn bind_to_device_refuses_what_it_cannot_limit() {
+        let sock = |listen: &str, dev: &str| {
+            let text = format!("[Socket]\nListenStream={listen}\nBindToDevice={dev}\n");
+            unit("t.socket", &text)
+        };
+        let now = Instant::now();
+        // "%i" is empty here, which the kernel takes for every interface.
+        for dev in [NONE, "lo lo", "lo:1", "%i", "lo/../lo", "lo45678901234567"] {
+            let s = sock("127.0.0.1:0", dev);
+            assert!(held(&s).is_err(), "{dev}");
+            assert!(wait_for_devices(&[s], now).is_err(), "{dev}");
+        }
+        // Only a unix socket: nothing to limit, nothing to wait for.
+        let name = format!("@uinitconverter-nodev-{}", std::process::id());
+        let s = sock(&name, NONE);
+        assert_eq!(limited_to(&s), [0]);
+        assert!(wait_for_devices(&[s, sock("127.0.0.1:0", "lo")], now).is_ok());
+    }
+
+    #[test]
+    fn listen_addresses() {
+        let any: IpAddr = if ipv6_supported() {
+            Ipv6Addr::UNSPECIFIED.into()
+        } else {
+            Ipv4Addr::UNSPECIFIED.into()
+        };
+        assert_eq!(inet_addr("80"), Ok(Some(SocketAddr::new(any, 80))));
+        let v4 = SocketAddr::from((Ipv4Addr::LOCALHOST, 80));
+        assert_eq!(inet_addr("127.0.0.1:80"), Ok(Some(v4)));
+        let v6 = ipv6_supported().then(|| SocketAddr::from((Ipv6Addr::LOCALHOST, 80)));
+        assert_eq!(inet_addr("[::1]:80"), Ok(v6));
+        for bad in ["", "wg0", "127.0.0.1", "[::1]", "127.0.0.1:65536"] {
+            assert!(inet_addr(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A socket unit whose descriptors are named "web".
+    fn web(listen: &str, set: &str) -> Unit {
+        let text = format!("[Socket]\nFileDescriptorName=web\n{listen}\n{set}\n");
+        unit("web.socket", &text)
+    }
+
+    fn held_by(socks: &[Unit]) -> Vec<(String, OwnedFd)> {
+        socks.iter().flat_map(|s| held(s).unwrap()).collect()
+    }
+
+    const LO: &str = "BindToDevice=lo";
+
+    #[test]
+    fn held_sockets_follow_bind_to_device() {
+        let mut any = "ListenStream=127.0.0.1:0\nListenDatagram=127.0.0.1:0\n".to_string();
+        if ipv6_supported() {
+            any += "ListenStream=[::1]:0\n";
+        }
+        let gone = format!("BindToDevice={NONE}");
+        let (open, lo, gone) = (web(&any, ""), web(&any, LO), web(&any, &gone));
+        let name = format!("@uinitconverter-held-{}", std::process::id());
+        let unix = web(&format!("ListenStream={name}"), LO);
+        // Just bound, in any mix of units with one name: kept.
+        for socks in [
+            vec![lo.clone()],
+            vec![open.clone(), lo.clone(), unix.clone()],
+            vec![unix, lo.clone(), open.clone()],
+            vec![lo.clone(), lo.clone()],
+        ] {
+            assert!(held_on_devices(&socks, &held_by(&socks)));
+        }
+        // Bound before a unit had the setting, or for another interface.
+        let (from_open, from_lo) = (held_by(&[open.clone()]), held_by(&[lo.clone()]));
+        assert!(!held_on_devices(&[lo.clone()], &from_open));
+        assert!(!held_on_devices(&[gone.clone()], &from_lo));
+        let two = held_by(&[open.clone(), open.clone()]);
+        assert!(!held_on_devices(&[open.clone(), lo.clone()], &two));
+        assert!(!held_on_devices(&[lo.clone(), open.clone()], &two));
+        // The other units' sockets stay when one's interface is not there.
+        assert!(held_on_devices(&[open.clone(), gone], &from_open));
+        // Another name is another socket.
+        let other = unit("b.socket", &format!("[Socket]\n{any}{LO}\n"));
+        assert!(!held_on_devices(&[other], &from_lo));
+        // Without the setting nothing is looked at; nothing held is fine.
+        assert!(held_on_devices(&[open.clone()], &two));
+        assert!(held_on_devices(&[lo], &[]));
+    }
+
+    /// Units of one name that trade their ports, or a port that moves to
+    /// the unit with the setting.
+    #[test]
+    fn held_sockets_are_matched_by_address() {
+        let port = |(_, fd): &(String, OwnedFd)| {
+            let s = std::net::UdpSocket::from(fd.try_clone().unwrap());
+            s.local_addr().unwrap().port()
+        };
+        let tcp = |p: u16| format!("ListenStream=127.0.0.1:{p}\n");
+        let udp = |p: u16| format!("ListenDatagram=127.0.0.1:{p}\n");
+
+        let from = held_by(&[web(&(tcp(0) + &tcp(0)), "")]);
+        let (a, b) = (port(&from[0]), port(&from[1]));
+        for (open, lo) in [(a, b), (b, a)] {
+            let now = [web(&tcp(open), ""), web(&tcp(lo), LO)];
+            assert!(!held_on_devices(&now, &from));
+        }
+
+        let from = held_by(&[web(&tcp(0), ""), web(&tcp(0), LO)]);
+        let (a, b) = (port(&from[0]), port(&from[1]));
+        let now = |open: String, lo: String| [web(&open, ""), web(&lo, LO)];
+        assert!(held_on_devices(&now(tcp(a), tcp(b)), &from));
+        assert!(!held_on_devices(&now(tcp(b), tcp(a)), &from));
+        assert!(!held_on_devices(&now(udp(a), tcp(b)), &from));
+        // Listeners that are not held yet don't cost the held ones.
+        assert!(held_on_devices(&now(tcp(a), tcp(b) + &tcp(1)), &from));
+
+        // Two UDP sockets may share an address; each needs a unit's.
+        let open = held_by(&[web(&udp(0), "")]);
+        let p = port(&open[0]);
+        let mut from = open;
+        from.extend(held_by(&[web(&udp(p), LO)]));
+        assert!(held_on_devices(&now(udp(p), udp(p)), &from));
+        assert!(!held_on_devices(
+            &[web(&udp(p), LO), web(&udp(p), LO)],
+            &from
+        ));
+        assert!(!held_on_devices(&[web(&udp(p), LO)], &from));
     }
 }

@@ -85,6 +85,10 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
         }
     }
 
+    let socks = std::slice::from_ref(&sock);
+    if let Err(e) = socket::wait_for_devices(socks, socket::device_deadline(&sock)) {
+        return fail(&e);
+    }
     // As systemd: the socket carries the label of the template's program.
     let label = tmpl
         .file
