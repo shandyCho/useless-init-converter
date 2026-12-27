@@ -1711,7 +1711,7 @@ rm -f "$R/run/shutting-down"
 # A stop in progress holds the lock too, and is left to finish.
 $L -b -u change slow-stop.service
 sleep 0.3
-$L -d change slow-stop.service &
+$L -b -d change slow-stop.service &
 hold=$!
 sleep 0.5
 stop_starts "a stop in progress"
