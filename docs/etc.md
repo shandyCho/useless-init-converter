@@ -211,6 +211,11 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - `PAMName=`: systemd처럼 PAM 세션을 열고 자식 프로세스에서 서비스를 실행한 뒤, 종료되면 세션을 닫습니다. libpam은 실행 시점에 불러옵니다.
 - `Delegate=`와 `DelegateSubgroup=`: 유닛의 cgroup을 서비스 사용자에게 위임합니다(`systemd --user`에 필요).
 - `Environment=`, `EnvironmentFile=`, `PassEnvironment=`, `UnsetEnvironment=`, `WorkingDirectory=`, `RootDirectory=`, `UMask=`, `Nice=`, `OOMScoreAdjust=`, `Limit*=`.
+  root만 바꿀 수 있는 `EnvironmentFile=`은 명령마다 샌드박스, `RootDirectory=`, 사용자 전환 전에 root로 읽습니다. 그래서 서비스 사용자가 읽을 수 없는 파일(`root:root` 0600)이어도 됩니다.
+  root만 바꿀 수 있는 파일이란 다른 사용자가 (ACL로도) 쓸 수 없는 root 소유의 일반 파일로, 경로의 모든 디렉터리도 그렇고 심볼릭 링크는 모두 root의 것인 파일입니다. `RootDirectory=`가 있으면 호스트의 파일을 씁니다.
+  systemd와 달리 그 밖의 파일은 샌드박스와 `RootDirectory=` 안에서 서비스 사용자로 읽습니다.
+  선택적 파일(`-`)이 있지만 읽거나 해석할 수 없으면 건너뛰고, 러너가 명령마다 한 줄을 로그에 남깁니다(`EnvironmentFile=-PATH skipped: ERROR`). 파일이 없으면 로그 없이 건너뜁니다.
+  따라서 파일이나 경로의 디렉터리, 심볼릭 링크를 root가 아닌 사용자도 바꿀 수 있고(`/var/tmp`, 서비스의 `StateDirectory=`) 서비스 사용자가 그 파일을 읽을 수 없으면, 서비스는 여전히 선택적 파일의 옵션 없이 시작될 수 있습니다. 그런 파일을 `InaccessiblePaths=`가 가리면, root로 남는 서비스는 로그 없이 빈 파일로 읽습니다.
 - `Runtime/State/Cache/Logs/ConfigurationDirectory=`.
 - `StandardInput/Output/Error=`(null, tty, file:, append:, truncate:. systemd와 달리 파일 경로의 심볼릭 링크는 링크와 그 디렉터리가 root의 것이고 다른 사용자가 그 디렉터리에 쓸 수 없을 때만 따라가며, 아니면 시작이 실패합니다), `TTYPath=`, 그리고 getty 계열 유닛(`getty@`, `serial-getty@`, `kmsconvt@`, `console-getty`, `container-getty@`)의 콘솔 설정을 systemd처럼 지원합니다. `TTYVHangup=`, `TTYReset=`(프로그램 시작 전과 종료 뒤에 줄 설정을 정상값으로 돌리고, 배타 모드를 풀고, VT를 텍스트 모드로 돌립니다), `TTYVTDisallocate=`(프로그램이 끝나면 VT를 스크롤백과 함께 해제하고, 화면에 보이는 VT라면 화면과 스크롤백을 지웁니다), `UtmpIdentifier=`/`UtmpMode=`(시작할 때 `/run/utmp`와 `/var/log/wtmp`에 `INIT_PROCESS` 기록을, 프로그램이 끝날 때 `DEAD_PROCESS` 로그아웃 기록을 씁니다. 그래서 `last`에 텍스트 콘솔 로그아웃이 나옵니다). 하지 않는 것: 프로그램이 끝난 뒤 tty 소유권을 root:tty로 돌리는 일(agetty가 다시 시작할 때 합니다).
 - `Accept=no` 소켓 활성화: `ListenStream/Datagram/SequentialPacket/FIFO/Special`와 `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`. 소켓이 있는 서비스가 정상 종료하면 systemd처럼 소켓에 다음 활동이 있을 때 다시 시작됩니다(systemd-rfkill은 할 일이 없으면 종료합니다). `.socket`을 시작하면(`systemctl start`, udev의 `SYSTEMD_WANTS`) 그 서비스가 소켓과 함께 시작됩니다.

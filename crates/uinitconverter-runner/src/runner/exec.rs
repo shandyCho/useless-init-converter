@@ -138,6 +138,11 @@ impl Runner {
             libc::sigprocmask(libc::SIG_SETMASK, &set, std::ptr::null_mut());
         }
 
+        // As the runner, before anything of the service's is in place.
+        let early_files = self.early_env_files();
+        let runner_log = (!early_files.is_empty())
+            .then(|| util::kept_log(self.is_root.then_some(Path::new("/dev/log"))));
+
         // Accept=yes: the connection on fd 3 for ExecStart=, as systemd
         // passes it (and on stdin/stdout with StandardInput=socket).
         let mut with_conn = extra_env.to_vec();
@@ -251,10 +256,13 @@ impl Runner {
         }
 
         // Final environment and argv.
-        let env = match self.unit_env(extra_env) {
-            Ok(env) => env,
+        let (env, skipped) = match self.unit_env(extra_env, &early_files) {
+            Ok(x) => x,
             Err(e) => return (EXIT_MEMORY, e),
         };
+        if let Some(log) = runner_log {
+            skipped.iter().for_each(|msg| log(self.id(), msg));
+        }
         let lookup = |k: &str| env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.clone());
         let argv = if cmd.no_env_expand {
             cmd.argv.clone()

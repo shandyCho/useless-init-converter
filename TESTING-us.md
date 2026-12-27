@@ -191,7 +191,9 @@ and runs `init-selinux` with stand-ins for the policy load and s6-linux-init,
 for the hard `RLIMIT_NOFILE` it sets (524288, as systemd gives services) and
 the soft `RLIMIT_CORE` (unlimited). It also checks `PrivateUsers=` through both
 `initconvert-runner run` and `confine`: the maps, groups, bounding set, and that
-the namespace's capabilities don't reach the host's mounts. No SELinux policy is loaded in there,
+the namespace's capabilities don't reach the host's mounts. And it checks which `EnvironmentFile=`
+the runner reads as root, and that its line about a skipped one stays out of the service's sockets.
+No SELinux policy is loaded in there,
 which takes a real boot. Needs `cargo build`, QEMU, `/dev/kvm`, and rsyslog,
 earlyoom and s6 installed:
 

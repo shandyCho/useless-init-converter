@@ -5,6 +5,7 @@
 //! the user put there doesn't lead root elsewhere.
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -263,6 +264,49 @@ pub fn open_file(path: &Path, flags: i32) -> io::Result<OwnedFd> {
     Err(Errno::LOOP.into())
 }
 
+/// Open the regular file `path` for reading if only root and this process's
+/// user can change it or lead the path elsewhere: every directory on the way,
+/// every symlink and the file are theirs, each checked on the descriptor the
+/// walk goes on from. (An ACL that lets others write shows in the mode's group
+/// bits.) A FIFO or a device isn't opened: that may block.
+pub fn open_own(path: &Path) -> io::Result<File> {
+    if !path.is_absolute() {
+        return Err(Errno::INVAL.into());
+    }
+    open_own_from(open("/", WALK, Mode::empty())?, path)
+}
+
+/// open_own(), a relative path from `dir`.
+fn open_own_from(mut dir: OwnedFd, path: &Path) -> io::Result<File> {
+    // What is left of the path, the next name last. A leading "/" is one.
+    let names = |p: &Path| p.iter().rev().map(OsStr::to_owned).collect::<Vec<_>>();
+    let mut rest = names(path);
+    let mut links = 0;
+    while let Some(name) = rest.pop() {
+        let next = openat(&dir, &name, WALK, Mode::empty())?;
+        let st = fstat(&next)?;
+        let kind = FileType::from_raw_mode(st.st_mode);
+        let link = kind == FileType::Symlink;
+        if !our_uid(st.st_uid) || !link && (!ours(&next) || users_fuse(&next)) {
+            let name = name.display();
+            return Err(io::Error::other(format!("{name} isn't only root's")));
+        }
+        match kind {
+            FileType::Directory => dir = next,
+            FileType::Symlink if links < 40 => {
+                links += 1;
+                let to = readlinkat(&next, c"", Vec::new())?;
+                rest.extend(names(Path::new(OsStr::from_bytes(to.as_bytes()))));
+            }
+            FileType::RegularFile if rest.is_empty() => {
+                return File::open(format!("/proc/self/fd/{}", next.as_raw_fd()));
+            }
+            _ => break,
+        }
+    }
+    Err(io::Error::other("not a regular file"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,6 +485,89 @@ mod tests {
             io::Write::write_all(&mut fs::File::from(fd), b"x").unwrap();
         }
         assert_eq!(read("svc/real").unwrap(), "xx");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn opens_own_files_only() {
+        // Root's; /etc/os-release is a symlink. In a user namespace they are
+        // nobody's.
+        let paths = ["/etc/passwd", "/etc/os-release", "/usr/../etc/passwd"];
+        let roots = fs::metadata("/").unwrap().uid() == 0;
+        for p in paths.into_iter().filter(|_| roots) {
+            let own = open_own(Path::new(p)).and_then(io::read_to_string);
+            assert_eq!(own.unwrap(), fs::read_to_string(p).unwrap(), "{p}");
+        }
+        let d = tree("open-own");
+        // The way there leads through /tmp.
+        assert!(open_own(&d.join("file")).is_err());
+        for p in ["/dev/null", "/etc", "/", "etc/passwd", ""] {
+            assert!(open_own(Path::new(p)).is_err(), "{p}");
+        }
+
+        for (link, target) in [
+            ("up", "dir/../file"),
+            ("dir/back", "../ldir/inner"),
+            ("ldir", "dir"),
+            ("loop", "loop"),
+            ("lfifo", "fifo"),
+            ("lmissing", "missing"),
+        ] {
+            symlink(target, d.join(link)).unwrap();
+        }
+        let fifo = CString::new(d.join("fifo").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let read = |p: &str| {
+            let start = open(&d, WALK, Mode::empty()).unwrap();
+            open_own_from(start, Path::new(p)).and_then(io::read_to_string)
+        };
+        let all = "file up dir/inner dir/back ldir/inner ldir/../file".split(' ');
+        for p in all.clone() {
+            assert!(read(p).is_ok(), "{p}: {:?}", read(p));
+        }
+        assert_eq!(read("up").unwrap(), "file\n");
+        // These don't block either.
+        for p in ["fifo", "lfifo", "dir", "loop", "file/x"] {
+            assert!(read(p).is_err(), "{p}");
+        }
+        for p in ["missing", "lmissing", "dir/missing"] {
+            assert_eq!(read(p).unwrap_err().kind(), io::ErrorKind::NotFound, "{p}");
+        }
+        // Others can write the file, then the directory (the mode's group bits
+        // are an ACL's mask, too).
+        for m in [0o620, 0o602] {
+            set_mode(&d.join("file"), m);
+            assert!(read("file").is_err() && read("up").is_err(), "{m:o}");
+        }
+        set_mode(&d.join("file"), 0o600);
+        for m in [0o775, 0o757, 0o1777] {
+            set_mode(&d.join("dir"), m);
+            for p in all.clone().filter(|p| *p != "file") {
+                assert!(read(p).is_err(), "{p} {m:o}");
+            }
+            assert!(read("file").is_ok());
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Needs root: unshare --map-root-user --map-auto cargo test own_nothing
+    #[test]
+    fn opens_as_own_nothing_of_another_user() {
+        let d = tree("open-own-left");
+        symlink("file", d.join("link")).unwrap();
+        let read = |p: &str| open_own_from(open(&d, WALK, Mode::empty()).unwrap(), Path::new(p));
+        for p in ["link", "dir/inner", "file"] {
+            assert!(read(p).is_ok(), "{p}");
+        }
+        if lchown(d.join("link"), Some(1), Some(1)).is_ok() {
+            lchown(d.join("dir"), Some(1), Some(1)).unwrap();
+            assert!(read("link").is_err() && read("dir/inner").is_err());
+            assert!(read("file").is_ok());
+            lchown(d.join("file"), Some(1), Some(1)).unwrap();
+            assert!(read("file").is_err());
+        } else {
+            eprintln!("not root, skipping");
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -1,10 +1,35 @@
 //! The service's environment variables and its RuntimeDirectory= family.
 
+use std::io::{self, ErrorKind};
 use std::os::fd::{AsFd, AsRawFd};
 
 use uinitconverter_base::owndir;
 
 use super::*;
+
+/// An EnvironmentFile= before the command's sandbox, chroot and user switch.
+pub(super) struct EarlyFile {
+    /// Its variables if only root controls it: the command itself may be
+    /// unable to read it. Of any other file, why they weren't read.
+    vars: io::Result<Vec<(String, String)>>,
+    missing: bool,
+}
+
+impl EarlyFile {
+    /// What to log when the command goes without the optional `path`: nothing
+    /// if it is only missing. In a directory closed to the service's user that
+    /// is EACCES too, but in a RootDirectory= (`chroot`) the file may exist.
+    fn skipped(&self, path: &str, e: &io::Error, chroot: bool) -> Option<String> {
+        let closed = e.kind() == ErrorKind::PermissionDenied && !chroot;
+        if self.missing && (closed || e.kind() == ErrorKind::NotFound) {
+            return None;
+        }
+        let early = self.vars.as_ref().err()?;
+        Some(format!(
+            "EnvironmentFile=-{path} skipped: {e} (before the user switch: {early})"
+        ))
+    }
+}
 
 /// RuntimeDirectory= and its family: (setting, base, variable).
 pub(super) fn dirs() -> Vec<(&'static str, String, &'static str)> {
@@ -76,19 +101,38 @@ impl Runner {
             self.setenv("TERM", term);
         }
         // A missing EnvironmentFile= fails the start here already.
-        self.unit_env(&[])?;
+        self.unit_env(&[], &[])?;
         Ok(())
+    }
+
+    /// For unit_env(), each EnvironmentFile= in order.
+    pub(super) fn early_env_files(&self) -> Vec<EarlyFile> {
+        let read = |f: &String| {
+            let path = Path::new(f.strip_prefix('-').map_or(f.as_str(), str::trim));
+            EarlyFile {
+                vars: owndir::open_own(path)
+                    .and_then(io::read_to_string)
+                    .map(|text| crate::envfile::parse(&text)),
+                missing: fs::metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound),
+            }
+        };
+        let files = self.unit.get_all("Service", "EnvironmentFile");
+        files.iter().map(read).collect()
     }
 
     /// The environment of a command, in systemd's order (exec_invoke()):
     /// our_env, PassEnvironment=, Environment=, EnvironmentFile=, each
     /// overriding the ones before, then UnsetEnvironment=. The files are
     /// read for every command, as systemd does: an ExecStartPre= may write
-    /// the file ExecStart= reads.
+    /// the file ExecStart= reads. What `early` has the variables of isn't read
+    /// again; any other file is read here, as the command would. Also returns
+    /// what to log about optional files (nothing without `early`).
     pub(super) fn unit_env(
         &self,
         extra_env: &[(String, String)],
-    ) -> Result<Vec<(String, String)>, String> {
+        early: &[EarlyFile],
+    ) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+        let mut skipped = Vec::new();
         let mut env = self.env.clone();
         for (k, v) in extra_env {
             env_set(&mut env, k, v);
@@ -103,18 +147,27 @@ impl Runner {
                 env_set(&mut env, k, v);
             }
         }
-        for f in self.unit.get_all("Service", "EnvironmentFile") {
+        let files = self.unit.get_all("Service", "EnvironmentFile");
+        for (i, f) in files.into_iter().enumerate() {
             let (optional, path) = match f.strip_prefix('-') {
                 Some(p) => (true, p.trim().to_string()),
                 None => (false, f.clone()),
             };
-            match crate::envfile::load(Path::new(&path)) {
+            let early = early.get(i);
+            let vars = match early {
+                Some(EarlyFile { vars: Ok(v), .. }) => Ok(v.clone()),
+                _ => crate::envfile::load(Path::new(&path)),
+            };
+            match vars {
                 Ok(vars) => {
                     for (k, v) in vars {
                         env_set(&mut env, &k, &v);
                     }
                 }
-                Err(_) if optional => {}
+                Err(e) if optional => {
+                    let chroot = self.unit.get("Service", "RootDirectory").is_some();
+                    skipped.extend(early.and_then(|f| f.skipped(&path, &e, chroot)));
+                }
                 Err(e) => return Err(format!("EnvironmentFile {path}: {e}")),
             }
         }
@@ -124,7 +177,7 @@ impl Runner {
                 None => env.retain(|(ek, _)| *ek != k),
             }
         }
-        Ok(env)
+        Ok((env, skipped))
     }
 
     pub(super) fn create_directories(&mut self) -> Result<(), String> {
@@ -186,5 +239,181 @@ impl Runner {
             }
             self.setenv(&k, &v);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A runner for `service`, with everything in `dir`.
+    fn runner(dir: &Path, service: &str) -> Result<Runner, String> {
+        let units = dir.join("units");
+        fs::create_dir_all(&units).unwrap();
+        fs::write(units.join("a.service"), service).unwrap();
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units];
+        cfg.run_dir = dir.join("run");
+        cfg.live_dir = dir.join("live");
+        cfg.state_dir = dir.join("state");
+        Runner::new(cfg, "a.service", true)
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("uinitconverter-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn var<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn env_files_from_before_the_switch() {
+        let d = test_dir("env-files");
+        let p = |name: &str| d.join(name).display().to_string();
+        for (name, text) in [
+            ("one", &b"A=1\nB=1\n"[..]),
+            ("two", b"B=2\n"),
+            ("bad", b"C=\xff\n"),
+        ] {
+            fs::write(d.join(name), text).unwrap();
+        }
+        let r = runner(
+            &d,
+            &format!(
+                "[Service]\nEnvironment=A=0 Z=0\nEnvironmentFile={}\nEnvironmentFile=-{}\n\
+                 EnvironmentFile=-{}\nEnvironmentFile=-{}\n",
+                p("one"),
+                p("two"),
+                p("bad"),
+                p("missing")
+            ),
+        )
+        .unwrap();
+        // The way to them leads through /tmp, so they are read as before.
+        let mut early = r.early_env_files();
+        assert!(early.iter().all(|f| f.vars.is_err()));
+        let missing: Vec<bool> = early.iter().map(|f| f.missing).collect();
+        assert_eq!(missing, [false, false, false, true]);
+        let (env, skipped) = r.unit_env(&[], &early).unwrap();
+        assert_eq!(
+            ["A", "B", "C", "Z"].map(|k| var(&env, k)),
+            [Some("1"), Some("2"), None, Some("0")]
+        );
+        // One line, for the file that is there: the unit is in log()'s part.
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].starts_with(&format!("EnvironmentFile=-{} skipped: ", p("bad"))));
+
+        // What was read early counts, in the files' order, whatever the
+        // command sees by now.
+        for name in ["one", "bad"] {
+            fs::remove_file(d.join(name)).unwrap();
+        }
+        let early_vars = |k: &str, v: &str| Ok(vec![(k.to_string(), v.to_string())]);
+        early[0].vars = early_vars("B", "early");
+        early[2].vars = early_vars("C", "early");
+        let (env, skipped) = r.unit_env(&[], &early).unwrap();
+        assert_eq!(
+            ["A", "B", "C"].map(|k| var(&env, k)),
+            [Some("0"), Some("2"), Some("early")]
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+
+        // A required file fails with the command's own error, early or not.
+        early[0].vars = Err(io::Error::other("early"));
+        let e = r.unit_env(&[], &early).unwrap_err();
+        assert_eq!(Err(e.clone()), r.unit_env(&[], &[]));
+        assert!(
+            e.starts_with(&format!("EnvironmentFile {}: No such file", p("one"))),
+            "{e}"
+        );
+        assert_eq!(
+            runner(&d, &format!("[Service]\nEnvironmentFile={}\n", p("one"))).err(),
+            Some(e)
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn only_a_missing_optional_file_is_silent() {
+        use ErrorKind::{InvalidData, NotFound, PermissionDenied};
+        // Missing on the host, the command's error, RootDirectory=, logged.
+        for (missing, kind, chroot, logged) in [
+            (true, NotFound, false, false),
+            (true, NotFound, true, false),
+            // In a directory closed to the user.
+            (true, PermissionDenied, false, false),
+            (true, PermissionDenied, true, true),
+            (true, InvalidData, false, true),
+            (false, PermissionDenied, false, true),
+            // Hidden by the sandbox, or not in the root.
+            (false, NotFound, false, true),
+            (false, NotFound, true, true),
+        ] {
+            let vars = Err(io::Error::other("early"));
+            let msg = EarlyFile { vars, missing }.skipped("/x", &kind.into(), chroot);
+            assert_eq!(msg.is_some(), logged, "{missing} {kind:?} {chroot}");
+        }
+    }
+
+    /// A connection of an Accept=yes socket: the client is on 0 to 3, and
+    /// gets nothing of the line about a skipped file.
+    #[test]
+    fn a_skipped_file_is_logged_past_the_services_sockets() {
+        use std::io::Read;
+        let d = test_dir("env-socket");
+        fs::write(d.join("bad"), b"C=\xff\n").unwrap();
+        let mut r = runner(
+            &d,
+            &format!(
+                "[Service]\nEnvironmentFile=-{}\nStandardInput=socket\nStandardError=socket\n",
+                d.join("bad").display()
+            ),
+        )
+        .unwrap();
+        // Also for root: nothing for this machine's syslog.
+        r.is_root = false;
+        // The shell stays, so ls has no descriptor of its own in the list.
+        let script = "echo $LISTEN_FDS; ls /proc/$$/fd; :";
+        let cmd = ExecCommand {
+            path: "/bin/sh".into(),
+            argv: ["sh", "-c", script].map(String::from).to_vec(),
+            no_env_expand: true,
+            ..Default::default()
+        };
+        let (mut client, conn) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (mut stderr, w) = io::pipe().unwrap();
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: this process's own descriptors.
+            unsafe {
+                r.conn = Some(libc::fcntl(conn.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 200));
+                r.conn_main.set(true);
+                libc::dup2(w.as_raw_fd(), 2);
+                libc::close_range(3, 199, 0);
+                // What a line logged earlier leaves behind as root: glibc
+                // keeps its socket, here on fd 3.
+                libc::openlog(c"test".as_ptr(), libc::LOG_NDELAY, libc::LOG_DAEMON);
+                let (code, _) = r.exec_command(&cmd, &[]);
+                libc::_exit(code);
+            }
+        }
+        drop((conn, w));
+        let mut status = 0;
+        unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert_eq!(status, 0);
+        let (mut got, mut log) = (String::new(), String::new());
+        client.read_to_string(&mut got).unwrap();
+        stderr.read_to_string(&mut log).unwrap();
+        assert_eq!(got, "1\n0\n1\n2\n3\n");
+        let start = format!(
+            "uinitconverter[a.service]: EnvironmentFile=-{} skipped: ",
+            d.join("bad").display()
+        );
+        assert!(log.starts_with(&start) && log.lines().count() == 1, "{log}");
+        fs::remove_dir_all(&d).unwrap();
     }
 }

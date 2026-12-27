@@ -21,6 +21,9 @@ KERNEL=/boot/vmlinuz-$KVER
 [ -r "$KERNEL" ] || { echo "$KERNEL not readable" >&2; exit 1; }
 [ -x "$TOP/target/debug/initconvert-runner" ] || { echo "run cargo build first" >&2; exit 1; }
 rm -rf "$W"
+# Directories others can't write, as a distribution's: the runner reads an
+# EnvironmentFile= as root only there.
+umask 022
 R=$W/root
 mkdir -p "$R"/usr/bin "$R"/usr/lib64 "$R"/usr/lib/systemd/system
 # The host's /usr/sbin as it is (Fedora: a link to bin), so a program found
@@ -47,7 +50,7 @@ add() {
         done
     done
 }
-for p in bash sh cat sed grep awk cut seq readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod cp \
+for p in bash sh cat sed grep awk cut seq readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod chown cp ln \
     tail logger mountpoint rsyslogd earlyoom udevadm s6-svscan s6-supervise s6-svstat s6-svc \
     s6-notifyoncheck execlineb; do
     add "$(type -P "$p")"
@@ -113,6 +116,9 @@ map() { awk '{ printf "%s%s %s %s", s, $1, $2, $3; s = "," } END { print "" }' "
     if [ -w /proc/sys/kernel/core_pattern ]; then echo "sysctl rw"; else echo "sysctl ro"; fi
     if [ -w /sys/fs/cgroup/cgroup.procs ]; then echo "cgroup rw"; else echo "cgroup ro"; fi
     echo "cwd $(readlink /proc/self/cwd)"
+    echo "opt ${OPT-unset}"
+    # The path that the socket on fd 3 is bound to.
+    echo "fd3 $(awk -v i="$(readlink "/proc/$$/fd/3" | tr -dc 0-9)" '$7 == i { print $8 }' /proc/net/unix)"
 } >"$1.tmp"
 mv "$1.tmp" "$1"
 PROBE
@@ -142,6 +148,16 @@ ln -s /proc/sys/kernel "$R/var/lib/ro-link"
 pu_unit wd-chroot RootDirectory=/pu-root WorkingDirectory=-/missing
 pu_unit wd-own User=puser StateDirectory=wd StateDirectoryMode=0700 WorkingDirectory=/var/lib/wd
 pu_unit wd-closed User=puser WorkingDirectory=/closed/work
+pu_unit env-user User=puser EnvironmentFile=-/etc/env/root
+pu_unit env-chroot User=puser RootDirectory=/pu-root EnvironmentFile=-/etc/env/root
+pu_unit env-hidden EnvironmentFile=-/etc/env/root InaccessiblePaths=/etc/env/root
+pu_unit env-own User=puser EnvironmentFile=-/var/lib/env-own/file EnvironmentFile=-/var/lib/env-own/link
+pu_unit env-required User=puser EnvironmentFile=/var/lib/env-own/file
+pu_unit env-missing User=puser EnvironmentFile=-/closed/missing
+pu_unit env-pre User=puser EnvironmentFile=-/run/env-pre "ExecStartPre=+/bin/sh -c 'umask 077; echo OPT=pre >/run/env-pre'"
+# IPAddressDeny= makes the runner log a line before it sets up the socket.
+pu_unit env-socket User=puser EnvironmentFile=-/var/lib/env-own/file Sockets=env-socket.socket IPAddressDeny=nonsense
+printf '[Socket]\nListenDatagram=/run/env-socket\n' >"$R/usr/lib/systemd/system/env-socket.socket"
 # init-selinux, with stand-ins for what it loads and execs.
 ln -s ../libexec/uinitconverter/initconvert "$R/usr/sbin/init-selinux"
 printf '#!/bin/sh\nexit 0\n' >"$R/usr/sbin/load_policy"
@@ -426,6 +442,39 @@ mkdir /closed/work
 /usr/libexec/uinitconverter/initconvert-runner run -- wd-closed.service >/run/wd-closed.log 2>&1
 is "WorkingDirectory= closed to User=: 200/CHDIR" "$?" 200
 [ -e /run/pu/wd-closed ] && bad "WorkingDirectory= closed to User=: started" || ok "WorkingDirectory= closed to User=: not started"
+
+echo '--- EnvironmentFile='
+# Root's own file, which the service's user can't read, isn't in the
+# RootDirectory= or is covered by the sandbox.
+mkdir /etc/env
+(umask 077 && echo OPT=root >/etc/env/root)
+mount -t tmpfs none /pu-root/etc/env
+for u in env-user env-chroot env-hidden; do
+    pu_run run "$u"
+    is "EnvironmentFile= of root only ($u): read" "$(pu "$u" opt)" root
+done
+is "EnvironmentFile= with RootDirectory=: chrooted" "$(pu env-chroot chroot)" yes
+pu_run run env-pre
+is "EnvironmentFile= written by ExecStartPre=: read" "$(pu env-pre opt)" pre
+# In a directory of the service's user nothing is read as root.
+mkdir /var/lib/env-own
+(umask 077 && echo OPT=own >/var/lib/env-own/file)
+ln -s /etc/env/root /var/lib/env-own/link
+chown puser /var/lib/env-own
+skipped() { grep -c "^uinitconverter\[$1.service\]: EnvironmentFile=-/.* skipped: Permission denied" "/run/$1.log"; }
+pu_run run env-own
+is "EnvironmentFile= in the user's directory: not read as root" "$(pu env-own opt)" unset
+is "EnvironmentFile= in the user's directory: a line for each" "$(skipped env-own)" 2
+pu_run run env-missing
+is "EnvironmentFile= missing in a closed directory: no line" "$(skipped env-missing)" 0
+/usr/libexec/uinitconverter/initconvert-runner run -- env-required.service >/run/env-required.log 2>&1
+is "EnvironmentFile= required and closed to User=: 204/MEMORY" "$?" 204
+[ -e /run/pu/env-required ] && bad "EnvironmentFile= required and closed to User=: started" || ok "EnvironmentFile= required and closed to User=: not started"
+pu_run run env-socket
+grep -qv EnvironmentFile /run/env-socket.log && ok "EnvironmentFile= with a socket: logged before it" || bad "EnvironmentFile= with a socket: no earlier line: $(cat /run/env-socket.log)"
+is "EnvironmentFile= with a socket: a line" "$(skipped env-socket)" 1
+is "EnvironmentFile= with a socket: still on fd 3" "$(pu env-socket fd3)" /run/env-socket
+wait_for 'grep -qs "initconvert-runner: env-socket.service: EnvironmentFile=-" /var/log/messages' && ok "EnvironmentFile= with a socket: in syslog" || bad "EnvironmentFile= with a socket: not in syslog"
 umount -l /pu-root
 
 echo VM-DONE
