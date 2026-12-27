@@ -8,9 +8,18 @@ set -u
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 H=$TOP/tests/hardencompare.sh
-W=${1:-${TMPDIR:-/tmp}/uinitconverter-hardencompare-check}
-rm -rf "$W"
-mkdir -p "$W"
+# Programs in $W are run below, so it is always a new directory, never one
+# somebody else made first.
+if [ -n "${1:-}" ]; then
+    W=$1
+    rm -rf "$W" || exit 1
+    mkdir -p "$(dirname "$W")" || exit 1
+    mkdir -m 700 "$W" || exit 1
+else
+    mkdir -p "${TMPDIR:-/tmp}" || exit 1
+    W=$(mktemp -d "${TMPDIR:-/tmp}/uinitconverter-hardencompare-check.XXXXXX") || exit 1
+    trap 'rm -rf "$W"' EXIT
+fi
 pass=0 fail=0
 ok() { echo "PASS $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
