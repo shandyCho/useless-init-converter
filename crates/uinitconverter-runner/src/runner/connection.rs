@@ -266,6 +266,11 @@ pub fn connection_main(cfg: &Config, name: &str) -> i32 {
             return 1;
         }
     };
+    // Its server can still run from a version that opened such a socket.
+    if let Some(why) = acceptspec::refused(&sock) {
+        log(name, &why);
+        return 1;
+    }
     let sst = socket_state(cfg, &sock.id);
     let n = next_number(&sst);
     let tmpl = acceptspec::template(&sock);

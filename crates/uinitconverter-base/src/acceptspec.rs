@@ -3,7 +3,7 @@
 //! port (s6-tcpserverd, from s6-networking), with one instance of the
 //! socket's template service per connection (initconvert-runner `accept`
 //! and `connection`). The generator, the runner and the daemon share these
-//! rules and state names.
+//! rules and state names, and refused(), which is for every .socket unit.
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -82,8 +82,25 @@ pub fn listener(sock: &Unit) -> Option<Listener> {
     }
 }
 
+/// Why a .socket unit, with Accept=yes or no, must not be opened, or None: it
+/// limits who may reach its IP addresses and ports, and nothing here enforces
+/// that. On unix sockets, FIFOs and the like the settings have no effect.
+pub fn refused(sock: &Unit) -> Option<String> {
+    let key = ["IPAddressDeny", "IPAddressAllow"]
+        .into_iter()
+        .find(|k| !sock.get_all("Socket", k).is_empty())?;
+    ["ListenStream", "ListenDatagram", "ListenSequentialPacket"]
+        .iter()
+        .flat_map(|k| sock.get_all("Socket", k))
+        .any(|l| !["/", "@", "vsock"].iter().any(|p| l.starts_with(p)))
+        .then(|| format!("[Socket] {key}= can't be enforced on IP sockets: not opened"))
+}
+
 /// Why this socket can't be served, or None. `tmpl` is the loaded template.
 pub fn unsupported(sock: &Unit, tmpl: &Unit) -> Option<String> {
+    if let Some(why) = refused(sock) {
+        return Some(why);
+    }
     if listener(sock).is_none() {
         return Some(
             "Accept=yes: only one ListenStream= (a unix path or an IP port) is supported".into(),
@@ -232,6 +249,47 @@ mod tests {
             "[Service]\nType=oneshot\nExecStart=/bin/cat\n",
         );
         assert_eq!(unsupported(&ok, &oneshot), None);
+    }
+
+    /// Address lists on an IP address or a port: refused, by Accept=yes too.
+    /// Not when the socket has only unix sockets and the like, and not for a
+    /// list that an empty assignment (a drop-in's comes last) took back.
+    #[test]
+    fn address_lists_on_ip_sockets_are_refused() {
+        let why = |text: &str| refused(&unit("w.socket", &format!("[Socket]\n{text}")));
+        for listen in [
+            "ListenStream=80",
+            "ListenStream=192.0.2.1:80",
+            "ListenDatagram=[2001:db8::1]:80",
+            "ListenSequentialPacket=[::]:80",
+            "ListenStream=/run/w\nListenStream=80",
+        ] {
+            assert_eq!(why(listen), None, "{listen}");
+            for key in ["IPAddressDeny", "IPAddressAllow"] {
+                let w = why(&format!("{listen}\n{key}=192.0.2.0/24\n")).expect(listen);
+                assert!(w.contains(&format!("{key}= ")), "{w}");
+                assert_eq!(why(&format!("{listen}\n{key}=any\n{key}=\n")), None);
+                assert!(why(&format!("{listen}\n{key}=\n{key}=any\n")).is_some());
+            }
+        }
+        for listen in [
+            "ListenStream=/run/w",
+            "ListenDatagram=@w",
+            "ListenStream=vsock::80",
+            "ListenFIFO=/run/w",
+            "ListenNetlink=route 1",
+            "ListenStream=80\nListenStream=\nListenStream=/run/w",
+        ] {
+            assert_eq!(why(&format!("{listen}\nIPAddressDeny=any\n")), None);
+        }
+
+        let svc = unit("w@.service", "[Service]\nExecStart=/bin/cat\n");
+        let accept = |listen: &str| {
+            let text = format!("[Socket]\nAccept=yes\nIPAddressDeny=any\nListenStream={listen}\n");
+            unsupported(&unit("w.socket", &text), &svc)
+        };
+        assert!(accept("127.0.0.1:80").unwrap().contains("IPAddressDeny="));
+        assert_eq!(accept("/run/w"), None);
     }
 
     #[test]

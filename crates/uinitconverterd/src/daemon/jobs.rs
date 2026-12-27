@@ -132,7 +132,16 @@ impl Daemon {
         let follows_service = starts || jtype == "try-restart";
         if follows_service && self.kind_of(&id).is_none() && !self.cfg.is_excluded(&id) {
             if let Some(svc) = socket_service(&id, &unit) {
-                if starts {
+                let refused = crate::acceptspec::refused(&unit).filter(|_| starts);
+                if let Some(why) = refused {
+                    if jtype == "start" || !self.close_refused(&svc).await {
+                        return Err(err(
+                            E_LOAD_FAILED,
+                            format!("Unit {name} cannot be managed: {why}."),
+                        ));
+                    }
+                    eprintln!("initconvertd: {id}: {why}; restarting {svc}");
+                } else if starts {
                     // Sockets are bound by their service's runner: record
                     // this one so the runner binds it too, then start the
                     // service.
@@ -222,6 +231,20 @@ impl Daemon {
             }
         }
         Ok((id, unit))
+    }
+
+    /// A restart of a socket that must not be opened, and may be open from
+    /// before: the fd store lets go of its service's sockets, whatever comes
+    /// of the service's next start. True if a process has them too, so that
+    /// the service must be restarted: it is up, or waits for activity.
+    async fn close_refused(&self, svc: &str) -> bool {
+        let (id, unit) = self.load_unit(svc);
+        let store = self.cfg.run_dir.join("fdstore");
+        self.stored
+            .drop_keys(&store, &[&format!("{id}#sockets")])
+            .await;
+        let st = state::for_unit(&self.cfg.run_dir, &id);
+        st.has(keys::SOCKET_WAIT) || self.is_up(&id, &unit).await
     }
 
     /// A job and its side effects on other units (see relations.rs).
@@ -522,6 +545,16 @@ impl Daemon {
         self.mac_unit(c, msg, &id, access::job_access(jtype))
             .await?;
         self.require_unit(c, msg, &id, jtype).await?;
+        // A reload of its service doesn't close a socket that must not be
+        // opened.
+        let jtype = match jtype {
+            "reload-or-restart"
+                if crate::acceptspec::refused(&self.load_unit(name).1).is_some() =>
+            {
+                "restart"
+            }
+            t => t,
+        };
         let (id, unit) = self.check_job(name, jtype, true, true).await?;
         check_isolate(&unit, jtype, mode)?;
         self.apply_job_mode(&id, jtype, mode)?;

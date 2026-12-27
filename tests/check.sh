@@ -982,7 +982,65 @@ call Reload
 call RestartUnit ss dev.service replace
 expect_state dev.service failed/failed
 expect_eq "an interface that is not there: not started" "$(lines "$R/dev.out")" "2"
-expect_eq "and nothing listens" "$(dev_cli "$dev_b")" "ConnectionRefusedError: [Errno 111] Connection refused"
+refused="ConnectionRefusedError: [Errno 111] Connection refused"
+expect_eq "and nothing listens" "$(dev_cli "$dev_b")" "$refused"
+
+section "IPAddressDeny= of a socket unit"
+echo "BindToDevice=lo" >> "$W/units/dev-lo.socket"
+call Reload
+call RestartUnit ss dev.service replace
+expect_state dev.service active/running
+expect_eq "without it the port is open" "$(dev_cli "$dev_b")" "dev=lo"
+# From here on the unit denies an address that the kernel would still let in.
+mkdir -p "$W/units/dev-lo.socket.d"
+deny() { printf '[Socket]\nIPAddressDeny=any\n' > "$W/units/dev-lo.socket.d/deny.conf"; call Reload; }
+# Taken back: the service runs, with the port open.
+undeny() {
+    rm "$W/units/dev-lo.socket.d/deny.conf"
+    call Reload
+    call StartUnit ss dev.service replace
+    expect_state dev.service active/running
+}
+# end_dev STATUS STATE: the service exits, and the fd store has its sockets.
+end_dev() {
+    echo "$1" > "$R/dev.out.exit"
+    dev_cli "$dev_b" >/dev/null
+    expect_state dev.service "$2"
+    rm "$R/dev.out.exit"
+}
+# refuses METHOD WHAT
+refuses() {
+    call "$1" ss dev-lo.socket replace >/dev/null && bad "$2: accepted" || ok "$2: refused"
+    grep -q 'IPAddressDeny= can.t be enforced' "$W/last-error" && ok "the error names the setting" || bad "error: $(cat "$W/last-error")"
+}
+deny
+call RestartUnit ss dev-lo.socket replace
+expect_state dev.service failed/failed
+expect_eq "its service isn't started without it" "$(lines "$R/dev.out")" "3"
+expect_eq "nor is the port open" "$(dev_cli "$dev_b")" "$refused"
+refuses StartUnit "starting the socket"
+refuses RestartUnit "restarting it with nothing open"
+[ -e "$R/run/sockets/dev-lo.socket" ] && bad "dev-lo.socket is marked as requested" || ok "it isn't marked as requested"
+# Open from before the setting: a restart of the socket closes it, also when
+# the service could reload instead, waits for activity or has failed.
+echo "ExecReload=/bin/true" >> "$W/units/dev.service"
+undeny
+deny
+call ReloadOrRestartUnit ss dev-lo.socket replace
+expect_state dev.service failed/failed
+expect_eq "reload-or-restart of the socket closes the port" "$(dev_cli "$dev_b")" "$refused"
+undeny
+end_dev 0 inactive/dead
+deny
+call RestartUnit ss dev-lo.socket replace
+expect_state dev.service failed/failed
+expect_eq "a restart does, when the service waits for activity" "$(dev_cli "$dev_b")" "$refused"
+undeny
+end_dev 1 failed/failed
+deny
+refuses RestartUnit "restarting it when only the fd store has it"
+expect_eq "but that closes the port" "$(dev_cli "$dev_b")" "$refused"
+undeny
 call StopUnit ss dev.service replace
 
 section "transient scope"
@@ -1748,6 +1806,25 @@ else
         && ok "TCP Accept=yes socket skipped without s6-tcpserverd" || bad "tcpacc.socket in plan: $(grep tcpacc "$W/accept-plan.out")"
     echo "SKIP TCP Accept=yes connections (no s6-tcpserverd; SANDBOX_S6NET_BIN=DIR provides one)"
 fi
+# IPAddressDeny= on the TCP socket: skipped, and the runner refuses it too.
+# Stopped first: a reload that would stop a running service isn't applied live.
+call StopUnit ss tcpacc.socket replace >/dev/null
+mkdir -p "$W/units/tcpacc.socket.d"
+printf '[Socket]\nIPAddressDeny=any\n' > "$W/units/tcpacc.socket.d/deny.conf"
+call Reload
+BIN=$(dirname "$0")/../target/debug
+"$BIN/initconvert-gen" --config "$W/uinitconverter.conf" plan 2>&1 | grep tcpacc.socket | grep -q 'IPAddressDeny= can.t be enforced' \
+    && ok "TCP Accept=yes socket with IPAddressDeny= skipped" || bad "tcpacc.socket is not skipped for IPAddressDeny="
+call StartUnit ss tcpacc.socket replace >/dev/null && bad "tcpacc.socket was started" || ok "starting it is refused"
+grep -q 'IPAddressDeny= can.t be enforced' "$W/last-error" && ok "the error names the setting" || bad "error: $(cat "$W/last-error")"
+for c in accept connection; do
+    # `accept` waits after a failure, as badacc.socket's.
+    timeout 2 "$BIN/initconvert-runner" $c --config "$W/uinitconverter.conf" -- tcpacc.socket </dev/null 2>&1 \
+        | grep -q 'IPAddressDeny= can.t be enforced' && ok "the runner's $c refuses it" || bad "the runner's $c doesn't refuse tcpacc.socket"
+done
+expect_eq "its port is closed" "$(tcp_cli 127.0.0.1 "$(cat "$W/tcp.port")" | tail -n 1)" "ConnectionRefusedError: [Errno 111] Connection refused"
+rm "$W/units/tcpacc.socket.d/deny.conf"
+call Reload
 if [ -n "$SR" ]; then
     st=$(SYSTEMCTL=$(dirname "$SR")/systemctl "$(dirname "$0")/systemctl.sh" status echo.socket 2>&1)
     echo "$st" | grep -q "Listen: $R/echo.sock (Stream)" && echo "$st" | grep -q "Accepted: 5; Connected: 0" \

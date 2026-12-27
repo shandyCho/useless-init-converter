@@ -1181,6 +1181,9 @@ while True:
         dev = s.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16)
         with s.accept()[0] as c:
             c.sendall(b"dev=" + dev.rstrip(b"\0"))
+        # tests/check.sh has it end after a client, with this status.
+        if os.path.exists(sys.argv[1] + ".exit"):
+            sys.exit(int(open(sys.argv[1] + ".exit").read()))
 PYT
 cat > "$U/dev.socket" <<EOF
 [Install]

@@ -88,26 +88,32 @@ impl Runner {
 
     /// The sockets the fd store holds for the service. With BindToDevice=
     /// they are dropped, for bind_sockets() to bind them anew, when they are
-    /// not the ones the socket units describe by now.
+    /// not the ones the socket units describe by now. Err, and dropped too,
+    /// when one of the units must not be opened.
     fn held_sockets(&self, socks: &[Unit]) -> Result<Vec<(String, std::os::fd::OwnedFd)>, String> {
         let store = self.cfg.run_dir.join("fdstore");
         let key = format!("{}#sockets", self.unit.id);
         let until = self.deadline.get();
         let held = crate::fdstore::get_until(&store, &key, until)?;
-        if socket::held_on_devices(socks, &held) {
-            return Ok(held);
+        let refused = socks
+            .iter()
+            .find_map(|s| Some(format!("{}: {}", s.id, crate::acceptspec::refused(s)?)));
+        if refused.is_none() {
+            if socket::held_on_devices(socks, &held) {
+                return Ok(held);
+            }
+            log(
+                self.id(),
+                "BindToDevice=: the held sockets are from other settings, binding them anew",
+            );
         }
-        log(
-            self.id(),
-            "BindToDevice=: the held sockets are from other settings, binding them anew",
-        );
         crate::fdstore::del_until(&store, &key, None, until);
         if self.is_late() {
             // Not for the next run either.
             let _ = crate::fdstore::owe_del(&store, &key);
             return Err("the fd store does not answer".into());
         }
-        Ok(Vec::new())
+        refused.map_or(Ok(Vec::new()), Err)
     }
 
     /// The first start of an on-demand service: listen on its sockets
@@ -331,6 +337,50 @@ mod tests {
         r.deadline.set(None);
         assert_eq!(r.hold_sockets(&socks), Ok(true));
         assert_eq!(crate::fdstore::get(&store, "a.service#sockets").len(), 1);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// A socket unit with address lists on an IP socket: its service doesn't
+    /// start, on demand or not, and a socket held from before the setting is
+    /// closed. Loopback and port 0, should one be opened after all.
+    #[test]
+    fn a_service_does_not_start_with_a_refused_socket() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-runner-rs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let units = tmp.join("units");
+        fs::create_dir_all(units.join("w.socket.d")).unwrap();
+        let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        write(
+            "w.service",
+            "[Unit]\nRequires=w.socket\n[Service]\nExecStart=/bin/true\n",
+        );
+        write("w.socket", "[Socket]\nListenStream=127.0.0.1:0\n");
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units.clone()];
+        cfg.run_dir = tmp.join("run");
+        cfg.live_dir = tmp.join("live");
+        cfg.state_dir = tmp.join("state");
+        let store = cfg.run_dir.join("fdstore");
+        crate::fdstore::Store::default()
+            .serve_in_turn(&store, |_| 0)
+            .unwrap();
+        let held = || crate::fdstore::get(&store, "w.service#sockets").len();
+        let mut r = Runner::new(cfg, "w.service", true).unwrap();
+        assert_eq!(r.hold_sockets(&r.socket_units()), Ok(true));
+        assert_eq!(held(), 1);
+
+        write("w.socket.d/x.conf", "[Socket]\nIPAddressDeny=any\n");
+        let why = "w.socket: [Socket] IPAddressDeny= can't be enforced on IP sockets: not opened";
+        assert_eq!(r.setup_listen_fds().unwrap_err(), why);
+        assert_eq!(held(), 0);
+        // Nothing is held now, and nothing is bound anew.
+        assert_eq!(r.hold_sockets(&r.socket_units()), Err(why.into()));
+        assert_eq!(held(), 0);
+
+        // Taken back: opened again.
+        write("w.socket.d/y.conf", "[Socket]\nIPAddressDeny=\n");
+        assert_eq!(r.hold_sockets(&r.socket_units()), Ok(true));
         let _ = fs::remove_dir_all(&tmp);
     }
 }

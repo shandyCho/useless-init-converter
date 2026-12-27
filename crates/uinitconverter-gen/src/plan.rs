@@ -333,7 +333,9 @@ pub fn plan(cfg: &Config) -> Plan {
                     loaded.insert(unit.id.clone(), unit);
                     continue;
                 }
-                if svc.contains("@.") {
+                if let Some(why) = acceptspec::refused(&unit) {
+                    plan.skipped.insert(name, why);
+                } else if svc.contains("@.") {
                     plan.skipped
                         .insert(name, "socket's service is a template (Accept=no)".into());
                 } else {

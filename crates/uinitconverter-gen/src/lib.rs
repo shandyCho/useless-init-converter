@@ -263,7 +263,8 @@ mod tests {
     }
 
     /// The report lists what the runner ignores of an Accept=no socket with
-    /// the service that gets it.
+    /// the service that gets it. Address lists on a port aren't ignored: that
+    /// socket is skipped, and with it only what is started for the socket.
     #[test]
     fn ignored_settings_of_sockets_are_reported() {
         let tmp =
@@ -277,15 +278,55 @@ mod tests {
             "[Socket]\nListenStream=80\nListenDatagram=80\nBindToDevice=wg0\nFileDescriptorName=w\nIPAddressDeny=any\n",
         );
         write(
-            "web.service",
-            "[Unit]\nRequires=web.socket\n[Service]\nExecStart=/bin/true\n",
+            "local.socket",
+            "[Socket]\nListenStream=/run/l\nIPAddressDeny=any\n",
+        );
+        // The setting only in a drop-in; and one that takes it back.
+        write("drop.socket", "[Socket]\nListenStream=[::1]:80\n");
+        write(
+            "back.socket",
+            "[Socket]\nListenStream=80\nIPAddressDeny=any\n",
+        );
+        write(
+            "acc.socket",
+            "[Socket]\nAccept=yes\nListenStream=80\nIPAddressAllow=::1\n",
+        );
+        write("acc@.service", "[Service]\nExecStart=/bin/cat\n");
+        for (n, conf) in [("drop", "IPAddressDeny=any"), ("back", "IPAddressDeny=")] {
+            let d = format!("{n}.socket.d");
+            fs::create_dir(units.join(&d)).unwrap();
+            write(&format!("{d}/x.conf"), &format!("[Socket]\n{conf}\n"));
+        }
+        for n in ["web", "local", "drop", "back"] {
+            write(
+                &format!("{n}.service"),
+                &format!("[Unit]\nRequires={n}.socket\n[Service]\nExecStart=/bin/true\n"),
+            );
+        }
+        write(
+            "sockets.target",
+            "[Unit]\nWants=web.socket local.socket drop.socket back.socket acc.socket\n",
         );
         let mut cfg = Config::defaults();
         cfg.unit_path = vec![units];
-        assert_eq!(
-            plan(&cfg).units["web.service"].warnings,
-            ["web.socket: [Socket] IPAddressDeny= is ignored"]
+        let p = plan(&cfg);
+        for (n, key) in [("web", "Deny"), ("drop", "Deny"), ("acc", "Allow")] {
+            assert_eq!(
+                p.skipped[&format!("{n}.socket")],
+                format!("[Socket] IPAddress{key}= can't be enforced on IP sockets: not opened")
+            );
+        }
+        let ignored = |n: &str| p.units[&format!("{n}.service")].warnings.clone();
+        assert_eq!(ignored("web"), [""; 0]);
+        let w = "local.socket: [Socket] IPAddressDeny= is ignored";
+        assert_eq!(ignored("local"), [w]);
+        let started = &p.units["sockets.target"].deps;
+        assert!(
+            started.iter().eq(["back.service", "local.service"]),
+            "{started:?}"
         );
+        // The runner refuses it too, from the database's copy.
+        assert!(p.loaded.contains_key("web.socket"));
         let _ = fs::remove_dir_all(&tmp);
     }
 
