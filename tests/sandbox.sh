@@ -1048,6 +1048,13 @@ Type=notify
 NotifyAccess=all
 ExecStart=/bin/sh -c 'systemd-notify --ready; while [ ! -e $R/nstop.go ]; do sleep 0.2; done; systemd-notify STOPPING=1; exec sleep 1000'
 EOF
+# As chronyd: it sends STOPPING=1 whenever it is stopped, and is gone at once.
+cat > "$U/nrestart.service" <<EOF
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/bin/sh -c 'trap "systemd-notify STOPPING=1; exit 0" TERM; systemd-notify --ready; while :; do sleep 0.1; done'
+EOF
 # The default NotifyAccess=main: a worker's STOPPING=1 is refused.
 cat > "$U/nworker.service" <<EOF
 [Service]

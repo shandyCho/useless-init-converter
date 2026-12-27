@@ -1747,6 +1747,17 @@ tries=50
 while [ $tries -gt 0 ] && [ "$(state nbound.service)" != inactive/dead ]; do tries=$((tries - 1)); sleep 0.2; done
 expect_state nstop.service inactive/dead
 expect_state nbound.service inactive/dead
+# The daemon sees it within about a second, when a restart is long over: it is
+# the old run's, and the new one stays.
+call StartUnit ss nrestart.service replace
+expect_state nrestart.service active/running
+for i in 1 2 3 4; do
+    call RestartUnit ss nrestart.service replace
+    sleep 2.5
+    expect_state nrestart.service active/running
+done
+call StopUnit ss nrestart.service replace
+expect_state nrestart.service inactive/dead
 call StartUnit ss nworker.service replace
 expect_state nworker.service active/running
 touch "$R/nworker.go"

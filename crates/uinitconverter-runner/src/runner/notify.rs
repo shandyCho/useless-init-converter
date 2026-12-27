@@ -182,6 +182,7 @@ impl NotifyHelper {
         let (fd, notify, main_pid, unit_uid) = (self.fd, self.notify, self.main_pid, self.unit_uid);
         let (store, unit_id, fdstore_max) = (&self.store, &self.unit_id, self.fdstore_max);
         let st = UnitState::new(self.st_dir.clone());
+        let invocation = st.get(keys::INVOCATION).unwrap_or_default();
         // Present only with a helper that counts reloads, so cmd_reload
         // doesn't wait on a service started by an older binary.
         if self.notify_reload {
@@ -275,7 +276,7 @@ impl NotifyHelper {
                         // The daemon sees the state change and stops the
                         // unit; BindsTo=/PartOf= units follow (gnome-session
                         // monitor's logout).
-                        st.set(keys::STOPPING, "1");
+                        st.set(keys::STOPPING, &invocation);
                     } else if let Some(s) = line.strip_prefix("STATUS=") {
                         st.set(keys::STATUS_TEXT, s);
                     } else if let (Some(n), false) =

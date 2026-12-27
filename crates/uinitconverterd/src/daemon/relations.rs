@@ -12,6 +12,7 @@ use zbus::zvariant::Value;
 
 use super::Daemon;
 use crate::loader::Unit;
+use crate::state::keys;
 
 /// Relations whose reverse is also read from `.wants`/`.requires` dirs.
 fn dir_kind(key: &str) -> Option<&'static str> {
@@ -296,13 +297,19 @@ impl Daemon {
             if !unit.is_loaded() || self.dynamic_kind(&id).is_some() {
                 continue; // watch_dynamic reports those
             }
-            if crate::state::for_unit(&self.cfg.run_dir, &id).take(crate::state::keys::STOPPING)
-                && self.is_up(&id, &unit).await
-            {
-                eprintln!("initconvertd: {id} sent STOPPING=1, stopping it");
+            let state = crate::state::for_unit(&self.cfg.run_dir, &id);
+            let stopping = state.get(keys::STOPPING);
+            state.clear(keys::STOPPING);
+            if let (Some(run), true) = (stopping, self.is_up(&id, &unit).await) {
                 let lock = self.unit_lock(&id);
                 let _guard = lock.lock().await;
-                Box::pin(self.run_job(&id, &unit, "stop", "replace")).await;
+                // chronyd sends it whenever it is stopped, also by a restart:
+                // by now another run can be up.
+                let same = state.get(keys::INVOCATION).unwrap_or_default() == run;
+                if same && self.is_up(&id, &unit).await {
+                    eprintln!("initconvertd: {id} sent STOPPING=1, stopping it");
+                    Box::pin(self.run_job(&id, &unit, "stop", "replace")).await;
+                }
                 active = self.active_atoms().await;
             }
             let st = self.shown_status(&id, &active, &unit).await;
