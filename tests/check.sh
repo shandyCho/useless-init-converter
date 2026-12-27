@@ -411,6 +411,38 @@ $B call $MGR AttachProcessesToUnit ssau hello.service ../../x 1 $sp 2>&1 | grep 
     && ok "AttachProcessesToUnit refuses a subcgroup with .." || bad "AttachProcessesToUnit accepted a subcgroup with .."
 kill $sp 2>/dev/null
 
+section "list methods"
+# They take up to 4096 entries (LIST_MAX in daemon/manager.rs).
+some() { seq -f 'list@%g.service' "$1"; }
+# The names in a reply, one per line, and what is refused.
+listed() { $B --json=short call $MGR "$@" | python3 -c 'import json, sys
+for u in json.load(sys.stdin)["data"][0]: print(u[0].split("/")[-1])' 2>&1; }
+over() { $B call $MGR "$@" 2>&1 | grep -q "has more than\|have more than"; }
+for n in 300 4096; do
+    { echo once.service; some $((n - 2)); echo hello.service; } > "$W/list"
+    # shellcheck disable=SC2046
+    listed ListUnitsByNames as "$n" $(cat "$W/list") | cmp -s - "$W/list" \
+        && ok "ListUnitsByNames: $n names, in their order" || bad "ListUnitsByNames of $n names"
+done
+expect_eq "a name given twice is listed once" \
+    "$(listed ListUnitsByNames as 4 hello.service once.service hello.service hello.service | tr '\n' ' ')" "hello.service once.service "
+expect_eq "a name that is too long is skipped" "$(listed ListUnitsByNames as 2 "$long$long" hello.service)" "hello.service"
+# shellcheck disable=SC2046
+{
+    over ListUnitsByNames as 4097 $(some 4097) && ok "4097 names are refused" || bad "4097 names accepted"
+    listed ListUnitsFiltered as 4096 $(some 4095) active > "$W/list"
+    grep -qx hello.service "$W/list" && ! grep -qx bad.service "$W/list" \
+        && ok "ListUnitsFiltered: 4096 states" || bad "ListUnitsFiltered of 4096 states: $(tr '\n' ' ' <"$W/list")"
+    over ListUnitsFiltered as 4097 $(some 4097) && ok "4097 states are refused" || bad "4097 states accepted"
+    for m in ListUnitsByPatterns ListUnitFilesByPatterns; do
+        expect_eq "$m: 4096 patterns" "$(listed $m asas 0 4096 $(some 4095) 'hell[o].*')" "hello.service"
+        over $m asas 0 4097 $(some 4097) && ok "$m: 4097 patterns are refused" || bad "$m: 4097 patterns accepted"
+        over $m asas 4097 $(some 4097) 0 && ok "$m: 4097 states are refused" || bad "$m: 4097 states accepted"
+        over $m asas 0 1 "*$long" && ok "$m: a pattern of $((${#long} + 1)) bytes is refused" || bad "$m: long pattern accepted"
+        over $m asas 0 1366 $(some 1366 | sed 's/.*/*[,/') && ok "$m: too much after [ is refused" || bad "$m: long [ patterns accepted"
+    done
+}
+
 section "unit files"
 out=$($B call $MGR EnableUnitFiles asbb 1 forking.service false false)
 expect_eq "enable without [Install]" "$out" "ba(sss) false 0"

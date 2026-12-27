@@ -50,11 +50,11 @@ impl AttachTurns {
     }
 }
 
-/// Each PID once, in the order given.
-pub(super) fn distinct(mut pids: Vec<u32>) -> Vec<u32> {
+/// Each PID (or name) once, in the order given.
+pub(super) fn distinct<T: Clone + Eq + std::hash::Hash>(mut list: Vec<T>) -> Vec<T> {
     let mut seen = std::collections::HashSet::new();
-    pids.retain(|p| seen.insert(*p));
-    pids
+    list.retain(|e| seen.insert(e.clone()));
+    list
 }
 
 /// Move the processes into the cgroup `dir`, made if missing.

@@ -75,7 +75,7 @@ pub struct UnitName<'a> {
 }
 
 /// The longest unit name (systemd's UNIT_NAME_MAX, without its NUL).
-const NAME_MAX: usize = 255;
+pub const NAME_MAX: usize = 255;
 
 /// None for what systemd's unit_name_is_valid() refuses: longer than
 /// NAME_MAX, or with anything but ASCII letters, digits and `:-_.\@`.

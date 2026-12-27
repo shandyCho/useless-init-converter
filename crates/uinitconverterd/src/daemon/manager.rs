@@ -1,6 +1,7 @@
 //! org.freedesktop.systemd1.Manager methods.
 
 use super::*;
+use crate::loader::NAME_MAX;
 
 pub(super) type UnitEntry = (
     String,
@@ -24,6 +25,55 @@ pub(super) fn changes(c: Vec<install::Change>) -> Changes {
 pub(super) const FLAG_RUNTIME: u64 = 1;
 
 pub(super) const FLAG_FORCE: u64 = 2;
+
+/// The longest list of names, patterns or states a list method takes, its
+/// entries as long as a unit's name can be: any user may send one, and each
+/// name is a unit to load, each pattern one to try on every unit.
+const LIST_MAX: usize = UNIT_CACHE_MAX;
+
+/// The body of a call with two such lists (an entry has its length before
+/// it and a NUL after it).
+const LISTS_BODY_MAX: usize = 2 * (4 + LIST_MAX * (4 + NAME_MAX + 1));
+
+/// All entries with a `[` together: fnmatch() reads what follows it again
+/// at each position of a name, which makes them by far the slowest.
+const BRACKETS_MAX: usize = 4096;
+
+/// Units loaded, and names matched, before other calls have their turn: a
+/// few ms, some 20 ms at worst.
+const LOAD_BATCH: usize = 64;
+const MATCH_BATCH: usize = 16;
+
+fn check_list(list: &[String]) -> R<()> {
+    let brackets = list.iter().filter(|e| e.contains('['));
+    let msg = if list.len() > LIST_MAX {
+        format!("The list has more than {LIST_MAX} entries")
+    } else if list.iter().any(|e| e.len() > NAME_MAX) {
+        format!("An entry of the list has more than {NAME_MAX} bytes")
+    } else if brackets.map(String::len).sum::<usize>() > BRACKETS_MAX {
+        format!("The patterns with [ have more than {BRACKETS_MAX} bytes")
+    } else {
+        return Ok(());
+    };
+    Err(err(E_LIMITS, msg))
+}
+
+/// The `items` whose name one of the patterns matches; all without patterns.
+async fn matching<T>(patterns: &[String], items: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
+    if patterns.is_empty() {
+        return items;
+    }
+    let mut out = Vec::new();
+    for (i, item) in items.into_iter().enumerate() {
+        if i % MATCH_BATCH == MATCH_BATCH - 1 {
+            tokio::task::yield_now().await;
+        }
+        if patterns.iter().any(|p| util::fnmatch(p, name(&item))) {
+            out.push(item);
+        }
+    }
+    out
+}
 
 /// systemd's env_assignment_is_valid(): the assignments go to a file, one
 /// per line.
@@ -73,35 +123,53 @@ impl Daemon {
         )
     }
 
+    /// The arguments of a list method. One that is too long isn't even read,
+    /// which takes its time too.
+    fn list_args<T>(msg: &Message) -> R<T>
+    where
+        T: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
+    {
+        let len = msg.body().len();
+        if len > LISTS_BODY_MAX {
+            let msg = format!("The call has {len} bytes, more than {LISTS_BODY_MAX}");
+            return Err(err(E_LIMITS, msg));
+        }
+        Self::args(msg)
+    }
+
+    /// ListUnits*: the units (those of `names`, or all) that match, also those
+    /// the caller may not see: visible_units() is for the methods to call.
     pub(super) async fn list_units(
         &self,
         states: &[String],
         patterns: &[String],
-        names: Option<&[String]>,
-    ) -> Vec<UnitEntry> {
+        names: Option<Vec<String>>,
+    ) -> R<Vec<UnitEntry>> {
+        check_list(states)?;
+        check_list(patterns)?;
+        if let Some(n) = &names {
+            check_list(n)?;
+        }
         let active = self.active_atoms().await;
-        let ids: Vec<String> = match names {
-            Some(n) => n.to_vec(),
-            None => self.known_units(),
-        };
-        let selected: Vec<(String, Unit)> = ids
-            .into_iter()
-            .filter(|n| patterns.is_empty() || patterns.iter().any(|p| util::fnmatch(p, n)))
-            .map(|n| self.load_unit(&n))
-            .collect();
-        // Status queries spawn s6-svstat: run them concurrently.
-        let entries = futures_util::future::join_all(
-            selected
-                .iter()
-                .map(|(id, unit)| self.unit_entry(id, unit, &active)),
-        )
-        .await;
-        entries
-            .into_iter()
-            .filter(|e| {
+        let ids = names.map_or_else(|| self.known_units(), scopes::distinct);
+        let ids = matching(patterns, ids, |n| n).await;
+        let mut out = Vec::new();
+        for batch in ids.chunks(LOAD_BATCH) {
+            let selected: Vec<(String, Unit)> = batch.iter().map(|n| self.load_unit(n)).collect();
+            // Status queries spawn s6-svstat: run them concurrently.
+            let mut entries = futures_util::future::join_all(
+                selected
+                    .iter()
+                    .map(|(id, unit)| self.unit_entry(id, unit, &active)),
+            )
+            .await;
+            entries.retain(|e| {
                 states.is_empty() || states.iter().any(|s| *s == e.2 || *s == e.3 || *s == e.4)
-            })
-            .collect()
+            });
+            out.extend(entries);
+            tokio::task::yield_now().await;
+        }
+        Ok(out)
     }
 
     pub(super) async fn count_failed(&self) -> u32 {
@@ -347,30 +415,29 @@ impl Daemon {
                 self.reply(c, msg, &(jobs,)).await
             }
             "ListUnits" => {
-                let v = self
-                    .visible_units(c, msg, self.list_units(&[], &[], None).await)
-                    .await;
+                let v = self.list_units(&[], &[], None).await?;
+                let v = self.visible_units(c, msg, v).await;
                 self.reply(c, msg, &(v,)).await
             }
             "ListUnitsFiltered" => {
-                let (states,): (Vec<String>,) = Self::args(msg)?;
-                let v = self
-                    .visible_units(c, msg, self.list_units(&states, &[], None).await)
-                    .await;
+                let (states,): (Vec<String>,) = Self::list_args(msg)?;
+                let v = self.list_units(&states, &[], None).await?;
+                let v = self.visible_units(c, msg, v).await;
                 self.reply(c, msg, &(v,)).await
             }
             "ListUnitsByPatterns" => {
-                let (states, patterns): (Vec<String>, Vec<String>) = Self::args(msg)?;
-                let v = self
-                    .visible_units(c, msg, self.list_units(&states, &patterns, None).await)
-                    .await;
+                let (states, patterns): (Vec<String>, Vec<String>) = Self::list_args(msg)?;
+                let v = self.list_units(&states, &patterns, None).await?;
+                let v = self.visible_units(c, msg, v).await;
                 self.reply(c, msg, &(v,)).await
             }
             "ListUnitsByNames" => {
-                let (mut names,): (Vec<String>,) = Self::args(msg)?;
+                let (mut names,): (Vec<String>,) = Self::list_args(msg)?;
                 // systemd skips names that aren't unit names.
                 names.retain(|n| crate::loader::parse_name(n).is_some());
-                let v = self.list_units(&[], &[], Some(&names)).await;
+                // As in systemd, only this list method doesn't check whether
+                // the caller may see the units (no visible_units()).
+                let v = self.list_units(&[], &[], Some(names)).await?;
                 self.reply(c, msg, &(v,)).await
             }
             "Subscribe" | "Unsubscribe" => {
@@ -442,17 +509,12 @@ impl Daemon {
             }
             "ListUnitFilesByPatterns" => {
                 self.mac_check(c, msg, None, "status").await?;
-                let (states, patterns): (Vec<String>, Vec<String>) = Self::args(msg)?;
-                let v: Vec<(String, String)> = self
-                    .list_unit_files()
-                    .into_iter()
-                    .filter(|(p, s)| {
-                        let n = p.rsplit('/').next().unwrap_or(p);
-                        (states.is_empty() || states.contains(s))
-                            && (patterns.is_empty()
-                                || patterns.iter().any(|pat| util::fnmatch(pat, n)))
-                    })
-                    .collect();
+                let (states, patterns): (Vec<String>, Vec<String>) = Self::list_args(msg)?;
+                check_list(&states)?;
+                check_list(&patterns)?;
+                let mut v = self.list_unit_files();
+                v.retain(|(_, s)| states.is_empty() || states.contains(s));
+                let v = matching(&patterns, v, |(p, _)| p.rsplit('/').next().unwrap_or(p)).await;
                 self.reply(c, msg, &(v,)).await
             }
             "GetUnitFileState" => {
@@ -595,6 +657,68 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn names(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("a-unit-{i}.service")).collect()
+    }
+
+    fn refused<T>(r: R<T>) -> bool {
+        r.is_err_and(|e| e.name == E_LIMITS)
+    }
+
+    #[test]
+    fn lists_have_limits() {
+        assert!(check_list(&[]).is_ok());
+        assert!(check_list(&names(LIST_MAX)).is_ok());
+        assert!(refused(check_list(&names(LIST_MAX + 1))));
+        assert!(check_list(&["x".repeat(NAME_MAX)]).is_ok());
+        assert!(refused(check_list(&["x".repeat(NAME_MAX + 1)])));
+        // All with a [ together, whatever the others have.
+        let mut patterns = names(LIST_MAX - 64);
+        patterns.extend(vec![format!("*[{}", ",".repeat(62)); 64]);
+        assert!(check_list(&patterns).is_ok());
+        patterns[0] = "[".into();
+        assert!(refused(check_list(&patterns)));
+    }
+
+    #[test]
+    fn a_too_long_call_isnt_read() {
+        let read = |lists: (Vec<String>, Vec<String>)| {
+            let call = Message::method_call("/", "ListUnitsByPatterns").unwrap();
+            Daemon::list_args::<(Vec<String>, Vec<String>)>(&call.build(&lists).unwrap())
+        };
+        // The longest lists that check_list() lets pass.
+        let longest = || vec!["x".repeat(NAME_MAX); LIST_MAX];
+        assert!(read((longest(), longest())).is_ok_and(|l| l == (longest(), longest())));
+        assert!(refused(read((longest(), vec![String::new(); 1_000_000]))));
+    }
+
+    #[test]
+    fn a_name_is_looked_up_once() {
+        let mut twice = names(3);
+        twice.extend(names(4));
+        assert_eq!(scopes::distinct(twice), names(4));
+    }
+
+    #[tokio::test]
+    async fn matching_keeps_the_order_and_gives_others_a_turn() {
+        let units = names(700);
+        let all = matching(&[], units.clone(), |n| n).await;
+        assert_eq!(all, units);
+        let patterns = ["*-9?.service".to_string(), "a-unit-7.*".to_string()];
+        let mut found = vec!["a-unit-7.service".to_string()];
+        found.extend((90..100).map(|i| format!("a-unit-{i}.service")));
+        assert_eq!(matching(&patterns, units.clone(), |n| n).await, found);
+        // As many patterns as may be, on this test's only thread.
+        let long = tokio::spawn(async move { matching(&names(LIST_MAX), units, |n| n).await });
+        for _ in 0..700 / MATCH_BATCH {
+            tokio::task::yield_now().await;
+            assert!(!long.is_finished());
+        }
+        assert_eq!(long.await.unwrap(), names(700));
+    }
+
     #[test]
     fn environment_assignments() {
         for ok in ["A=1", "_x=", "LANG=ko_KR.UTF-8", "A=b=c", "A=two\nlines"] {
