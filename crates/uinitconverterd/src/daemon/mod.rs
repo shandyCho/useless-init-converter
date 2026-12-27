@@ -135,6 +135,8 @@ pub struct Daemon {
     pub markers: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// Jobs on the same unit run one after another.
     unit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// AttachProcessesToUnit calls of the same user run one after another.
+    attach_turns: scopes::AttachTurns,
     /// Parsed unit files (cleared by Reload and unit file operations).
     /// Loaded units (snapshot.rs: the live database's, those written for
     /// units started outside it, else read from disk), until a reload.
@@ -640,6 +642,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         dynamic: Mutex::new(BTreeMap::new()),
         markers: Mutex::new(BTreeMap::new()),
         unit_locks: Mutex::new(HashMap::new()),
+        attach_turns: scopes::AttachTurns::default(),
         unit_cache: Mutex::new(HashMap::new()),
         file_state_cache: Mutex::new(HashMap::new()),
         file_state_set_stamp: Mutex::new(Vec::new()),
@@ -871,6 +874,37 @@ mod tests {
         for bad in ["..", "../x", "a/../../b", "a/./b", "a//b", "/.", "x/.."] {
             assert_eq!(subcgroup(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn attached_pids_are_few_and_distinct() {
+        assert_eq!(distinct(vec![7, 3, 7, 7, 3, 9]), [7, 3, 9]);
+        assert_eq!(distinct(vec![7; 100_000]), [7]);
+        let body_len = |name: &str, sub: &str, pids: Vec<u32>| {
+            Message::method_call("/", "AttachProcessesToUnit")
+                .unwrap()
+                .build(&(name, sub, pids))
+                .unwrap()
+                .body()
+                .len()
+        };
+        let app = "/app.slice/app-flatpak-org.example.App-1234.scope";
+        assert!(body_len("user@1000.service", app, vec![1234]) <= ATTACH_BODY_MAX);
+        let (name, sub) = ("u".repeat(255), "s".repeat(4095));
+        assert!(body_len(&name, &sub, vec![1234; 3000]) <= ATTACH_BODY_MAX);
+        assert!(body_len("", "x", vec![1234; 5000]) > ATTACH_BODY_MAX);
+    }
+
+    #[test]
+    fn attach_turns_are_per_user() {
+        let turns = scopes::AttachTurns::default();
+        let first = turns.of(Some(1000)).try_lock_owned().unwrap();
+        assert!(turns.of(Some(1000)).try_lock_owned().is_err());
+        assert!(turns.of(Some(1001)).try_lock_owned().is_ok());
+        // Another user's call in between doesn't forget the turn.
+        assert!(turns.of(Some(1000)).try_lock_owned().is_err());
+        drop(first);
+        assert!(turns.of(Some(1000)).try_lock_owned().is_ok());
     }
 
     #[test]

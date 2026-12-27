@@ -32,6 +32,48 @@ pub(super) fn subcgroup(sub: &str) -> Option<&str> {
         .then_some(rel)
 }
 
+/// The longest AttachProcessesToUnit body taken without manage-units: 3000
+/// PIDs beside the longest unit name and path. systemd --user sends one PID.
+pub(super) const ATTACH_BODY_MAX: usize = 16 * 1024;
+
+/// Whose turn it is to have a list of processes attached: any user may send
+/// lists to its own unit, so one user's go one after another.
+#[derive(Default)]
+pub struct AttachTurns(Mutex<HashMap<Option<u32>, Arc<tokio::sync::Mutex<()>>>>);
+
+impl AttachTurns {
+    pub(super) fn of(&self, uid: Option<u32>) -> Arc<tokio::sync::Mutex<()>> {
+        let mut turns = self.0.lock().unwrap();
+        // Kept only while a call has or awaits its turn.
+        turns.retain(|_, t| Arc::strong_count(t) > 1);
+        turns.entry(uid).or_default().clone()
+    }
+}
+
+/// Each PID once, in the order given.
+pub(super) fn distinct(mut pids: Vec<u32>) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::new();
+    pids.retain(|p| seen.insert(*p));
+    pids
+}
+
+/// Move the processes into the cgroup `dir`, made if missing.
+fn move_pids(dir: &std::path::Path, pids: &[u32]) -> R<()> {
+    std::fs::create_dir_all(dir).map_err(|e| err(E_FAILED, format!("{}: {e}", dir.display())))?;
+    for p in pids {
+        std::fs::write(dir.join("cgroup.procs"), p.to_string())
+            .map_err(|e| err(E_FAILED, format!("cannot move PID {p}: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Run `f` on a thread of its own, not on one of the two workers.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(err(E_FAILED, e.to_string())))
+}
+
 /// The unit a cgroup belongs to, as the system manager sees it: the
 /// outermost .service or .scope (below it is a delegated tree, such as
 /// user@1000.service/app.slice/x.service), else the innermost slice.
@@ -429,7 +471,13 @@ impl Daemon {
     }
 
     pub(super) async fn attach_processes(&self, c: &Peer, msg: &Message) -> R<()> {
+        // Before the list is even read, which takes its time too.
+        let long = msg.body().len() > ATTACH_BODY_MAX;
+        if long {
+            self.require_privileged(c, msg).await?;
+        }
         let (name, sub, pids): (String, String, Vec<u32>) = Self::args(msg)?;
+        let pids = distinct(pids);
         let Some(sub) = subcgroup(&sub) else {
             return Err(err(
                 E_INVALID_ARGS,
@@ -451,6 +499,8 @@ impl Daemon {
         let (id, unit) = self.load_unit(&name);
         self.mac_check(c, msg, Some(&unit), "start").await?;
         let caller = self.caller_uid(c, msg).await;
+        // Before the checks below, which may no longer hold after a wait.
+        let turn = self.attach_turns.of(caller).lock_owned().await;
         let caller_unit = match self.caller_pid(c, msg).await {
             Some(p) => self.unit_of_pid(p),
             None => None,
@@ -465,7 +515,7 @@ impl Daemon {
                     .ok()
                     .or_else(|| util::lookup_user(&u).map(|i| i.uid))
             });
-        let own = |pid: &u32| {
+        let own = move |pid: &u32| {
             use std::os::unix::fs::MetadataExt;
             std::fs::metadata(format!("/proc/{pid}"))
                 .ok()
@@ -474,27 +524,41 @@ impl Daemon {
                 && unit_uid.is_some()
                 && unit_uid == caller
         };
-        let delegated = caller.is_some_and(|u| u != 0)
+        let delegated = !long
+            && caller.is_some_and(|u| u != 0)
             && caller_unit.as_deref() == Some(id.as_str())
             // Delegate=yes or a controller list (user@.service's
             // "pids memory cpu"), as the cgroup setup reads it.
             && ["Service", "Scope"].iter().any(|sec| {
                 unit.get(sec, "Delegate")
                     .is_some_and(|v| crate::unit::parse_bool(&v) != Some(false))
+            });
+        let cgroup = || {
+            let dir = self.cgroup_dir_of(&id, &unit);
+            if sub.is_empty() {
+                dir
+            } else {
+                dir.join(sub)
+            }
+        };
+        let moved = delegated && {
+            let (dir, pids) = (cgroup(), pids.clone());
+            blocking(move || {
+                if !pids.iter().all(own) {
+                    return Ok(false);
+                }
+                move_pids(&dir, &pids).map(|()| true)
             })
-            && pids.iter().all(own);
-        if !delegated {
-            self.require_privileged(c, msg).await?;
-        }
-        let mut dir = self.cgroup_dir_of(&id, &unit);
-        if !sub.is_empty() {
-            dir = dir.join(sub);
-        }
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| err(E_FAILED, format!("{}: {e}", dir.display())))?;
-        for p in pids {
-            std::fs::write(dir.join("cgroup.procs"), p.to_string())
-                .map_err(|e| err(E_FAILED, format!("cannot move PID {p}: {e}")))?;
+            .await?
+        };
+        // Not held while polkit asks the user.
+        drop(turn);
+        if !moved {
+            if !long {
+                self.require_privileged(c, msg).await?;
+            }
+            let dir = cgroup();
+            blocking(move || move_pids(&dir, &pids)).await?;
         }
         self.reply(c, msg, &()).await
     }
