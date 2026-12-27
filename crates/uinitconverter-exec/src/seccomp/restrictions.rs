@@ -178,7 +178,7 @@ const NAMESPACES: &[(&str, u64)] = &[
     ("time", 0x80), // CLONE_NEWTIME
 ];
 
-pub(super) fn all_namespaces() -> u64 {
+pub fn all_namespaces() -> u64 {
     NAMESPACES.iter().fold(0, |a, (_, f)| a | f)
 }
 

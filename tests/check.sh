@@ -631,6 +631,30 @@ if [ -n "$SR" ]; then
     # Like systemd, a stopped transient unit is unloaded.
     $B call $MGR GetUnit s sr-long.service >/dev/null 2>&1 && bad "sr-long still loaded" || ok "stopped transient unit unloaded"
     [ ! -e "$R/transient/sr-long.service" ] && ok "transient unit file removed" || bad "transient file left behind"
+    # A confinement that the unit wouldn't get fails the call, in the D-Bus
+    # types systemd-run sends; what confines nothing doesn't.
+    for p in SystemCallFilter=@system-service RestrictAddressFamilies=AF_UNIX RestrictNamespaces=yes \
+        IPAddressDeny=any DeviceAllow=/dev/null PrivateTmp=disconnected InaccessibleDirectories=/home \
+        KeyringMode=private TemporaryFileSystem=/var; do
+        out=$(run_sr --unit=sr-refused -p "$p" /bin/sh -c 'echo ran > '"$R"'/srr.out' 2>&1)
+        case "$out" in *"${p%%=*}"*"not supported"*) ok "transient $p is refused" ;; *) bad "transient $p: $out" ;; esac
+    done
+    out=$(run_sr --unit=sr-refused -p RootDirectory=/x -p ReadOnlyPaths=+/etc /bin/true 2>&1)
+    case "$out" in *ReadOnlyPaths*"not supported"*) ok "a + path below RootDirectory= is refused" ;; *) bad "+ path: $out" ;; esac
+    out=$(run_sr --unit=sr-refused -p ProtectProc=invisble /bin/true 2>&1)
+    case "$out" in *"Invalid value"*ProtectProc*) ok "an unknown word is refused" ;; *) bad "ProtectProc=invisble: $out" ;; esac
+    [ ! -e "$R/srr.out" ] && [ ! -e "$R/transient/sr-refused.service" ] \
+        && ok "a refused unit isn't started" || bad "a refused unit left something behind"
+    run_sr --unit=sr-other --wait -p StandardOutput=file:"$R/sro.file" -p StandardError=append:"$R/sro.file" \
+        -p SuccessExitStatus=3 -p CPUAffinity=0 -p RestrictNamespaces=no -p KeyringMode=inherit \
+        -p RestrictFileSystems= -p RestrictNetworkInterfaces= -p SELinuxContext=- -p AppArmorProfile=- \
+        -p SmackProcessLabel=- -p MountFlags=slave -p RuntimeMaxSec=1h -p MemorySwapMax=1G \
+        /bin/sh -c 'echo ran > '"$R"'/sro.out' >/dev/null 2>&1
+    expect_eq "transient service with settings that are left out" "$(cat "$R/sro.out" 2>/dev/null)" "ran"
+    run_sr --unit=sr-dyn --wait -p DynamicUser=yes -p User="$(id -un)" -p ProtectSystem=full -p ProtectHome=tmpfs \
+        /bin/true >/dev/null 2>&1
+    expect_eq "DynamicUser= brings what it implies" "$(sed -n '/^Pr.*=/p;/^NoNew/p;/^Restrict/p' "$R/transient/sr-dyn.service" | tr '\n' ' ')" \
+        "ProtectSystem=full ProtectHome=tmpfs NoNewPrivileges=yes PrivateTmp=yes ProtectSystem=strict RestrictSUIDSGID=yes "
     run_sr --unit=sr-timer --on-active=1 /bin/sh -c 'echo fired > '"$R"'/srt.out' >/dev/null 2>&1 \
         && ok "systemd-run --on-active created a timer" || bad "systemd-run --on-active"
     sleep 4
@@ -1108,11 +1132,16 @@ call StopUnit ss dev.service replace
 section "transient scope"
 sleep 1000 &
 spid=$!
-if call StartTransientUnit 'ssa(sv)a(sa(sv))' test-scope.scope fail 1 PIDs au 1 "$spid" 0 2>/dev/null; then
+# With the device settings and limits that container tools send.
+if call StartTransientUnit 'ssa(sv)a(sa(sv))' test-scope.scope fail 5 PIDs au 1 "$spid" DevicePolicy s strict \
+    DeviceAllow 'a(ss)' 1 /dev/null rw TasksMax t 100 MemoryMax t 18446744073709551615 0 2>/dev/null; then
     expect_state test-scope.scope active/running
 else
     echo "SKIP transient scope (needs a writable cgroup: $(cat "$W/last-error"))"
 fi
+# They aren't applied, only logged (before the cgroup is made).
+grep -q "test-scope.scope: not applied to a scope: DevicePolicy, DeviceAllow, TasksMax$" "$W/daemon.log" \
+    && ok "a scope's device settings and limits are logged" || bad "a scope's device settings and limits aren't logged"
 kill $spid 2>/dev/null
 
 section "units wanted by devices"

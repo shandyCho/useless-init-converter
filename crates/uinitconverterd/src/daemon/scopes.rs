@@ -269,6 +269,7 @@ impl Daemon {
         };
         let mut description = name.clone();
         let mut send_sighup = false;
+        let mut dropped: Vec<&str> = Vec::new();
         for (k, v) in &props {
             match k.as_str() {
                 "PIDs" => {
@@ -295,8 +296,22 @@ impl Daemon {
                         send_sighup = b;
                     }
                 }
+                // Not refused: container tools and machined send these for
+                // their scopes and expect success.
+                k if k == "DevicePolicy"
+                    || transient::not_applied(k, v)
+                    || transient::limit(k, v).is_some() =>
+                {
+                    dropped.push(k)
+                }
                 _ => {}
             }
+        }
+        if !dropped.is_empty() {
+            eprintln!(
+                "initconvertd: {name}: not applied to a {kind}: {}",
+                dropped.join(", ")
+            );
         }
         let dir = if kind == "slice" {
             crate::cgroup::slice_dir(&name)

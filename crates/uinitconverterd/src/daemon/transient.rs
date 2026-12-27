@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 use std::fs;
 
+use uinitconverter_exec::seccomp::all_namespaces;
 use zbus::zvariant::Value;
 
 use super::{Daemon, Handles, Transient};
 use crate::state::{self, keys};
+use crate::unit::parse_bool;
 
 // Scopes and slices (systemd-run --scope, logind's session scopes, slices)
 // are kept in RUN_DIR/units/<name>/, with the unit's other state, so a
@@ -88,6 +90,130 @@ const UNIT_KEYS: &[&str] = &[
 ];
 const IGNORED: &[&str] = &["AddRef", "PIDs", "PIDFDs", "JobTimeoutUSec"];
 
+/// The settings that confine a program and that a transient unit can't have
+/// here, by their D-Bus names. Asking for one fails the call, as a property
+/// that systemd doesn't know does there: the program would run without it.
+const REFUSED: &[&str] = &[
+    // The runner applies them, but render() doesn't know their D-Bus types.
+    "DeviceAllow",
+    "IPAddressDeny",
+    "RestrictAddressFamilies",
+    "RestrictNamespaces",
+    "RootDirectoryFileDescriptor",
+    "SystemCallFilter",
+    // The values other than yes and no of what is a boolean without the Ex.
+    "PrivateTmpEx",
+    "PrivateUsersEx",
+    "ProtectControlGroupsEx",
+    "ProtectHostnameEx",
+    // Old names, which the runner doesn't read.
+    "InaccessibleDirectories",
+    "ReadOnlyDirectories",
+    "ReadWriteDirectories",
+    // The runner doesn't apply them.
+    "AppArmorProfile",
+    "BPFProgram",
+    "BindNetworkInterface",
+    "BindReadOnlyPaths",
+    "IPCNamespacePath",
+    "IPEgressFilterPath",
+    "IPIngressFilterPath",
+    "KeyringMode",
+    "NFTSet",
+    "NetworkNamespacePath",
+    "NoExecPaths",
+    "PrivateBPF",
+    "PrivatePIDs",
+    "RestrictFileSystems",
+    "RestrictNetworkInterfaces",
+    "RootEphemeral",
+    "RootImage",
+    "RootMStack",
+    "SELinuxContext",
+    "SecureBits",
+    "SmackProcessLabel",
+    "SocketBindDeny",
+    "TemporaryFileSystem",
+    "UserNamespacePath",
+];
+
+/// Whether a value of a REFUSED setting asks for nothing.
+fn asks_nothing(name: &str, v: &Value<'_>) -> bool {
+    match v {
+        Value::Bool(b) => !b,
+        Value::I32(n) => *n == 0,
+        // The namespace types that stay allowed.
+        Value::U64(n) if name == "RestrictNamespaces" => n & all_namespaces() == all_namespaces(),
+        Value::Str(s) => match name {
+            "KeyringMode" => s.is_empty() || *s == "inherit",
+            "SELinuxContext" => s.is_empty() || *s == "-",
+            // PrivatePIDs= and the like: a word or a boolean.
+            n if n.starts_with("Pr") => s.is_empty() || parse_bool(s) == Some(false),
+            _ => s.is_empty(),
+        },
+        Value::Array(a) => a.is_empty(),
+        // A flag (an allow list, or to ignore a failure) and a list or a name:
+        // an empty one is a reset. Only RestrictAddressFamilies= takes an empty
+        // allow list as it is: no family is allowed.
+        Value::Structure(s) => s.fields().iter().all(|f| match f {
+            Value::Bool(_) if name != "RestrictAddressFamilies" => true,
+            f => asks_nothing(name, f),
+        }),
+        _ => false,
+    }
+}
+
+/// Whether the caller asks for a confinement that the unit wouldn't get.
+pub(super) fn not_applied(name: &str, v: &Value<'_>) -> bool {
+    REFUSED.contains(&name) && !asks_nothing(name, v)
+}
+
+/// The limits on resources that the runner reads, and those that it doesn't.
+const LIMITS: [&str; 2] = [
+    "CPUQuotaPerSecUSec MemoryHigh MemoryLimit MemoryMax TasksMax",
+    "IOReadBandwidthMax IOReadIOPSMax IOWriteBandwidthMax IOWriteIOPSMax MemorySwapMax MemoryZSwapMax RuntimeMaxUSec",
+];
+
+/// For a limit other than infinity, whether the runner reads it: none of the
+/// Startup* ones and of the percentages (MemoryMaxScale).
+pub(super) fn limit(name: &str, v: &Value<'_>) -> Option<bool> {
+    let base = name.trim_start_matches("Startup").trim_end_matches("Scale");
+    let list = LIMITS
+        .iter()
+        .position(|l| l.split(' ').any(|l| l == base))?;
+    (*v != Value::U64(u64::MAX)).then_some(list == 0 && base == name)
+}
+
+/// What DynamicUser=yes implies in systemd and the runner applies.
+const DYNAMIC_USER: &[(&str, &str)] = &[
+    ("NoNewPrivileges", "yes"),
+    ("PrivateTmp", "yes"),
+    ("ProtectHome", "read-only"),
+    ("ProtectSystem", "strict"),
+    ("RestrictSUIDSGID", "yes"),
+];
+
+/// The words the runner knows for these settings; it ignores any other.
+const WORDS: &[(&str, &str)] = &[
+    ("DevicePolicy", "auto closed strict"),
+    ("ProcSubset", "all pid"),
+    ("ProtectProc", "default noaccess invisible ptraceable"),
+];
+
+const PATHS: &[&str] = &["InaccessiblePaths", "ReadOnlyPaths", "ReadWritePaths"];
+
+/// Whether a path has the `+` prefix: meant below RootDirectory=, while the
+/// runner takes it on the host.
+fn has_plus(name: &str, v: &Value<'_>) -> bool {
+    let plus = |p: &str| p.trim_start_matches('-').starts_with('+');
+    let plus = |x: &Value<'_>| <&str>::try_from(x).is_ok_and(plus);
+    PATHS.contains(&name) && matches!(v, Value::Array(a) if a.iter().any(plus))
+}
+
+fn ignored(name: &str) {
+    eprintln!("initconvertd: transient property {name} with an unsupported type, ignored");
+}
+
 /// Quote one word for a unit file (no specifier expansion of literal '%').
 fn quote(w: &str) -> String {
     let e = w
@@ -96,6 +222,14 @@ fn quote(w: &str) -> String {
         .replace('%', "%%")
         .replace('\n', "\\n");
     format!("\"{e}\"")
+}
+
+/// A word of the *Paths= settings, quoted: an apostrophe in one path would
+/// lose the whole line. None if it isn't absolute, which systemd refuses too:
+/// the runner skips a `-` path that it doesn't find.
+fn quote_path(w: &str) -> Option<String> {
+    let path = w.trim_start_matches(['-', '+']);
+    path.starts_with('/').then(|| quote(w))
 }
 
 fn exec_line(path: &str, argv: &[String], ignore: bool, flags: &[String]) -> String {
@@ -273,7 +407,9 @@ fn render(
         "CPUQuotaPerSecUSec" => {
             if let Ok(t) = <u64>::try_from(v) {
                 if t != u64::MAX {
-                    out.push(("Service", "CPUQuota".into(), format!("{}%", t / 10_000)));
+                    // The kernel refuses 0 %, which would leave no limit.
+                    let pct = (t / 10_000).max(1);
+                    out.push(("Service", "CPUQuota".into(), format!("{pct}%")));
                 }
             }
         }
@@ -308,15 +444,19 @@ fn render(
                 Value::U16(n) => n.to_string(),
                 Value::I16(n) => n.to_string(),
                 Value::U8(n) => n.to_string(),
-                Value::Array(a) => a
-                    .iter()
-                    .filter_map(|x| <&str>::try_from(x).ok().map(String::from))
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                Value::Array(a) if a.iter().all(|x| matches!(x, Value::Str(_))) => {
+                    let words = a.iter().filter_map(|x| <&str>::try_from(x).ok());
+                    match name {
+                        n if PATHS.contains(&n) => words
+                            .map(quote_path)
+                            .collect::<Option<Vec<_>>>()
+                            .ok_or_else(|| format!("Invalid value for transient property {name}"))?
+                            .join(" "),
+                        _ => words.collect::<Vec<_>>().join(" "),
+                    }
+                }
                 _ => {
-                    eprintln!(
-                        "initconvertd: transient property {name} with an unsupported type, ignored"
-                    );
+                    ignored(name);
                     return Ok(out);
                 }
             };
@@ -333,7 +473,9 @@ fn check_line(key: &str, val: &str) -> Result<(), String> {
     if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(format!("Invalid transient property name {key:?}"));
     }
-    if val.contains(['\n', '\r']) || val.ends_with('\\') {
+    let unknown = |(k, words): &(&str, &str)| *k == key && !words.split(' ').any(|w| w == val);
+    let unknown = !val.is_empty() && WORDS.iter().any(unknown);
+    if unknown || val.contains(['\n', '\r']) || val.ends_with('\\') {
         return Err(format!("Invalid value for transient property {key}"));
     }
     Ok(())
@@ -345,8 +487,21 @@ pub fn unit_file(name: &str, props: &[(String, Value<'_>)]) -> Result<String, St
         ("Unit", Vec::new()),
         (if is_timer { "Timer" } else { "Service" }, Vec::new()),
     ];
+    let host = [Value::from(""), Value::from("/")];
+    let root = |(k, v): &(String, Value<'_>)| k == "RootDirectory" && !host.contains(v);
+    let root = props.iter().any(root);
     for (k, v) in props {
-        if IGNORED.contains(&k.as_str()) {
+        if not_applied(k, v) || root && has_plus(k, v) {
+            return Err(format!(
+                "Transient property {k} is not supported by uinitconverter with this value: the program would run without it"
+            ));
+        }
+        if IGNORED.contains(&k.as_str()) || REFUSED.contains(&k.as_str()) {
+            continue;
+        }
+        // The runner makes the mounts of a sandboxed service slave anyway.
+        if k == "MountFlags" || limit(k, v) == Some(false) {
+            ignored(k);
             continue;
         }
         for (sec, key, val) in render(k, v, is_timer)? {
@@ -367,6 +522,19 @@ pub fn unit_file(name: &str, props: &[(String, Value<'_>)]) -> Result<String, St
         for l in lines {
             text.push_str(&l);
             text.push('\n');
+        }
+    }
+    // At the end: the last line of a setting counts.
+    let mut file = crate::unit::UnitFile::default();
+    file.parse_str(&text);
+    if file.get_bool("Service", "DynamicUser") == Some(true) {
+        text.push_str("[Service]\n");
+        for (key, want) in DYNAMIC_USER {
+            let had = file.get("Service", key).unwrap_or("no");
+            // ProtectHome=yes and tmpfs are stricter.
+            if had != *want && (*key != "ProtectHome" || parse_bool(had) == Some(false)) {
+                text.push_str(&format!("{key}={want}\n"));
+            }
         }
     }
     Ok(text)
@@ -560,6 +728,7 @@ impl Daemon {
 mod tests {
     use super::*;
     use crate::state::result;
+    use uinitconverter_exec::sandbox::Sandbox;
 
     fn prop<'a>(k: &str, v: Value<'a>) -> (String, Value<'a>) {
         (k.to_string(), v)
@@ -631,6 +800,302 @@ mod tests {
         assert_eq!(read("UMask", 0o077).1, "0077");
         // Other numbers stay decimal.
         assert_eq!(read("FileDescriptorStoreMax", 63).1, "63");
+    }
+
+    /// The [Service] lines of one property.
+    fn lines(k: &str, v: Value<'_>) -> Result<Vec<String>, String> {
+        let text = unit_file("a.service", &[prop(k, v)])?;
+        let (_, body) = text.split_once("[Service]\n").unwrap();
+        Ok(body.lines().map(String::from).collect())
+    }
+
+    /// The value of a list with its allow flag (bas).
+    fn bas(allow: bool, l: &[&str]) -> Value<'static> {
+        Value::from((allow, l.iter().map(|s| s.to_string()).collect::<Vec<_>>()))
+    }
+
+    /// A confinement that would be missing fails the call; the types are
+    /// systemd's.
+    #[test]
+    fn missing_confinement_is_refused() {
+        for (k, v) in [
+            // Types that aren't rendered.
+            ("SystemCallFilter", bas(true, &["@system-service"])),
+            ("SystemCallFilter", bas(false, &["kill"])),
+            ("RestrictAddressFamilies", bas(true, &["AF_UNIX"])),
+            ("RestrictAddressFamilies", bas(true, &[])),
+            // yes, and ~user.
+            ("RestrictNamespaces", Value::from(0u64)),
+            (
+                "RestrictNamespaces",
+                Value::from(all_namespaces() & !(libc::CLONE_NEWUSER as u64)),
+            ),
+            (
+                "IPAddressDeny",
+                Value::from(vec![(2i32, vec![0u8; 4], 0u32)]),
+            ),
+            ("DeviceAllow", Value::from(vec![("/dev/null", "rw")])),
+            // The other D-Bus names of settings the runner applies.
+            ("PrivateTmpEx", Value::from("disconnected")),
+            ("PrivateUsersEx", Value::from("self")),
+            ("ProtectControlGroupsEx", Value::from("strict")),
+            ("ProtectHostnameEx", Value::from(("private", ""))),
+            // Old names.
+            ("InaccessibleDirectories", Value::from(vec!["/home"])),
+            ("ReadOnlyDirectories", Value::from(vec!["/etc"])),
+            ("ReadWriteDirectories", Value::from(vec!["/var"])),
+            // Settings that the runner doesn't apply.
+            ("PrivatePIDs", Value::from("yes")),
+            ("KeyringMode", Value::from("private")),
+            ("NoExecPaths", Value::from(vec!["/"])),
+            ("RootEphemeral", Value::from(true)),
+            ("SecureBits", Value::from(1i32)),
+            ("SELinuxContext", Value::from("-x_t")),
+            ("SmackProcessLabel", Value::from((true, "x"))),
+            // A name, not a boolean.
+            ("AppArmorProfile", Value::from((false, "off"))),
+            ("RestrictFileSystems", bas(false, &["ext4"])),
+            (
+                "BindReadOnlyPaths",
+                Value::from(vec![("/etc", "/etc", false, 0u64)]),
+            ),
+            (
+                "SocketBindDeny",
+                Value::from(vec![(0i32, 0i32, 0u16, 0u16)]),
+            ),
+        ] {
+            let e = lines(k, v).unwrap_err();
+            assert!(e.contains(&format!("{k} is not supported")), "{k}: {e}");
+        }
+    }
+
+    /// What asks for nothing, or confines nothing, starts.
+    #[test]
+    fn other_settings_still_start() {
+        for (k, v) in [
+            // Refused with another value.
+            ("SystemCallFilter", bas(true, &[])),
+            ("RestrictAddressFamilies", bas(false, &[])),
+            ("RestrictNamespaces", Value::from(all_namespaces())),
+            ("PrivatePIDs", Value::from("no")),
+            ("KeyringMode", Value::from("inherit")),
+            ("RootEphemeral", Value::from(false)),
+            ("SELinuxContext", Value::from("")),
+            // `RestrictFileSystems=` and `AppArmorProfile=-` of systemd-run.
+            ("RestrictFileSystems", bas(true, &[])),
+            ("RestrictNetworkInterfaces", bas(true, &[])),
+            ("SELinuxContext", Value::from("-")),
+            ("AppArmorProfile", Value::from((true, ""))),
+            ("SmackProcessLabel", Value::from((true, ""))),
+            ("NoExecPaths", Value::from(Vec::<String>::new())),
+            // Nothing reads them: left out.
+            ("MountFlags", Value::from(libc::MS_SLAVE as u64)),
+            ("RuntimeMaxUSec", Value::from(5u64)),
+            ("MemorySwapMax", Value::from(0u64)),
+            ("MemoryZSwapMax", Value::from(0u64)),
+            ("MemoryMaxScale", Value::from(1u32)),
+            ("StartupMemoryMax", Value::from(1u64)),
+            // No unit-file form here: left out.
+            (
+                "SuccessExitStatus",
+                Value::from((vec![3i32], Vec::<i32>::new())),
+            ),
+            ("CPUAffinity", Value::from(vec![1u8, 0])),
+            ("LoadCredential", Value::from(vec![("a", "/etc/hostname")])),
+            (
+                "BindPaths",
+                Value::from(vec![("/tmp", "/tmp", false, 0u64)]),
+            ),
+            (
+                "IPAddressAllow",
+                Value::from(vec![(2i32, vec![127u8, 0, 0, 1], 32u32)]),
+            ),
+        ] {
+            assert_eq!(lines(k, v).unwrap(), Vec::<String>::new(), "{k}");
+        }
+        for (k, v, want) in [
+            // A line that the runner doesn't read.
+            (
+                "StandardOutputFile",
+                Value::from("/tmp/x"),
+                "StandardOutputFile=/tmp/x",
+            ),
+            (
+                "StandardOutputFileToAppend",
+                Value::from("/tmp/x"),
+                "StandardOutputFileToAppend=/tmp/x",
+            ),
+            ("LimitNOFILESoft", Value::from(9u64), "LimitNOFILESoft=9"),
+            ("MemoryMax", Value::from(1024u64), "MemoryMax=1024"),
+            ("TasksMax", Value::from(u64::MAX), "TasksMax=infinity"),
+            // 50 %, and 0.5 %, which must not become 0 %.
+            (
+                "CPUQuotaPerSecUSec",
+                Value::from(500_000u64),
+                "CPUQuota=50%",
+            ),
+            ("CPUQuotaPerSecUSec", Value::from(5_000u64), "CPUQuota=1%"),
+            // Confinement that the runner applies.
+            ("PrivateTmp", Value::from(true), "PrivateTmp=yes"),
+            (
+                "ProtectSystem",
+                Value::from("strict"),
+                "ProtectSystem=strict",
+            ),
+            ("DevicePolicy", Value::from("closed"), "DevicePolicy=closed"),
+            (
+                "SystemCallArchitectures",
+                Value::from(vec!["native"]),
+                "SystemCallArchitectures=native",
+            ),
+        ] {
+            assert_eq!(lines(k, v).unwrap(), [want]);
+        }
+    }
+
+    /// The unit the runner loads from these properties.
+    fn unit(props: &[(String, Value<'_>)]) -> crate::loader::Unit {
+        let mut file = crate::unit::UnitFile::default();
+        file.parse_str(&unit_file("a.service", props).unwrap());
+        crate::loader::Unit {
+            id: "a.service".into(),
+            names: vec!["a.service".into()],
+            fragment: None,
+            dropins: Vec::new(),
+            load_state: crate::loader::LoadState::Loaded,
+            load_error: None,
+            file,
+        }
+    }
+
+    /// The words of WORDS are those the runner acts on; another one, which it
+    /// would ignore, fails the call.
+    #[test]
+    fn unknown_words_are_refused() {
+        for (k, words) in WORDS {
+            for w in words.split(' ') {
+                let u = unit(&[prop(k, Value::from(w))]);
+                let sb = Sandbox::from_unit(&u, std::path::Path::new("/nonexistent"), Vec::new());
+                let acted_on = match *k {
+                    "ProtectProc" => sb.protect_proc == w || w == "default",
+                    "ProcSubset" => sb.proc_subset_pid || w == "all",
+                    _ => {
+                        let mut msgs = Vec::new();
+                        uinitconverter_exec::bpf::device_rules(&u, "Service", &mut msgs);
+                        msgs.is_empty()
+                    }
+                };
+                assert!(acted_on, "{k}={w}");
+            }
+            assert_eq!(lines(k, Value::from("")).unwrap(), [format!("{k}=")]);
+            let e = lines(k, Value::from("invisble")).unwrap_err();
+            assert!(e.starts_with("Invalid"), "{k}: {e}");
+        }
+    }
+
+    /// DynamicUser=yes brings what it implies, and the service's own
+    /// directories stay writable with it.
+    #[test]
+    fn dynamic_user_confines() {
+        let dynamic = || prop("DynamicUser", Value::from(true));
+        let implied = |more: &[(&str, Value<'static>)]| {
+            let mut props = vec![dynamic()];
+            props.extend(more.iter().map(|(k, v)| prop(k, v.try_clone().unwrap())));
+            let u = unit(&props);
+            DYNAMIC_USER
+                .iter()
+                .map(|(k, _)| u.get("Service", k).unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        let all = ["yes", "yes", "read-only", "strict", "yes"];
+        assert_eq!(implied(&[]), all);
+        // A weaker value doesn't win.
+        assert_eq!(
+            implied(&[
+                ("NoNewPrivileges", Value::from(false)),
+                ("PrivateTmp", Value::from(false)),
+                ("ProtectHome", Value::from("no")),
+                ("ProtectSystem", Value::from("full")),
+                ("RestrictSUIDSGID", Value::from(false)),
+            ]),
+            all
+        );
+        for home in ["yes", "true", "tmpfs"] {
+            let got = implied(&[("ProtectHome", Value::from(home))]);
+            assert_eq!(got, ["yes", "yes", home, "strict", "yes"]);
+        }
+        let off = unit(&[prop("DynamicUser", Value::from(false))]);
+        assert_eq!(off.get("Service", "ProtectSystem"), None);
+
+        // As the runner does with a StateDirectory=, in a user namespace. Not
+        // with PrivateTmp=, which would cover the directories of this test.
+        let dir =
+            std::env::temp_dir().join(format!("uinitconverter-dynuser-{}", std::process::id()));
+        fs::create_dir_all(dir.join("state")).unwrap();
+        let mut u = unit(&[
+            dynamic(),
+            prop("StateDirectory", Value::from(vec!["state"])),
+        ]);
+        assert_eq!(u.get_words("Service", "StateDirectory"), ["state"]);
+        u.file.entries.retain(|(_, k, _)| k != "PrivateTmp");
+        let own = vec![dir.join("state").display().to_string()];
+        let sandbox = Sandbox::from_unit(&u, &dir.join("run"), own);
+        fs::create_dir_all(dir.join("run")).unwrap();
+        sandbox.prepare().unwrap();
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let code = (|| {
+                if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } < 0
+                    || fs::write("/proc/self/setgroups", "deny").is_err()
+                    || fs::write("/proc/self/uid_map", format!("0 {uid} 1")).is_err()
+                    || fs::write("/proc/self/gid_map", format!("0 {gid} 1")).is_err()
+                {
+                    return 77;
+                }
+                if let Err(e) = sandbox.apply() {
+                    eprintln!("apply: {e}");
+                    return 2;
+                }
+                let writes = |p: &str| fs::write(dir.join(p), "x").is_ok();
+                i32::from(!writes("state/x")) * 3 + i32::from(writes("x")) * 4
+            })();
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        unsafe { libc::waitpid(pid, &mut status, 0) };
+        let _ = fs::remove_dir_all(&dir);
+        match (libc::WIFEXITED(status), libc::WEXITSTATUS(status)) {
+            (true, 77) => eprintln!("no user namespaces, skipping"),
+            got => assert_eq!(got, (true, 0)),
+        }
+    }
+
+    /// The runner reads back each path as it was sent.
+    #[test]
+    fn paths_keep_their_words() {
+        let sent = ["/home", "-/srv/Bob's files", "+/a\"b\\c", "/100%n"];
+        for k in ["InaccessiblePaths", "ReadOnlyPaths", "ReadWritePaths"] {
+            let paths = prop(k, Value::from(sent.to_vec()));
+            let own = unit(std::slice::from_ref(&paths));
+            assert_eq!(own.get_words("Service", k), sent, "{k}");
+            // The `+` one would be meant below the new root.
+            let root = |dir: &'static str| prop("RootDirectory", Value::from(dir));
+            let e = unit_file("a.service", &[paths, root("/srv/root")]).unwrap_err();
+            assert!(e.contains("not supported"), "{k}: {e}");
+            for (p, dir) in [("+/a", "/"), ("+/a", ""), ("-/a+", "/srv/root")] {
+                let p = prop(k, Value::from(vec![p]));
+                assert!(unit_file("a.service", &[root(dir), p]).is_ok());
+            }
+            assert_eq!(
+                lines(k, Value::from(Vec::<String>::new())).unwrap(),
+                [format!("{k}=")]
+            );
+            for bad in ["", "etc", "-%h/x"] {
+                let e = lines(k, Value::from(vec!["/home", bad])).unwrap_err();
+                assert!(e.starts_with("Invalid"), "{k} {bad}: {e}");
+            }
+        }
     }
 
     #[test]
