@@ -87,7 +87,7 @@ for s in standalone/*/build-rpm.sh; do "$s"; done             # 독립 도구(�
 ```sh
 cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
-tests/sandbox.sh /tmp/sb && tests/check.sh /tmp/sb; tests/sandbox.sh /tmp/sb stop
+tests/sandbox.sh ~/sdc && tests/check.sh ~/sdc; tests/sandbox.sh ~/sdc stop
 ```
 
 변형(`SANDBOX_JOURNAL=no`, `SANDBOX_FDSTORE=no`, `SANDBOX_S6NET_BIN=`)은 [TESTING.md](../TESTING.md)를
@@ -154,7 +154,7 @@ skarnet.org 패키지는 들어가지 않습니다. 사용자가 0단계처럼 �
 cargo fmt --check && cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
 for v in "" SANDBOX_JOURNAL=no SANDBOX_FDSTORE=no; do
-    env $v tests/sandbox.sh /tmp/sb && env $v tests/check.sh /tmp/sb; env $v tests/sandbox.sh /tmp/sb stop
+    env $v tests/sandbox.sh ~/sdc && env $v tests/check.sh ~/sdc; env $v tests/sandbox.sh ~/sdc stop
 done
 ```
 

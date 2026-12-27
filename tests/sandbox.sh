@@ -4,6 +4,9 @@
 #
 #   tests/sandbox.sh [WORKDIR]      set up and start everything
 #   tests/sandbox.sh WORKDIR stop   tear it down
+# Programs in WORKDIR are run, so nobody but you and root may be able to change
+# it or a directory above it: not one below /tmp (tests/private-dir.sh).
+# Default: ~/.cache/uinitconverter-sandbox.
 # SANDBOX_JOURNAL=no sets it up as a JOURNAL=no install (per-service s6-log).
 # SANDBOX_FDSTORE=no runs it without the standalone initconvert-fdstore (the
 # daemon then holds the fds itself).
@@ -26,7 +29,7 @@ NOTIFY=$TOP/standalone/uinitconverter-notify/target/debug/initconvert-notify
 FDSTORE=$TOP/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore
 RELAY=$TOP/standalone/uinitconverter-journal-relay/target/debug/initconvert-journal-relay
 LINKWATCH=$TOP/standalone/uinitconverter-linkwatch/target/debug/initconvert-linkwatch
-W=${1:-${TMPDIR:-/tmp}/uinitconverter-sandbox}
+W=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/uinitconverter-sandbox}
 # Sockets need short paths (sun_path is 108 bytes).
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sdc-test
 
@@ -46,7 +49,11 @@ if [ "${2:-}" = stop ]; then
     exit 0
 fi
 
+# The stop above runs nothing from $W, so it needs no check: it still takes a
+# sandbox that an older version of this script made in /tmp.
+"$TOP/tests/private-dir.sh" "$(dirname -- "$W")"
 rm -rf "$W" "$R"
+(umask 077 && mkdir -p "$W")
 mkdir -p "$W/units" "$W/presets" "$W/scan" "$W/bin" "$R"
 U=$W/units
 # With uinitconverter's SELinux module installed, /usr/bin/s6-rc-update (and

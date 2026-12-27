@@ -96,6 +96,10 @@ tests/sandbox.sh ~/sdc
 tests/check.sh ~/sdc 2>&1 | tee ~/sdc/check.out
 ```
 
+두 스크립트는 이 디렉터리에 있는 프로그램을 실행합니다. 그래서 이 디렉터리와 그 상위 디렉터리는 모두 본인과
+root만 바꿀 수 있어야 하며, 예를 들어 `/tmp` 아래의 디렉터리는 거부합니다. 인자가 없으면 `sandbox.sh`는
+`~/.cache/uinitconverter-sandbox`를 씁니다.
+
 **기대 결과:** 마지막 줄이 `passed: N  failed: 0`입니다(N은 310개 정도, `SANDBOX_JOURNAL=no`이면 조금 더 많습니다). 다음 줄은
 정상이며 실패가 아닙니다.
 - `SKIP transient scope (needs a writable cgroup …)`. cgroup을 만들려면 root가 필요합니다.

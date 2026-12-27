@@ -99,6 +99,10 @@ tests/sandbox.sh ~/sdc
 tests/check.sh ~/sdc 2>&1 | tee ~/sdc/check.out
 ```
 
+Both scripts run programs from this directory, so nobody but you and root may be
+able to change it or a directory above it. They refuse one below `/tmp`, for
+example. Without an argument, `sandbox.sh` uses `~/.cache/uinitconverter-sandbox`.
+
 **Expected:** the last line is `passed: N  failed: 0` (N is about 310, a few
 more with `SANDBOX_JOURNAL=no`). These
 lines are normal and not failures:

@@ -77,11 +77,12 @@ check_shell() {
     return "$rc"
 }
 
-# A work directory of its own, under a short path for the suite's sockets.
+# A work directory of its own, which sandbox.sh makes anew: not in /tmp, where
+# another user could take its name.
 sandbox_suite() {
-    local w rc
-    w=$(mktemp -d "${TMPDIR:-/tmp}/sdc.XXXXXX") || return 1
-    rm -rf "$w"
+    local w rc cache=${XDG_CACHE_HOME:-$HOME/.cache}
+    mkdir -p "$cache" || return 1
+    w=$(mktemp -d "$cache/sdc.XXXXXX") || return 1
     if tests/sandbox.sh "$w"; then
         tests/check.sh "$w"
         rc=$?

@@ -93,7 +93,7 @@ on the host changes):
 ```sh
 cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
-tests/sandbox.sh /tmp/sb && tests/check.sh /tmp/sb; tests/sandbox.sh /tmp/sb stop
+tests/sandbox.sh ~/sdc && tests/check.sh ~/sdc; tests/sandbox.sh ~/sdc stop
 ```
 
 See [TESTING-us.md](../TESTING-us.md) for the variants
@@ -169,7 +169,7 @@ The whole suite, on exactly the tree you'll tag:
 cargo fmt --check && cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
 for v in "" SANDBOX_JOURNAL=no SANDBOX_FDSTORE=no; do
-    env $v tests/sandbox.sh /tmp/sb && env $v tests/check.sh /tmp/sb; env $v tests/sandbox.sh /tmp/sb stop
+    env $v tests/sandbox.sh ~/sdc && env $v tests/check.sh ~/sdc; env $v tests/sandbox.sh ~/sdc stop
 done
 ```
 

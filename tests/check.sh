@@ -5,6 +5,8 @@ set -u
 
 W=$1
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sdc-test
+# Programs in $W/bin run from here on.
+"$(dirname "$0")/private-dir.sh" "$W" || exit 2
 # The unlabelled s6-rc-update copies (see sandbox.sh), for the daemon this
 # script starts and its own s6-rc-set-* calls.
 PATH=$W/bin:$PATH
@@ -1767,6 +1769,27 @@ expect_eq "stop-services without the daemon" "$?:$(s6-rc -l "$D/live" -a list)" 
 grep -q 'uinitconverterd: starting' "$D/stop2.out" && bad "the daemon was started" || ok "the daemon isn't started for it"
 s6-svscanctl -t "$D/scan"
 wait $downscan
+
+section "work directories that others can change"
+mkdir -p "$W/own" "$W/pub/sb"
+chmod 1777 "$W/pub"
+ln -s "$W/pub/sb" "$W/own/to-pub"
+ln -s "$W/own" "$W/pub/to-own"
+private() { "$(dirname "$0")/private-dir.sh" "$1" 2>/dev/null && echo yes || echo no; }
+expect_eq "private-dir.sh: one's own directory, or one that isn't there yet" \
+    "$(private "$W/own") $(private "$W/own/new/sb")" "yes yes"
+expect_eq "private-dir.sh: no directory like /tmp, none in it, no symlink to or from there" \
+    "$(private "$W/pub") $(private "$W/pub/sb") $(private "$W/pub/new") $(private "$W/own/to-pub") $(private "$W/pub/to-own/sb")" \
+    "no no no no no"
+# If they did go on, sandbox.sh would stop at its runtime directory (below a
+# file here) and check.sh at the mark of an earlier check.
+touch "$W/pub/sb/checked"
+for s in sandbox check; do
+    expect_eq "$s.sh refuses such a work directory" \
+        "$(XDG_RUNTIME_DIR="$W/checked" "$(dirname "$0")/$s.sh" "$W/pub/sb" 2>&1 | cut -c1-29)" \
+        "error: other users can change"
+done
+[ -e "$W/pub/sb/checked" ] && ok "and leaves it as it is" || bad "sandbox.sh deleted a work directory it refused"
 
 section "end state"
 # A shared lock needs only a file one can read: another user could hold up
