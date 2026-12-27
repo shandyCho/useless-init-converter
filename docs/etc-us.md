@@ -783,7 +783,7 @@ crates/                    the core (one Cargo workspace)
   uinitconverter-install/        enable/disable/mask/preset, unit file state
   uinitconverter-exec/           how a service process is set up:
     sandbox.rs             namespaces and mounts, in systemd's order; sandbox/: mounts.rs,
-                           private.rs (/dev, /sys, loopback), caps.rs, userns.rs
+                           private.rs (/tmp, /dev, /sys, loopback), caps.rs, userns.rs
     seccomp.rs             SystemCallFilter=; seccomp/: restrictions.rs (the other
                            seccomp-based settings), libseccomp.rs
     bpf.rs                 DevicePolicy=/DeviceAllow= and IPAddressDeny=/IPAddressAllow= (cgroup eBPF);

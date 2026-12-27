@@ -218,6 +218,18 @@ if unshare -Urm true 2>/dev/null; then
     case $(top /usr) in ro,*) ok "confine as root: ProtectSystem=full" ;; *) bad "confine as root: /usr is $(top /usr)" ;; esac
     grep -q '^devnull-ok$' "$R/confine.mnt" && ok "confine as root: /dev/null writable" || bad "confine as root: /dev/null not writable"
     awk '$5 == "/tmp" && $4 != "/"' "$R/confine.mnt" | grep -q . && ok "confine as root: private /tmp" || bad "confine as root: /tmp not private"
+    # On /tmp and /var/tmp, not in RUN_DIR (/run). confine has no finish that
+    # would remove them.
+    for d in tmp var-tmp; do
+        l=$(readlink "$R/run/units/confined.service/private/$d")
+        case $l in
+        /tmp/systemd-private-*/tmp | /var/tmp/systemd-private-*/tmp)
+            ok "confine as root: private $d not in RUN_DIR"
+            rmdir "$l" "${l%/tmp}"
+            ;;
+        *) bad "confine as root: private $d is '$l'" ;;
+        esac
+    done
 else
     echo "SKIP confine as root (no user namespaces)"
 fi

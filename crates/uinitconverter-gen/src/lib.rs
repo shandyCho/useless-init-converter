@@ -137,6 +137,49 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// PrivateTmp= makes directories on /tmp and /var/tmp, so the service
+    /// starts after their mounts and tmpfiles even with DefaultDependencies=no.
+    #[test]
+    fn private_tmp_orders_after_tmp() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-ptmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (units, extra) = (tmp.join("units"), tmp.join("extra"));
+        fs::create_dir_all(&units).unwrap();
+        fs::create_dir_all(extra.join("tmpfiles-setup")).unwrap();
+        fs::write(extra.join("tmpfiles-setup/type"), "oneshot\n").unwrap();
+        let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        for w in ["tmp", "srv"] {
+            write(
+                &format!("{w}.mount"),
+                &format!(
+                    "[Unit]\nDefaultDependencies=no\n[Mount]\nWhat=tmpfs\nWhere=/{w}\nType=tmpfs\n"
+                ),
+            );
+        }
+        write(
+            "private.service",
+            "[Unit]\nDefaultDependencies=no\n[Service]\nExecStart=/bin/true\nPrivateTmp=yes\n",
+        );
+        write(
+            "plain.service",
+            "[Unit]\nDefaultDependencies=no\n[Service]\nExecStart=/bin/true\n",
+        );
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units];
+        cfg.extra_source = vec![extra];
+
+        let plan = plan(&cfg);
+        let deps: Vec<&str> = plan.units["private.service"]
+            .deps
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(deps, ["tmp.mount", "tmpfiles-setup"]);
+        assert!(plan.units["plain.service"].deps.is_empty());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     /// Accept=yes on a unix path: a longrun of its own running `accept`,
     /// with the template's Wants=; TCP, two listeners and a Type=notify
     /// template are skipped with the reason.

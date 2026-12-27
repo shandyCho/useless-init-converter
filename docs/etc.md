@@ -679,7 +679,7 @@ crates/                    본체 (Cargo 작업공간 하나)
   uinitconverter-install/        enable/disable/mask/preset, 유닛 파일 상태
   uinitconverter-exec/           서비스 프로세스를 준비하는 부분:
     sandbox.rs             네임스페이스와 마운트(systemd의 순서대로). sandbox/: mounts.rs,
-                           private.rs(/dev, /sys, loopback), caps.rs, userns.rs
+                           private.rs(/tmp, /dev, /sys, loopback), caps.rs, userns.rs
     seccomp.rs             SystemCallFilter=. seccomp/: restrictions.rs(나머지 seccomp 기반
                            설정), libseccomp.rs
     bpf.rs                 DevicePolicy=/DeviceAllow=, IPAddressDeny=/IPAddressAllow=(cgroup eBPF).

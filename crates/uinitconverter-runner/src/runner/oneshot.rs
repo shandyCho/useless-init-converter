@@ -82,12 +82,17 @@ impl Runner {
         Self::stop_on_sigterm();
         self.enter_cgroup();
         if let Err(e) = self.prepare_start() {
+            self.remove_private_tmp();
             log(self.id(), &e);
             self.st.set(keys::RESULT, result::RESOURCES);
             self.st.stamp(keys::INACTIVE_ENTER);
             return 0;
         }
-        match self.check_conditions() {
+        let checked = self.check_conditions();
+        if checked != Ok(true) {
+            self.remove_private_tmp();
+        }
+        match checked {
             Ok(true) => {}
             Ok(false) => {
                 log(self.id(), "condition check failed, skipped");

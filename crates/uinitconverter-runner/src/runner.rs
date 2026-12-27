@@ -73,6 +73,8 @@ pub struct Runner {
     sandbox: Sandbox,
     notify_fd: Option<i32>,
     is_root: bool,
+    /// This is the `finish` command, whose time s6 limits.
+    in_finish: bool,
     /// Start timeout for commands run by the runner itself (oneshots, forking).
     deadline: std::cell::Cell<Option<std::time::Instant>>,
     /// What `deadline` limits, for the log: "start", or "stop" for ExecStop=.
@@ -155,6 +157,7 @@ impl Runner {
             writable_dirs: Vec::new(),
             notify_fd: None,
             is_root,
+            in_finish: false,
             deadline: std::cell::Cell::new(None),
             deadline_what: std::cell::Cell::new("start"),
             timed_out: std::cell::Cell::new(false),

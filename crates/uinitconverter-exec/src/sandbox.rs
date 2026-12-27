@@ -23,6 +23,7 @@ mod userns;
 
 pub use caps::*;
 use mounts::*;
+pub use private::take_private_tmp;
 use private::*;
 pub use userns::*;
 
@@ -53,6 +54,10 @@ fn path_entries(unit: &Unit, key: &str) -> Vec<(String, bool)> {
 }
 
 pub struct Sandbox {
+    /// The unit's name, for the names of its PrivateTmp= directories.
+    unit: String,
+    /// In the unit state dir: symlinks to the private /tmp and /var/tmp (see
+    /// make_private_tmp()).
     pub private_tmp: Option<(PathBuf, PathBuf)>,
     /// Mount point for building the PrivateDevices= /dev (unit state dir).
     pub private_dev: Option<PathBuf>,
@@ -107,6 +112,7 @@ impl Sandbox {
         };
         let private_network = on("PrivateNetwork");
         Sandbox {
+            unit: unit.id.clone(),
             private_tmp,
             private_dev: on("PrivateDevices").then(|| run_dir.join("private-dev")),
             private_network,
@@ -170,21 +176,22 @@ impl Sandbox {
     /// processes of one unit invocation).
     pub fn prepare(&self) -> Result<(), String> {
         if let Some((tmp, vtmp)) = &self.private_tmp {
-            // As systemd's /tmp/systemd-private-*: the 1777 directories sit
-            // in a 0700 one, so only the unit (through its bind mounts)
-            // reaches them, not every user through RUN_DIR. Set each time:
-            // older runs left it 0755.
             if let Some(base) = tmp.parent() {
                 use std::os::unix::fs::PermissionsExt;
+                // Left by a run that had no finish.
+                for d in take_private_tmp(base) {
+                    let _ = fs::remove_dir_all(d);
+                }
                 fs::create_dir_all(base).map_err(|e| format!("{}: {e}", base.display()))?;
                 fs::set_permissions(base, fs::Permissions::from_mode(0o700))
                     .map_err(|e| format!("{}: {e}", base.display()))?;
             }
-            for d in [tmp, vtmp] {
-                fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-                let c = cstr(&d.display().to_string());
-                unsafe { libc::chmod(c.as_ptr(), 0o1777) };
+            let mut labels = vec![make_private_tmp("/tmp", &self.unit, tmp)?];
+            if Path::new("/var/tmp").is_dir() {
+                labels.push(make_private_tmp("/var/tmp", &self.unit, vtmp)?);
             }
+            // As systemd: /tmp's own label, not the one init's files get there.
+            crate::selinux::label_as(&labels);
         }
         if let Some(d) = &self.private_dev {
             fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -322,15 +329,18 @@ impl Sandbox {
             set_readonly(d, true)?;
         }
 
-        // Writable even under ProtectSystem=strict: the private dirs live in
-        // RUN_DIR, which strict may have made read-only (it needn't be under
-        // /run), and a bind keeps that flag.
+        // Writable even under ProtectSystem=strict, which made the file
+        // systems the private dirs live on read-only: a bind keeps that flag.
         if let Some((tmp, vtmp)) = &self.private_tmp {
-            bind(&tmp.display().to_string(), "/tmp")?;
-            set_readonly("/tmp", false)?;
+            use std::os::fd::AsRawFd;
+            // Both opened first: the bind on /tmp covers the paths below it.
+            let mut dirs = vec![("/tmp", open_private_tmp(tmp)?)];
             if Path::new("/var/tmp").is_dir() {
-                bind(&vtmp.display().to_string(), "/var/tmp")?;
-                set_readonly("/var/tmp", false)?;
+                dirs.push(("/var/tmp", open_private_tmp(vtmp)?));
+            }
+            for (at, (dir, ro)) in &dirs {
+                bind(&format!("/proc/self/fd/{}", dir.as_raw_fd()), at)?;
+                set_readonly(at, *ro)?;
             }
         }
 
@@ -455,8 +465,8 @@ impl Sandbox {
 mod tests {
     use super::*;
 
-    /// PrivateTmp=: the 1777 directories are reachable only through a 0700
-    /// parent, also when an older run left it 0755.
+    /// PrivateTmp=: the 1777 directories are reachable only through 0700
+    /// parents, also when an older run left "private" 0755.
     #[test]
     fn private_tmp_parent_is_closed() {
         use std::os::unix::fs::PermissionsExt;
@@ -468,8 +478,21 @@ mod tests {
         sb.prepare().unwrap();
         let mode = |p: &str| fs::metadata(dir.join(p)).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode("private"), 0o700);
-        assert_eq!(mode("private/tmp"), 0o1777);
-        assert_eq!(mode("private/var-tmp"), 0o1777);
+        let mut names = vec!["tmp"];
+        if Path::new("/var/tmp").is_dir() {
+            names.push("var-tmp");
+        }
+        for n in &names {
+            assert_eq!(mode(&format!("private/{n}")), 0o1777);
+        }
+        let made = take_private_tmp(&dir.join("private"));
+        assert_eq!(made.len(), names.len());
+        for d in &made {
+            let m = fs::symlink_metadata(d).unwrap();
+            assert!(m.is_dir() && m.permissions().mode() & 0o7777 == 0o700);
+            fs::remove_dir_all(d).unwrap();
+        }
+        assert!(!dir.join("private").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

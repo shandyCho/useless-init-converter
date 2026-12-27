@@ -4,7 +4,8 @@ use super::*;
 
 impl Runner {
     /// longrun `finish` script: cleanup and Restart= policy.
-    pub fn cmd_finish(self, exit_code: i32, signum: i32) -> i32 {
+    pub fn cmd_finish(mut self, exit_code: i32, signum: i32) -> i32 {
+        self.in_finish = true;
         let stopped = !supervisor::wanted_up();
         // Stopped: an on-demand service waits for activity again next time.
         if stopped {
@@ -231,6 +232,26 @@ impl Runner {
             }
         }
         self.remove_runtime_dirs();
-        let _ = fs::remove_dir_all(self.st.dir.join("private"));
+        self.remove_private_tmp();
+    }
+
+    /// The PrivateTmp= directories. In the finish script by a process of its
+    /// own, as systemd: /var/tmp is on disk, and s6 would kill a finish that
+    /// takes long over a large tree before it recorded the result.
+    pub(super) fn remove_private_tmp(&self) {
+        let dirs = sandbox::take_private_tmp(&self.st.dir.join("private"));
+        if dirs.is_empty() {
+            return;
+        }
+        let remove = || {
+            for d in &dirs {
+                let _ = fs::remove_dir_all(d);
+            }
+        };
+        if self.in_finish {
+            let _ = double_fork(remove);
+        } else {
+            remove();
+        }
     }
 }

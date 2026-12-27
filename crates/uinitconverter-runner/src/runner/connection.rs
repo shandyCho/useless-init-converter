@@ -298,6 +298,8 @@ pub fn connection_main(cfg: &Config, name: &str) -> i32 {
     }
     let origin = own_cgroup();
     let ok = r.run_connection();
+    // Also those of a connection that ended before its cleanup (a condition).
+    r.remove_private_tmp();
     // Out of the instance's cgroup, so it can go.
     if let (Some(dir), Some(back)) = (r.cgroup_dir(), origin) {
         if dir != back

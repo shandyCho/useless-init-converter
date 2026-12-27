@@ -128,7 +128,18 @@ fn raw_dependencies(ld: &Loader, unit: &Unit) -> Raw {
         wants.push("dbus.socket".into());
         after.push("dbus.socket".into());
     }
+    // As systemd: its directories are on /tmp and /var/tmp (their mounts:
+    // plan()), where tmpfiles removes those it finds at boot.
+    if private_tmp(unit) {
+        wants.push("systemd-tmpfiles-setup.service".into());
+        after.push("systemd-tmpfiles-setup.service".into());
+    }
     (requires, wants, after, before)
+}
+
+/// PrivateTmp=yes: the runner makes directories on /tmp and /var/tmp.
+fn private_tmp(unit: &Unit) -> bool {
+    unit.utype() == "service" && unit.get_bool("Service", "PrivateTmp", false)
 }
 
 /// Ordering: After= plus reversed Before= of other units.
@@ -410,7 +421,11 @@ pub fn plan(cfg: &Config) -> Plan {
         }
         let socket_deps: BTreeSet<String> = by_socket.difference(&by_name).cloned().collect();
         // RequiresMountsFor=: depend on the mount units covering those paths.
-        for path in unit.get_words("Unit", "RequiresMountsFor") {
+        let mut paths = unit.get_words("Unit", "RequiresMountsFor");
+        if private_tmp(unit) {
+            paths.extend(["/tmp".to_string(), "/var/tmp".to_string()]);
+        }
+        for path in paths {
             for (m, w) in &mount_points {
                 if w != "/" && (path == *w || path.starts_with(&format!("{w}/"))) {
                     deps.insert(m.clone());
