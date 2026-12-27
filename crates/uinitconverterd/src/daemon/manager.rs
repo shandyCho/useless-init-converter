@@ -359,6 +359,7 @@ impl Daemon {
             "StartTransientUnit" => self.start_transient(c, msg).await,
             "AttachProcessesToUnit" => self.attach_processes(c, msg).await,
             "SetUnitProperties" => {
+                self.check_long(c, msg).await?;
                 let (name, _runtime, props): (String, bool, Vec<(String, OwnedValue)>) =
                     Self::args(msg)?;
                 self.set_unit_properties(c, msg, &name, &props).await

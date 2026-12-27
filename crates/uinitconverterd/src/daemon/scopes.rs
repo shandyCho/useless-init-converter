@@ -32,8 +32,9 @@ pub(super) fn subcgroup(sub: &str) -> Option<&str> {
         .then_some(rel)
 }
 
-/// The longest AttachProcessesToUnit body taken without manage-units: 3000
-/// PIDs beside the longest unit name and path. systemd --user sends one PID.
+/// The longest body of AttachProcessesToUnit and Set(Unit)Properties read
+/// before the caller has manage-units: 3000 PIDs beside the longest unit name
+/// and path. systemd --user sends one PID.
 pub(super) const ATTACH_BODY_MAX: usize = 16 * 1024;
 
 /// Whose turn it is to have a list of processes attached: any user may send
@@ -478,12 +479,19 @@ impl Daemon {
         unit_of_cgroup(&cg)
     }
 
-    pub(super) async fn attach_processes(&self, c: &Peer, msg: &Message) -> R<()> {
-        // Before the list is even read, which takes its time too.
+    /// Before a call's arguments are even read, which takes time and memory
+    /// too (a property's byte array has many times its size): a long one needs
+    /// manage-units first. Whether it was long.
+    pub(super) async fn check_long(&self, c: &Peer, msg: &Message) -> R<bool> {
         let long = msg.body().len() > ATTACH_BODY_MAX;
         if long {
             self.require_privileged(c, msg).await?;
         }
+        Ok(long)
+    }
+
+    pub(super) async fn attach_processes(&self, c: &Peer, msg: &Message) -> R<()> {
+        let long = self.check_long(c, msg).await?;
         let (name, sub, pids): (String, String, Vec<u32>) = Self::args(msg)?;
         let pids = distinct(pids);
         let Some(sub) = subcgroup(&sub) else {
