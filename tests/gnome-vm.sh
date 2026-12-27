@@ -88,14 +88,17 @@ fetch() {
     [ -r "$key" ] || key=/usr/share/pki/rpm-gpg/RPM-GPG-KEY-$FEDORA-fedora
     [ -r "$key" ] || die "no Fedora $FEDORA key (install fedora-gpg-keys)"
     gpg --dearmor <"$key" >"$D/fedora.gpg"
-    gpgv --keyring "$D/fedora.gpg" "$D/CHECKSUM" 2>"$D/gpgv.log" || { cat "$D/gpgv.log" >&2; die "CHECKSUM signature not valid"; }
-    img=$(grep -o -E "Fedora-Cloud-Base-Generic-$FEDORA-[0-9.]+\.x86_64\.qcow2" "$D/CHECKSUM" | head -1)
+    # The signature covers only the signed block, and gpgv accepts a file with
+    # other text around it: read the name and the hash from gpgv's output.
+    gpgv --keyring "$D/fedora.gpg" --output - "$D/CHECKSUM" >"$D/CHECKSUM.verified" 2>"$D/gpgv.log" ||
+        { rm -f "$D/CHECKSUM.verified"; cat "$D/gpgv.log" >&2; die "CHECKSUM signature not valid"; }
+    img=$(grep -o -E "Fedora-Cloud-Base-Generic-$FEDORA-[0-9.]+\.x86_64\.qcow2" "$D/CHECKSUM.verified" | head -1)
     [ -n "$img" ] || die "no Generic qcow2 in CHECKSUM"
     if [ ! -s "$D/$img" ]; then
         get -o "$D/$img.part" "$base/$img"
         mv "$D/$img.part" "$D/$img"
     fi
-    (cd "$D" && grep -E "^SHA256 \($img\)" CHECKSUM | sha256sum -c -) || die "checksum mismatch for $img"
+    (cd "$D" && grep -E "^SHA256 \($img\)" CHECKSUM.verified | sha256sum -c -) || die "checksum mismatch for $img"
     ln -sf "$img" "$D/cloud.qcow2"
     echo "gnome-vm: $D/$img verified"
 }
