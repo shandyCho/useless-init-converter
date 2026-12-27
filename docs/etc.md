@@ -145,6 +145,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | `initconvert` | 위의 모든 명령(`stop-atom`/`confine`/`accept`/`accept-finish`/`connection` 제외) | 사용자가 쓰는 명령(`/usr/bin/initconvert`)입니다. 해당 명령을 처리하는 도구를 실행하므로 `initconvert reload`도 그대로 동작합니다. `fdstore`, `journal-relay`, `linkwatch`, `notify`는 설치되어 있으면 독립 도구를 실행합니다. |
 | | `log UNIT [-f]` | 서비스 로그를 보여 줍니다. 이 설치가 로그를 두는 곳에 따라 `journalctl -u`이거나, `JOURNAL=no`이면 s6-log 디렉터리에 대한 `tail`입니다. 유닛을 시작하거나 멈출 때는 `systemctl`이나 `s6-rc`를 씁니다. `initconvertd`는 데몬 역할만 합니다. |
 | | `rc stop-starts` | `rc.shutdown`이 가장 먼저 하는 일입니다. 서비스를 시작하고 있는 `s6-rc` 변경(부팅의 것이나 데몬의 것)과 그 변경이 실행 중인 oneshot을 끝냅니다. 그동안 시작된 서비스는 s6-rc에 기록해 순서대로 `ExecStop=`과 함께 멈추게 하고, 준비되지 않은 것은 바로 멈춥니다. `--live DIR`는 다른 live 디렉터리용입니다(테스트). |
+| | `rc start-before-network RUNLEVEL LIMIT_MS` | `rc.init`이 런레벨 변경보다 먼저 하는 일입니다. `network-pre.target`보다 먼저 시작할 서비스 가운데 RUNLEVEL에 있는 것을 올립니다([구현된 기능](#구현된-기능) 참고). `--live DIR`는 위와 같습니다(테스트). |
 | | `rc stop-services` | `rc.shutdown`의 마지막 단계입니다. 모든 s6-rc 서비스를 3분 안에 멈추며, initconvertd와 그것이 필요로 하는 것(버스 포함)은 나머지가 모두 멈춘 뒤에 멈춥니다. `--live DIR`는 위와 같습니다. |
 | | `rc stop-instances` | `rc.shutdown`(`initconvert rc shutdown`)이 그다음에 하는 일입니다. `dbus-send` 호출 하나로, s6-rc가 서비스를 멈추기 전에 그 서비스들 뒤에 순서가 잡힌 요청 시 인스턴스(`user@UID` 등)를 멈추라고 데몬에 요청합니다. |
 | | `init` | s6 부팅 항목을 설정합니다([`initconvert init`이 하는 일](#initconvert-init이-하는-일) 참고). |
@@ -175,6 +176,13 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - `Requires=`, `Requisite=`, `BindsTo=`, 그리고 `After=`/`Before=`와 함께 쓰인 `Wants=`는 s6-rc 의존성이 됩니다. 타깃은 `Wants=` 대상을 모두 포함합니다.
 - `.wants/`, `.requires/`, `.upholds/` 디렉터리, 별칭, 템플릿/인스턴스, 마스킹, 드롭인, 지정자(specifier).
 - 암묵적 의존성: `DefaultDependencies=` → `sysinit.target`, `Type=dbus` → `dbus.socket`. `DefaultDependencies=no`인 유닛도 부팅 때는 의존성 없이 `mount-api` 초기 단계(API 파일 시스템, `/run` 레이블 재지정) 다음에 시작합니다. rc.init이 부팅 변경보다 먼저 `mount-api`만 따로 s6-rc 변경으로 올리기 때문입니다. systemd의 PID 1이 어느 유닛보다 먼저 이것들을 준비하는 것과 같습니다. `BusName=`이 있는(다른 `Type=`의) 서비스도 `dbus.socket` 다음에 시작합니다. systemd는 이런 서비스를 버스 활성화로 시작하지만, 여기서는 소켓 유닛이 부팅 때 시작할 수 있기 때문입니다.
+- 요구 관계가 없는 `After=`/`Before=`는 s6-rc 의존성이 되지 않습니다. 의존성으로 만들면 앞 유닛을 멈출 때 뒤 유닛도 멈추기 때문입니다. 부팅 때는 이런 순서 가운데 하나, 네트워크보다 먼저 시작하는 방화벽을 지킵니다. 생성기가 `network-pre.target` 바로 앞에 순서가 잡힌 서비스와, 그 서비스들보다 앞에 순서가 잡힌 서비스(`iptables`보다 먼저인 `ipset`)를 번호가 붙은 번들(`uinitconverter-before-network-000`, ...)로 씁니다. rc.init은 `sysinit.target` 다음, 부팅 변경 전에 그중 런레벨에 있는 것을 번들 순서대로 하나씩 올립니다. 비활성화된 것은 시작하지 않으며, 오프라인 업데이트에서는 이 단계가 없습니다. 한계:
+  - 어떤 서비스든(`cloud-init-local`도) 모두 합쳐 30초를 받습니다. 넘으면 rc.init이 로그를 남기고 그것들 없이 부팅을 계속하므로, 네트워크가 필터 없이 올라옵니다. 멈춰 버린 시작을 끝내는 데 10초가 더 걸릴 수 있고, 부팅 변경이 그것을 다시 시작합니다.
+  - 방화벽은 시작에 실패했더라도 그 유닛이 올라오면 올라온 것으로 봅니다. Fedora 45의 `firewalld.service`에는 `Type=`이 없어서 systemd에서와 같이 규칙을 읽기 전, 프로그램이 시작된 때 올라온 것이 됩니다.
+  - `sysinit.target`은 시간제한 없이 올라오므로, 그 아래에서 멈춰 버린 유닛은 이제 그 유닛에 의존하지 않는 것(dbus, `sshd.socket`, `debug-shell` 등)도 붙잡습니다. tty9의 로그인은 그대로입니다.
+  - initconvertd가 필요한 것은 부팅 변경에 맡깁니다(로그를 남깁니다). 모든 `.path`와 `.timer`에는 initconvertd가 필요하므로, `sysinit.target` 아래에 하나라도 있으면(clevis의 `clevis-luks-askpass.path`) 이 단계 전체가 빠집니다. `initconvert plan`이 이를 경고합니다.
+  - reload 없이 `s6 set`으로 바꾸면, 그렇게 활성화한 방화벽은 여전히 먼저 시작하지만 그보다 앞에 순서가 잡힌 서비스보다 먼저일 수 있습니다. 그렇게 비활성화한 방화벽보다 앞에 순서가 잡힌 서비스는 여전히 일찍 시작합니다. 하나를 mask하면 그 번들 전체가 빠지므로 같은 번들의 나머지도 먼저 시작하지 않으며, unmask한 것도 먼저 시작하지 않습니다.
+  - 다루지 않는 것: 나중의 시작, 네트워크 관리자 자체보다만 앞서거나(`Before=NetworkManager.service`) 자기 타깃을 통해 순서가 잡힌 방화벽, 그리고 `WantedBy=`나 `RequiredBy=network-pre.target`은 있지만 `Before=`가 없는 방화벽(systemd는 이런 유닛을 스스로 타깃 앞에 둡니다). 그 자체가 네트워크를 필요로 하거나 네트워크 뒤에 순서가 잡힌 서비스는 부팅 변경에 맡기고, 방화벽도 그것을 기다리지 않습니다(`initconvert plan`이 경고합니다). `.mount` 유닛과 `/etc/s6/sources`에 직접 둔 서비스도 기다리지 않습니다. 거기에 둔 방화벽은 먼저 시작하지 않고, 거기에 둔 네트워크 관리자는 네트워크 관리자로 알아보지 못합니다.
 - 의존성 순환은 컴파일을 실패시키는 대신 끊고 보고합니다.
 - `DEP_MAP`은 systemd 유닛을 직접 작성한 s6 서비스에 대응시킵니다. 예: `dbus.service` → `dbus`.
 - 활성화된 `.socket`은 자신의 서비스도 함께 포함합니다. 소켓은 러너가 바인드하며, 이름 또는 `Service=`로 짝을 찾습니다. 부팅에서 소켓을 통해서만 포함되는 서비스(sockets.target이 `virtlogd.socket`을 요구하고 `virtlogd.service`를 요구하는 유닛은 없음)는 요청 시(on-demand) 서비스입니다. 러너는 소켓만 바인드하고 기다립니다(`run --on-demand`, `initconvert plan`의 "on demand").
@@ -763,6 +771,7 @@ tests/                     비특권 샌드박스, 시나리오 검사, systemct
 | `initconvert-gen reload`와 `plan`의 출력 | `base/genout.rs`(형식은 파일 맨 위), `Reloaded`, `plan_entry` | gen이 출력하고 데몬이 읽습니다(reload의 유닛 수, 데이터베이스, 세트 변경. 유닛을 관리할 수 없는 이유) | `genout::tests`(출력과 해석의 왕복. gen은 이 함수들로만 출력합니다) |
 | 생성된 데이터베이스의 색인 | `base/index.rs`, `Index::render`와 `Index::load` | gen이 쓰고 러너와 데몬이 읽음 | `index::tests::render_and_load_round_trip` |
 | 종료 표시(`RUN_DIR/shutting-down`) | `base/config.rs`, `SHUTTING_DOWN`, `Config::shutting_down` | `initconvert rc shutdown`이 쓰고, 그 뒤로 gen과 데몬은 새로 시작하지 않음 | `config::tests::shutting_down_marker`, `config::contract_tests`(코어에 이름을 리터럴로 쓰지 않음), `check.sh`(데몬의 종료 검사) |
+| `network-pre.target`보다 먼저 시작할 서비스의 번들(`uinitconverter-before-network-NNN`, 번호 순서대로) | `base/config.rs`, `BEFORE_NETWORK` | gen이 쓰고, `initconvert rc init`이 그중 런레벨에 있는 것을 시작함 | gen의 `before_network_bundles`, `config::contract_tests`(코어에 이름을 리터럴로 쓰지 않음), `check.sh`("a firewall starts before the network") |
 
 도구들이 부르는 데몬의 D-Bus 메서드(`LoadUnit`, `StartUnit`, `Reload`, `StopInstances` 등)에는 따로
 테스트가 없습니다. 샌드박스 테스트가 실제 데몬을 실제 클라이언트로 실행합니다.

@@ -42,6 +42,9 @@ pub struct Plan {
     /// pulls in. These get flag-recommended, so a repository set first
     /// sees them as active; after that the set decides.
     pub boot: BTreeSet<String>,
+    /// The services to start before network-pre.target, in steps, whether
+    /// the boot starts them or not (config::BEFORE_NETWORK).
+    pub before_network: Vec<BTreeSet<String>>,
     /// Every unit loaded for the database, by id (the translated ones, the
     /// sockets a service's runner binds, `Accept=yes` templates): written
     /// into the database as snapshots (snapshot.rs), so the tools run what
@@ -537,9 +540,118 @@ pub fn plan(cfg: &Config) -> Plan {
     break_cycles(&mut plan);
     let aliases = plan.aliases.clone();
     resolve_conflicts(&mut plan, &loaded, &aliases);
-    plan.boot = boot_closure(&plan);
+    plan.boot = closure(&plan, plan.default_target.iter().cloned().collect());
     mark_on_demand(&mut plan, &socket_activated);
+    if let Some(pre) = resolve("network-pre.target", &plan) {
+        order_before_network(cfg, &mut plan, &after_sets, &pre);
+    }
     plan
+}
+
+/// Plan::before_network. After=/Before= alone give no s6-rc dependency, so
+/// the boot starts these first: the services ordered directly before the
+/// target, enabled or not (rc.init looks), and the services those are ordered
+/// after (ipset before iptables), each a step after them. Only the order of
+/// what the boot starts counts: a disabled one's would bring others forward.
+/// One that is ordered after the target itself, or needs such a service
+/// (network-online.target's), would bring the network up: it is left to the
+/// boot's change, and what it is ordered after still comes first.
+/// Not followed through targets: every service is after basic.target.
+/// rc.init leaves out one that needs initconvertd, all of them when
+/// sysinit.target does.
+fn order_before_network(
+    cfg: &Config,
+    plan: &mut Plan,
+    after: &BTreeMap<String, BTreeSet<String>>,
+    pre: &str,
+) {
+    let daemon = &cfg.daemon_service;
+    let of = |id: &str| after.get(id).into_iter().flatten();
+    // After the target, also through others (network-online.target).
+    let late = |id: &str| {
+        let (mut seen, mut stack) = (BTreeSet::new(), vec![id.to_string()]);
+        while let Some(id) = stack.pop() {
+            let new = of(&id).filter(|n| n.ends_with(".target") && seen.insert((*n).clone()));
+            stack.extend(new.cloned());
+        }
+        seen.contains(pre)
+    };
+    let service = |id: &&String| id.ends_with(".service") && plan.units.contains_key(*id);
+    // The set's active services (plan.boot for one it doesn't know yet), and
+    // what they need: s6-rc-set-fix -u makes that active too.
+    let active = |p: &&Planned| match install::set_rx(cfg, &p.id) {
+        Some(rx) => rx == "always" || rx == "active",
+        None => plan.boot.contains(&p.id),
+    };
+    let atoms = plan.units.values().filter(|p| p.kind != Kind::Bundle);
+    let started = closure(plan, atoms.filter(active).map(|p| p.id.clone()).collect());
+    // The one after the target that `id` would bring up, or is. What
+    // sysinit.target needs is up before all of these.
+    let sysinit = closure(plan, vec!["sysinit.target".into()]);
+    let brings_late = |id: &String| {
+        let needs = closure(plan, vec![id.clone()]);
+        let mut needs = needs.difference(&sysinit);
+        needs.find(|n| !n.ends_with(".target") && late(n)).cloned()
+    };
+    // All that is to start before `id`; in a circle, `id` too.
+    let ahead = |id: &String| {
+        let (mut seen, mut stack) = (BTreeSet::new(), vec![id]);
+        while let Some(id) = stack.pop() {
+            for n in of(id).filter(|n| started.contains(id) && service(n)) {
+                if seen.insert(n.clone()) {
+                    stack.push(n);
+                }
+            }
+        }
+        seen.into_iter().partition(|n| brings_late(n).is_none())
+    };
+    let mut rest: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut all = Vec::new();
+    for id in of(pre).filter(service) {
+        if let Some(n) = brings_late(id) {
+            let w = format!("not started before {pre}: it is or needs {n}, ordered after it");
+            all.push((id.clone(), vec![w]));
+            continue;
+        }
+        let (first, left): (_, BTreeSet<_>) = ahead(id);
+        let w = left.iter().filter(|n| started.contains(*n)).map(|n| {
+            format!("doesn't wait for {n} at boot, which is or needs a service after {pre}")
+        });
+        all.push((id.clone(), w.collect()));
+        rest.extend(first.iter().map(|n| (n.clone(), ahead(n).0)));
+        rest.insert(id.clone(), first);
+    }
+    for id in rest.keys() {
+        let mut warnings = Vec::new();
+        for n in closure(plan, vec![id.clone(), "sysinit.target".into()]) {
+            if n != *id && !n.ends_with(".target") && late(&n) {
+                warnings.push(format!(
+                    "to start before {pre}, but needs {n}, ordered after it, which starts first"
+                ));
+            }
+            if plan.units.get(&n).is_some_and(|p| p.deps.contains(daemon)) {
+                warnings.push(format!(
+                    "not started before {pre}: it or sysinit.target needs {n}, which needs {daemon}"
+                ));
+            }
+        }
+        all.push((id.clone(), warnings));
+    }
+    for (id, warnings) in all {
+        if let Some(p) = plan.units.get_mut(&id) {
+            p.warnings.extend(warnings);
+        }
+    }
+    while !rest.is_empty() {
+        // Of those ahead, only a circle's members don't have to be up.
+        let waits = |id, n| rest.get(n).is_some_and(|a: &BTreeSet<_>| !a.contains(id));
+        let step = rest
+            .iter()
+            .filter(|(id, a)| !a.iter().any(|n| waits(*id, n)));
+        let step: BTreeSet<String> = step.map(|(id, _)| id.clone()).collect();
+        rest.retain(|id, _| !step.contains(id));
+        plan.before_network.push(step);
+    }
 }
 
 /// Planned::on_demand: of the services that hold sockets, those the boot
@@ -573,11 +685,11 @@ fn mark_on_demand(plan: &mut Plan, socket_activated: &BTreeSet<String>) {
     }
 }
 
-/// default.target and everything it reaches through bundle contents and
-/// dependencies, with their loggers and `.stop` oneshots.
-fn boot_closure(plan: &Plan) -> BTreeSet<String> {
+/// The units in `stack` (default.target for the boot) and everything they
+/// reach through bundle contents and dependencies, with their loggers and
+/// `.stop` oneshots.
+fn closure(plan: &Plan, mut stack: Vec<String>) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
-    let mut stack: Vec<String> = plan.default_target.iter().cloned().collect();
     while let Some(n) = stack.pop() {
         let Some(p) = plan.units.get(&n) else {
             continue;

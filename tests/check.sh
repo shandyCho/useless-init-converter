@@ -1656,6 +1656,138 @@ expect_eq "after a reload, the edited command" "$(snap_runs)" "two"
 expect_eq "after the reload, NeedDaemonReload is false again" "$(prop snap.service Unit NeedDaemonReload)" "false"
 call StopUnit ss snap.service replace
 
+section "a firewall starts before the network"
+# sandbox.sh boots as rc.init does: the services to start before
+# network-pre.target in changes of their own, then the default bundle.
+FIRST=uinitconverter-before-network-
+pid_ended() { # FILE: the process whose id is its last line has ended
+    pid=$(tail -1 "$1")
+    case $pid in '' | *[!0-9]*) echo "no process id in $1: $pid"; return 1 ;; esac
+    ! ps -p "$pid" > /dev/null
+}
+# This database has no sysinit.target, as when the set masks something in it.
+expect_eq "at boot, slow firewalls, the one after its set, and the network" \
+    "$(tr '\n' ' ' < "$R/net-order.out")" "fw tab-with-set net "
+expect_eq "the first step" "$(s6-rc-db -l "$R/live" contents ${FIRST}000 | sort | tr '\n' ' ')" \
+    "$(printf 'fw%s.service\n' '' -gate -note -off -set -set-off | sort | tr '\n' ' ')"
+expect_eq "the second" "$(s6-rc-db -l "$R/live" contents ${FIRST}001)" "fw-tab.service"
+in_s6rc fw-off.service && bad "a disabled one was started" || ok "a disabled one stays down"
+in_s6rc fw-set-off.service && bad "a disabled set was started" || ok "a disabled set too"
+# Order only, not a dependency: nothing done to fw reaches net.
+net=$(prop net.service Service MainPID)
+call StopUnit ss fw.service replace
+expect_state fw.service inactive/dead
+call StartUnit ss fw.service replace
+expect_state fw.service active/exited
+: > "$R/fw-bad"
+call RestartUnit ss fw.service replace
+expect_state fw.service failed/failed
+$L -b -d change fw.service
+in_s6rc fw.service && bad "s6-rc -d left fw up" || ok "s6-rc -d stops fw"
+expect_eq "the network runs through a stop, a failed restart and s6-rc -d" \
+    "$(prop net.service Service MainPID) $(prop net.service Unit ActiveState)" "$net active"
+# start_first LIMIT_MS: rc.init's change again, and how long it took.
+start_first() {
+    t0=$(date +%s)
+    timeout 60 "$IC" rc start-before-network default "$1" --live "$R/live" > "$W/first.out" 2>&1
+    rc=$?
+    took=$(($(date +%s) - t0))
+}
+start_first 30000
+[ $rc = 0 ] && [ $took -lt 5 ] && ok "a firewall that fails doesn't hold the boot" || bad "exit $rc after $took s: $(cat "$W/first.out")"
+grep -q 'the boot goes on' "$W/first.out" && bad "a failed start counted as not up: $(cat "$W/first.out")" || ok "for s6-rc it is up"
+expect_state fw.service failed/failed
+rm -f "$R/fw-bad"
+# Two that hang: a oneshot and one that is never ready.
+$L -b -d change fw-gate.service fw-note.service fw-tab.service
+rm -f "$R/fw-gate.pids"
+: > "$R/fw-hang"
+start_first 1000
+[ $rc = 0 ] && [ $took -lt 8 ] && ok "given up at the limit" || bad "exit $rc after $took s: $(cat "$W/first.out")"
+grep -q 'not all up (.* the limit of 1000 ms), the boot goes on: .*fw-gate' "$W/first.out" && ok "and logged" || bad "no message: $(cat "$W/first.out")"
+in_s6rc fw-gate.service && bad "fw-gate is up in s6-rc" || ok "down for s6-rc"
+in_s6rc fw-tab.service && bad "the limit began again for the next step" || ok "one limit for all steps"
+pid_ended "$R/fw-gate.pids" && ok "its command is gone before the next change" || bad "its command runs on"
+rm -f "$R/fw-hang"
+$L -b -u change fw-gate.service fw-note.service fw-tab.service
+expect_state fw-gate.service active/exited
+expect_state fw-note.service active/running
+expect_eq "the boot's change ran the oneshot again" "$(lines "$R/fw-gate.pids")" "2"
+expect_eq "the network still runs" "$(prop net.service Service MainPID)" "$net"
+call StartUnit ss fw.service replace
+expect_state fw.service active/exited
+# A database of its own: the early steps (2 s) don't count for the limit, a
+# firewall that needs the daemon is left out, one that fails doesn't stop the
+# next step; another runlevel; a database from before the bundles; early steps
+# that need the daemon; s6-rc-db fails.
+D="$W/first"
+mkdir -p "$D/scan"
+bundle() { # DIR NAME CONTENTS...
+    b=$1/$2
+    mkdir -p "$b/contents.d"
+    echo bundle > "$b/type"
+    shift 2
+    for s; do : > "$b/contents.d/$s"; done
+}
+tree() { # DIR
+    mkdir -p "$1/early" "$1/fw" "$1/fw-d/dependencies.d" "$1/fw-f" "$1/uinitconverterd"
+    echo oneshot | tee "$1/early/type" "$1/fw/type" "$1/fw-f/type" > "$1/fw-d/type"
+    echo false > "$1/fw-f/up"
+    echo longrun > "$1/uinitconverterd/type"
+    printf '#!/bin/sh\nexec sleep 1000\n' > "$1/uinitconverterd/run"
+    : > "$1/fw-d/dependencies.d/uinitconverterd"
+    echo true > "$1/fw-d/up"
+    echo "sh -c \"sleep 2; echo early >> $D/order\"" > "$1/early/up"
+    echo "sh -c \"echo fw >> $D/order\"" > "$1/fw/up"
+    bundle "$1" sysinit.target early
+    bundle "$1" ${FIRST}000 fw-d fw-f
+    bundle "$1" ${FIRST}001 fw
+    bundle "$1" default early fw fw-d fw-f
+    bundle "$1" rescue early
+}
+tree "$D/src"
+s6-rc-compile "$D/db" "$D/src"
+s6-svscan "$D/scan" > "$D/svscan.log" 2>&1 &
+firstscan=$!
+tries=50
+while [ $tries -gt 0 ] && ! s6-svscanctl -a "$D/scan" 2>/dev/null; do tries=$((tries - 1)); sleep 0.1; done
+s6-rc-init -c "$D/db" -l "$D/live" "$D/scan"
+first() { timeout 60 "$IC" rc start-before-network "$1" 1000 --live "$2" 2>&1; }
+expect_eq "a runlevel without them: nothing is started" "$(first rescue "$D/live")$(s6-rc -l "$D/live" -a list)" ""
+first default "$D/live" > "$D/out"
+expect_eq "early steps slower than the limit, then the firewall" "$(tr '\n' ' ' < "$D/order")" "early fw "
+expect_eq "one that needs the daemon is left to the boot's change" "$(grep '^rc.init' "$D/out")" \
+    "rc.init: fw-d not started before the network: it or sysinit.target needs uinitconverterd (or s6-rc-db failed)
+rc.init: not all up (one failed, or the limit of 1000 ms), the boot goes on: fw-f fw"
+expect_eq "a failed one doesn't stop the next step, and only that is up" "$(s6-rc -l "$D/live" -a list | grep -v '^s6rc-' | sort | tr '\n' ' ')" "early fw "
+s6-rc -l "$D/live" -bDa change
+s6-svscanctl -t "$D/scan"
+wait $firstscan
+# Only looked at, so a live directory needs no more than its database.
+rm -r "$D/src/${FIRST:?}000" "$D/src/${FIRST:?}001"
+s6-rc-compile "$D/db-old" "$D/src"
+mkdir "$D/old" "$D/late"
+ln -s ../db-old "$D/old/compiled"
+expect_eq "an older database: nothing done, nothing said" "$(first default "$D/old")" ""
+tree "$D/src2"
+: > "$D/src2/sysinit.target/contents.d/uinitconverterd"
+s6-rc-compile "$D/db-late" "$D/src2"
+ln -s ../db-late "$D/late/compiled"
+expect_eq "early steps that need it: none is started first" "$(first default "$D/late" | grep -c 'not started before the network')" "3"
+# all-dependencies fails: nobody knows what they need.
+mkdir "$D/bin" "$D/gone" "$D/same"
+ln -s ../db "$D/same/compiled"
+cat > "$D/bin/s6-rc-db" <<EOF
+#!/bin/sh
+case " \$* " in *' all-dependencies '*) exit 1 ;; esac
+exec $(command -v s6-rc-db) "\$@"
+EOF
+chmod +x "$D/bin/s6-rc-db"
+expect_eq "s6-rc-db fails for a service: it isn't started first" \
+    "$(PATH="$D/bin:$PATH" first default "$D/same" | grep -c 'not started before the network')" "3"
+ln -s ../db-gone "$D/gone/compiled"
+expect_eq "s6-rc-db fails for the lists: logged" "$(first default "$D/gone" | grep -c 's6-rc-db .* failed$')" "2"
+
 section "linkwatch"
 # A supervisor that started before anyone listened: its "s" went to nobody.
 # A waiter named s6-rc-update (s6-ftrig-wait under that name) waits on it as
@@ -2060,6 +2192,19 @@ $L -b -d change beside2.service stuck-dep.service
 expect_eq "its ExecStop= runs" "$(cat "$R/stuck-dep.out" 2>/dev/null)" "stop"
 expect_eq "the others wait for s6-rc" "$(svup hello.service)" "true"
 rm -f "$R/run/shutting-down"
+# rc.init's change before the boot's: a firewall that hangs.
+$L -b -d change fw-gate.service
+rm -f "$R/fw-gate.pids"
+: > "$R/fw-hang"
+timeout 60 "$IC" rc start-before-network default 30000 --live "$R/live" > "$W/first.out" 2>&1 &
+hold=$!
+wait_file "$R/fw-gate.pids"
+: > "$R/run/shutting-down"
+stop_starts "a firewall that hangs"
+wait $hold
+pid_ended "$R/fw-gate.pids" && ok "its command is gone" || bad "its command runs on"
+expect_eq "it ran once" "$(lines "$R/fw-gate.pids")" "1"
+rm -f "$R/run/shutting-down" "$R/fw-hang"
 # A oneshot, started by the daemon: no start timeout by default.
 call StartUnit ss stuck-oneshot.service replace
 wait_file "$R/stuck-oneshot.pid"

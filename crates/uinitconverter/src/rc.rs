@@ -26,6 +26,10 @@ const SHUTDOWN_MARK: &str = "uinitconverter: shutdown starts";
 /// dist's first early step (dist/s6/mount-api): /proc, /sys, /dev and /run
 /// mounted, /run relabelled.
 const MOUNT_API: &str = "mount-api";
+/// How long the boot waits for config::BEFORE_NETWORK's services in all. A
+/// firewall loads its rules within a second or a few; systemd's 90 s for a
+/// start are long for a whole boot to wait.
+const BEFORE_NETWORK_LIMIT: Duration = Duration::from_secs(30);
 
 fn kmsg(msg: &str) {
     if let Ok(mut f) = fs::OpenOptions::new().write(true).open("/dev/kmsg") {
@@ -133,8 +137,94 @@ fn init(args: &[String]) -> ! {
     {
         eprintln!("rc.init: /system-update exists, booting the offline update");
         rl = "system-update".into();
+    } else {
+        start_before_network(Path::new(LIVE), &rl, BEFORE_NETWORK_LIMIT);
+        // The shutdown ended those changes: no other one after them.
+        if Config::defaults().shutting_down() {
+            exit(0);
+        }
     }
     exec("/etc/s6-linux-init/current/scripts/runlevel", &[rl])
+}
+
+/// The services to start before network-pre.target (firewalls), in changes of
+/// their own before RUNLEVEL's, one per step of config::BEFORE_NETWORK. Their
+/// order gives no s6-rc dependency: with one, stopping the firewall would stop
+/// the network. Only those RUNLEVEL's bundle has: what the set disables stays
+/// down. After `limit`, for all steps, the boot goes on, and RUNLEVEL's change
+/// starts the rest of them beside the network.
+fn start_before_network(live: &Path, runlevel: &str, limit: Duration) {
+    let l = live.to_string_lossy();
+    let db = |args: &[&str]| {
+        let out = lines_of("s6-rc-db", &[&["-l", &l], args].concat());
+        if out.is_none() {
+            eprintln!("rc.init: s6-rc-db {} failed", args.join(" "));
+        }
+        out.unwrap_or_default()
+    };
+    // No steps in a database made before these bundles existed, and no
+    // sysinit.target when the set masks something in it.
+    let mut bundles = db(&["list", "bundles"]);
+    bundles.sort();
+    let mut early: Vec<&str> = bundles.iter().map(String::as_str).collect();
+    early.retain(|b| *b == "sysinit.target");
+    let cfg = Config::load(None).unwrap_or_else(|_| Config::defaults());
+    let daemon = cfg.daemon_service;
+    // initconvertd makes changes of its own once it is up, and the runlevel
+    // script's fails when s6-rc's lock is taken.
+    let without_daemon = |n: &String| {
+        // With `n` itself; without it s6-rc-db failed.
+        let needs = db(&[&["all-dependencies", n], &early[..]].concat());
+        let ok = needs.contains(n) && !needs.contains(&daemon);
+        if !ok {
+            eprintln!(
+                "rc.init: {n} not started before the network: it or sysinit.target needs {daemon} (or s6-rc-db failed)"
+            );
+        }
+        ok
+    };
+    let started = db(&["contents", runlevel]);
+    let steps = bundles.iter();
+    let steps = steps.filter(|b| b.starts_with(config::BEFORE_NETWORK));
+    let mut steps: Vec<_> = steps.map(|b| db(&["contents", b])).collect();
+    for names in &mut steps {
+        names.retain(|n| started.contains(n) && without_daemon(n));
+    }
+    steps.retain(|names| !names.is_empty());
+    if steps.is_empty() {
+        return;
+    }
+    let change = |opts: &[&str], names: &[&str]| {
+        let args = [&["-l", &l, "-v2"], opts, &["-u", "change"], names].concat();
+        run("s6-rc", &args) == Some(0)
+    };
+    // The early steps in a change without the limit, which would end a slow
+    // mount: nearly every service waits for them anyway.
+    change(&[], &early);
+    let end = Instant::now() + limit;
+    let mut late = false;
+    for names in &steps {
+        if Config::defaults().shutting_down() {
+            return;
+        }
+        // 0 is no limit for s6-rc.
+        let left = end.saturating_duration_since(Instant::now()).as_millis();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        late |= left == 0 || !change(&["-t", &left.to_string()], &names);
+    }
+    if !late {
+        return;
+    }
+    let (names, ms) = (steps.concat().join(" "), limit.as_millis());
+    eprintln!(
+        "rc.init: not all up (one failed, or the limit of {ms} ms), the boot goes on: {names}"
+    );
+    // At the limit a oneshot's command gets SIGTERM, and SIGKILL 5 s later.
+    // Its next start is not to run beside that.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !starting_oneshots(live).is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Shutdown (rc.shutdown): every s6-rc service down, dependencies respected.
@@ -524,7 +614,7 @@ pub fn init_selinux(args: &[String]) -> ! {
 }
 
 const USAGE: &str =
-    "usage: initconvert rc init RUNLEVEL | shutdown | shutdown-final | stop-starts [--live DIR] | stop-services [--live DIR] | stop-instances [--bus ADDRESS]";
+    "usage: initconvert rc init RUNLEVEL | start-before-network RUNLEVEL LIMIT_MS [--live DIR] | shutdown | shutdown-final | stop-starts [--live DIR] | stop-services [--live DIR] | stop-instances [--bus ADDRESS]";
 
 /// `[--live DIR]`: another live directory (the sandbox suite's).
 fn live_arg(args: &[String]) -> &Path {
@@ -541,6 +631,12 @@ fn live_arg(args: &[String]) -> &Path {
 pub fn main(args: &[String]) -> ! {
     match args.first().map(String::as_str).unwrap_or("") {
         "init" => init(&args[1..]),
+        "start-before-network" if args.len() > 2 => {
+            let limit = args[2].parse().map(Duration::from_millis);
+            let limit = limit.unwrap_or(BEFORE_NETWORK_LIMIT);
+            start_before_network(live_arg(&args[3..]), &args[1], limit);
+            exit(0)
+        }
         "shutdown" => shutdown(),
         "stop-starts" => {
             let live = live_arg(&args[1..]);
@@ -579,6 +675,11 @@ mod tests {
         assert!(is("/usr/bin/s6-rc -l /run/s6-rc -b -u change a.service"));
         assert!(is("s6-rc change a.service"));
         assert!(is("s6-rc -u change dbus-d"));
+        // start_before_network()'s.
+        assert!(is("s6-rc -l /run/s6-rc -v2 -u change sysinit.target"));
+        assert!(is(
+            "s6-rc -l /run/s6-rc -v2 -t 30000 -u change firewalld.service"
+        ));
         assert!(!is("s6-rc -v2 -t 180000 -bDa change"));
         assert!(!is("s6-rc -l /run/s6-rc -b -d change a.service"));
         assert!(!is("s6-rc --down change a"));

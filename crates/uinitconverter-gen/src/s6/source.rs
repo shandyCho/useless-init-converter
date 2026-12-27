@@ -99,6 +99,19 @@ pub fn write_source(cfg: &Config, plan: &Plan, dir: &Path) -> std::io::Result<()
         }
     }
 
+    // Without what the set masks: s6-rc leaves out a bundle that has a
+    // masked service.
+    for (n, step) in plan.before_network.iter().enumerate() {
+        let b = dir.join(format!("{}{n:03}", config::BEFORE_NETWORK));
+        for id in step {
+            if install::set_rx(cfg, id) != Some("masked") {
+                fs::create_dir_all(b.join("contents.d"))?;
+                write_file(&b.join("type"), "bundle\n", false)?;
+                fs::write(b.join("contents.d").join(id), "")?;
+            }
+        }
+    }
+
     // Index read by the daemon and the runner.
     let idx = Index {
         units: plan

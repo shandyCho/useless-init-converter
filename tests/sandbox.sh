@@ -1272,8 +1272,59 @@ enable notifier.service
 disable *
 EOF
 
+# Firewalls, ordered before network-pre.target, and a network service after
+# it. fw is slow, and fails while $R/fw-bad exists; fw-off isn't enabled;
+# fw-gate and fw-note hang while $R/fw-hang exists. fw-set and fw-tab are
+# ordered as Fedora's ipset and iptables: fw-set, slow, only before fw-tab,
+# whose rules need the set.
+printf '[Unit]\nDescription=Preparation for Network\n' > "$U/network-pre.target"
+for u in fw fw-off fw-gate fw-note fw-tab; do
+    printf '[Unit]\nBefore=network-pre.target\nWants=network-pre.target\n[Install]\nWantedBy=multi-user.target\n[Service]\n' > "$U/$u.service"
+done
+cat >> "$U/fw.service" <<EOF
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '[ ! -e $R/fw-bad ] && sleep 1 && echo fw >> $R/net-order.out'
+ExecStop=/bin/true
+EOF
+echo 'ExecStart=/bin/sleep 1000' >> "$U/fw-off.service"
+cat >> "$U/fw-gate.service" <<EOF
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo \$\$\$\$ >> $R/fw-gate.pids; [ ! -e $R/fw-hang ] || exec sleep 1000'
+EOF
+cat >> "$U/fw-note.service" <<EOF
+Type=notify
+ExecStart=/bin/sh -c 'while [ -e $R/fw-hang ]; do sleep 0.1; done; exec $NOTIFY --ready --exec ";" sleep 1000'
+EOF
+cat >> "$U/fw-tab.service" <<EOF
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '[ -e $R/fw-set ] && echo tab-with-set >> $R/net-order.out || echo tab-without-set >> $R/net-order.out'
+EOF
+for u in fw-set fw-set-off; do
+    cat > "$U/$u.service" <<EOF
+[Unit]
+Before=fw-tab.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'sleep 2; : > $R/$u'
+[Install]
+WantedBy=multi-user.target
+EOF
+done
+cat > "$U/net.service" <<EOF
+[Unit]
+After=network-pre.target
+[Service]
+ExecStart=/bin/sh -c 'echo net >> $R/net-order.out; exec sleep 1000'
+[Install]
+WantedBy=multi-user.target
+EOF
+
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service fw.service fw-gate.service fw-note.service fw-set.service fw-tab.service net.service >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"
@@ -1331,6 +1382,8 @@ echo $! >> "$W/pids"
 echo $! >> "$W/pids"
 sleep 0.3
 s6-rc-init -c "$W/state/compiled" -l "$R/live" "$W/scan"
+# As rc.init: the firewalls first.
+"$BIN/initconvert" rc start-before-network default 30000 --live "$R/live"
 s6-rc -l "$R/live" -u change default || true
 
 cat > "$W/bus.conf" <<EOF

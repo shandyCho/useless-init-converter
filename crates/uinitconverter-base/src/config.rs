@@ -27,6 +27,12 @@ pub const LIBEXEC: &str = "/usr/libexec/uinitconverter";
 /// (Config::shutting_down).
 pub const SHUTTING_DOWN: &str = "shutting-down";
 
+/// The s6-rc bundles initconvert-gen writes of the services to start before
+/// network-pre.target (firewalls): this and the step's number, in three
+/// digits. `initconvert rc init` brings up those the boot starts, one step
+/// after the other, before the rest.
+pub const BEFORE_NETWORK: &str = "uinitconverter-before-network-";
+
 /// Where an uinitconverter tool is: next to the running program when it is there
 /// (a build tree, or /usr/libexec/uinitconverter itself), else /usr/libexec/uinitconverter.
 pub fn tool_path(name: &str) -> PathBuf {
@@ -776,11 +782,13 @@ mod contract_tests {
     }
 
     /// The shutdown marker's name is written only as SHUTTING_DOWN: rc.rs
-    /// writes it, gen and initconvertd read it (Config::shutting_down).
+    /// writes it, gen and initconvertd read it (Config::shutting_down). So is
+    /// BEFORE_NETWORK: gen writes the bundles, rc.rs starts them.
     #[test]
     fn shutdown_marker_is_written_as_a_constant() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let literal = format!("\"{}\"", super::SHUTTING_DOWN);
+        let bundle = format!("\"{}", super::BEFORE_NETWORK.trim_end_matches('-'));
         let mut bad = Vec::new();
         let mut files = 0;
         let mut todo = vec![
@@ -796,7 +804,10 @@ mod contract_tests {
                 } else if p.extension().is_some_and(|x| x == "rs") {
                     files += 1;
                     let src = std::fs::read_to_string(&p).unwrap();
-                    if src.contains(&literal) || src.contains("/shutting-down\"") {
+                    if src.contains(&literal)
+                        || src.contains(&bundle)
+                        || src.contains("/shutting-down\"")
+                    {
                         bad.push(p.display().to_string());
                     }
                 }
@@ -805,7 +816,7 @@ mod contract_tests {
         assert!(files > 10, "no sources under {}", crates.display());
         assert!(
             bad.is_empty(),
-            "write config::SHUTTING_DOWN:\n{}",
+            "write config::SHUTTING_DOWN / BEFORE_NETWORK:\n{}",
             bad.join("\n")
         );
     }

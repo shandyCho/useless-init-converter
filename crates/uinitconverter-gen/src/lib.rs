@@ -69,6 +69,7 @@ pub struct GenResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uinitconverter_base::config;
 
     #[test]
     fn bus_name_orders_after_dbus() {
@@ -518,6 +519,179 @@ mod tests {
             d2.unit.get("Service", "ExecStart").as_deref(),
             Some("/bin/sleep 9")
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// The services to start before network-pre.target are numbered bundles:
+    /// those ordered before it, by either side, and the services those are
+    /// ordered after, a step earlier each. Those before it enabled or not, but
+    /// only the order of what the boot starts counts; nothing gets a dependency
+    /// from that order. Not among them: a target, what is ordered after
+    /// network-pre.target, what the set masks.
+    #[test]
+    fn before_network_bundles() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-net-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let units = tmp.join("units");
+        fs::create_dir_all(units.join("multi-user.target.wants")).unwrap();
+        let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        let service = |n: &str, unit: &str| {
+            write(
+                n,
+                &format!(
+                    "[Unit]\nDefaultDependencies=no\n{unit}\n[Service]\nExecStart=/bin/true\n"
+                ),
+            )
+        };
+        write("multi-user.target", "[Unit]\nDescription=m\n");
+        std::os::unix::fs::symlink("multi-user.target", units.join("default.target")).unwrap();
+        service("net.service", "After=network-pre.target");
+        service("plain.service", "");
+        let daemon = tmp.join("extra/uinitconverterd");
+        fs::create_dir_all(&daemon).unwrap();
+        fs::write(daemon.join("type"), "longrun\n").unwrap();
+        fs::write(daemon.join("run"), "#!/bin/sh\n").unwrap();
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units.clone()];
+        cfg.extra_source = vec![tmp.join("extra")];
+        cfg.repo_dir = tmp.join("repo");
+
+        write("network-pre.target", "[Unit]\nAfter=named.service\n");
+        let steps = |dir: &str| -> Vec<String> {
+            let p = plan(&cfg);
+            let src = tmp.join(dir).join("source");
+            write_source(&cfg, &p, &src).unwrap();
+            let mut steps = Vec::new();
+            for e in fs::read_dir(&src).unwrap().flatten() {
+                let name = e.file_name().into_string().unwrap();
+                let Some(n) = name.strip_prefix(config::BEFORE_NETWORK) else {
+                    continue;
+                };
+                assert_eq!(
+                    fs::read_to_string(e.path().join("type")).unwrap(),
+                    "bundle\n"
+                );
+                let ids = fs::read_dir(e.path().join("contents.d")).unwrap();
+                let mut ids: Vec<String> = ids
+                    .map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect();
+                ids.sort();
+                steps.push(format!("{n}: {}", ids.join(" ")));
+            }
+            steps.sort();
+            steps
+        };
+        // Nothing before the target.
+        assert!(steps("none").is_empty());
+
+        // As Fedora's: ipset is only before iptables, and WantedBy=basic.target.
+        let before = "Before=network-pre.target\nWants=network-pre.target";
+        service("iptables.service", &format!("{before}\nAfter=net.service"));
+        service(
+            "ipset.service",
+            "Before=iptables.service ip6tables.service\nAfter=a.service",
+        );
+        // Each after the other: together, and ipset after both.
+        service("a.service", "After=b.service");
+        service("b.service", "After=a.service sets.service");
+        service("sets.service", "");
+        service("named.service", "");
+        service("masked.service", before);
+        service("late.service", &format!("{before}\nRequires=net.service"));
+        // Disabled ones: neither what they are after nor what is before them
+        // starts early.
+        write("network-online.target", "[Unit]\nDescription=o\n");
+        service("app.service", "After=network-online.target");
+        service("job.service", "Before=off2.service");
+        service("off.service", &format!("{before}\nAfter=app.service"));
+        service("off2.service", "Before=iptables.service");
+        // The set decides, not the links: `unset` is linked but not active,
+        // `inset` the other way round, `need` becomes active with net.
+        service("unset.service", &format!("{before}\nAfter=app.service"));
+        service("inset.service", &format!("{before}\nAfter=first.service"));
+        service("need.service", &format!("{before}\nAfter=second.service"));
+        service(
+            "net.service",
+            "After=network-pre.target\nRequires=need.service",
+        );
+        // Before a firewall, but it needs the network, or is only ordered
+        // after it: it stays behind, what is before it doesn't.
+        write("network.target", "[Unit]\nAfter=network-pre.target\n");
+        service("only.service", "Before=inset.service\nAfter=network.target");
+        service("data.service", "Before=fetch.service");
+        service(
+            "fetch.service",
+            "Before=inset.service\nRequires=net.service\nAfter=net.service",
+        );
+        service("first.service", "");
+        service("second.service", "");
+        write("early.target", "[Unit]\nBefore=network-pre.target\n");
+        for u in [
+            "iptables", "ipset", "a", "b", "net", "plain", "app", "job", "unset", "fetch", "only",
+            "data",
+        ] {
+            let link = units.join(format!("multi-user.target.wants/{u}.service"));
+            std::os::unix::fs::symlink(format!("../{u}.service"), link).unwrap();
+        }
+        let set = cfg.repo_dir.join("sources").join(&cfg.set_name);
+        for (rx, u) in [
+            ("masked", "masked"),
+            ("usable", "unset"),
+            ("active", "inset"),
+            ("active", "net"),
+            ("usable", "need"),
+        ] {
+            fs::create_dir_all(set.join(rx)).unwrap();
+            fs::write(set.join(format!("{rx}/{u}.service")), "").unwrap();
+        }
+        let all = [
+            "000: data.service first.service named.service off.service off2.service \
+             second.service sets.service unset.service",
+            "001: a.service b.service inset.service need.service",
+            "002: ipset.service",
+            "003: iptables.service",
+        ];
+        assert_eq!(steps("some"), all);
+
+        let p = plan(&cfg);
+        assert!(p.boot.contains("iptables.service") && !p.boot.contains("off.service"));
+        for u in ["ipset", "a", "plain", "off", "app"] {
+            let p = &p.units[&format!("{u}.service")];
+            assert!(p.deps.is_empty(), "{u}: {:?}", p.deps);
+            assert!(p.warnings.is_empty(), "{u}: {:?}", p.warnings);
+        }
+        let w = p.units["inset.service"].warnings.join("; ");
+        for n in ["fetch", "only"] {
+            assert!(w.contains(&format!("doesn't wait for {n}.service")), "{w}");
+        }
+        let w = p.units["late.service"].warnings.join("; ");
+        assert!(
+            w.contains("not started before network-pre.target: it is or needs net.service"),
+            "{w}"
+        );
+
+        // A .path below sysinit.target (clevis-luks-askpass.path) needs
+        // initconvertd, and all of them come after sysinit.target.
+        write("sysinit.target", "[Unit]\nWants=ask.path\n");
+        write(
+            "ask.path",
+            "[Unit]\nDefaultDependencies=no\n[Path]\nPathExists=/x\n",
+        );
+        service("ask.service", "");
+        let p = plan(&cfg);
+        for u in ["iptables.service", "ipset.service"] {
+            let w = p.units[u].warnings.join("; ");
+            assert!(
+                w.contains("needs ask.path, which needs uinitconverterd"),
+                "{w}"
+            );
+        }
+        assert!(p.units["plain.service"].warnings.is_empty());
+
+        // Without the target there is no order, as under systemd.
+        fs::remove_file(units.join("network-pre.target")).unwrap();
+        assert!(steps("no-target").is_empty());
         let _ = fs::remove_dir_all(&tmp);
     }
 

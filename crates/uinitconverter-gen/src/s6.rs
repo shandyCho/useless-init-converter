@@ -10,7 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use uinitconverter_base::config::runner_cmd;
+use uinitconverter_base::config::{self, runner_cmd};
 use uinitconverter_base::servicedir::{command_line, refs, script, tool_words};
 use uinitconverter_base::snapshot::{self, Snapshot};
 
