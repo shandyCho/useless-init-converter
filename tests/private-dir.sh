@@ -8,6 +8,7 @@
 # directory's name when it is deleted, or before it is made, and have their own
 # programs run. What doesn't exist yet passes if its parents do.
 set -euo pipefail
+[ -n "${1:-}" ] || { echo "usage: $0 DIR" >&2; exit 1; }
 
 # As in packages/build-rpms.sh.
 # Whether nobody but the caller and root can change $1. A group that can
