@@ -392,6 +392,8 @@ done
 # does RootDirectory=.
 mkdir -p /pu-root
 mount --rbind / /pu-root
+# So that umount -l /pu-root leaves the mounts of / alone.
+mount --make-rprivate /pu-root
 /usr/libexec/uinitconverter/initconvert-runner run -- pu-chroot.service >/run/pu-chroot.log 2>&1 &
 wait_for '[ -e /run/pu/pu-chroot ]' || bad "PrivateUsers= with RootDirectory=: no result: $(cat /run/pu-chroot.log)"
 is "PrivateUsers= with RootDirectory=: chrooted" "$(pu pu-chroot chroot)" yes
