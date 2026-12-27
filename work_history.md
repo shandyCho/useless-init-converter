@@ -14577,3 +14577,35 @@ Part 294's third next step: the 21 medium findings that were still open, again o
 3. The low findings: the local report.
 4. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 296: the report read on the real machine; `StartLimitInterval=`, and one line for `TimeoutStopFailureMode=`
+
+The owner asked for a reading of `/var/lib/uinitconverter/current/report.txt`, then for the two changes below. Not pushed.
+
+**Commits**, on top of f4b6573: bd2c2de `StartLimitInterval=`; 772f1d6 the report.
+
+**What the report showed** (156 longruns, 113 oneshots, 76 bundles; 232 skipped; no failed unit)
+- Part 295's RPMs (g02915b4) were installed at 04:39 and the database made at 04:40 is for the next boot: the live s6-rc still runs the one of 03:33. No error: `initconvert init` seems to have run (`setup-backup/20261228-044017`), and it always uses `reload --no-update`. The new database has `uinitconverter-before-network-000` (firewalld, nftables).
+- 243 of its 307 warnings were `TimeoutStopFailureMode=`, from Fedora's `service.d/10-timeout-abort.conf`.
+- `[Unit] StartLimitInterval=` was ignored. systemd still accepts it (checked with `systemd-analyze verify`). Caller: Fedora's intel_lpmd.service (200 s, burst 5, `RestartSec=30`); with the default 10 s the limit was never reached. No effect on this machine: AMD, and the service is disabled.
+
+**Changes**
+- unit.rs `current_name()`: the parser stores `[Unit] StartLimitInterval=` as `StartLimitIntervalSec=`, so gen, the runner and the D-Bus property know one name, and the last assignment counts under either.
+- report.rs: `warning on N units, not repeated below: [Service] TimeoutStopFailureMode= is ignored` once at the top; "services without warnings" doesn't count it. On this machine's units: 307 warnings to 63, 26 services without warnings to 220, nothing else different.
+- The docs/etc pair (the setting was in no list of what isn't implemented), the changelog pair; sandbox: `flappy.service` uses the old name, with a check of `StartLimitIntervalUSec`.
+
+**Decisions**
+- Only the `[Unit]` name. systemd also accepts `StartLimitInterval=` and `StartLimitBurst=` in `[Service]`, but no Fedora unit has them there. The first is reported as ignored; `StartLimitBurst=` there is not used and not reported.
+- The one setting is named in report.rs, no rule such as "a warning most units have": other warnings stay with their units.
+
+**Tests:** unit 251/0, standalone 12, 9, 9, 10; sandbox 641/0, `SANDBOX_JOURNAL=no` 655/0, `SANDBOX_FDSTORE=no` 639/0, `SANDBOX_BUS=broker` 642/0. The four sandboxes ran at the same time in 4 minutes, each with its own directory and `XDG_RUNTIME_DIR`. Not run: the VM tests, this build on the real machine.
+
+### Current state
+
+0.5.2 is published. The owner's machine has part 295's RPMs, with their database waiting for a reboot. This part's changes are on main, not on that machine.
+
+### Next steps
+
+1. Owner: reboot, then part 295's step 2 (the firewall before the network, `systemctl restart chronyd`).
+2. This part in the next build for the real machine and the next release.
+3. Part 295's steps 1, 3, 4 and 5 are still open.
