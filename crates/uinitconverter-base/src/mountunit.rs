@@ -5,7 +5,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use rustix::fs::Mode;
+
 use crate::loader::Unit;
+use crate::owndir;
 use crate::tools;
 use crate::util;
 
@@ -92,16 +95,17 @@ pub fn mount_up(unit: &Unit) -> i32 {
         eprintln!("uinitconverter: {}: What= is missing", unit.id);
         return 1;
     };
-    if !Path::new(&where_).exists() {
-        let _ = fs::create_dir_all(&where_);
-        if let Some(mode) = unit
-            .get("Mount", "DirectoryMode")
-            .and_then(|m| u32::from_str_radix(&m, 8).ok())
-        {
-            if let Ok(c) = std::ffi::CString::new(where_.as_str()) {
-                unsafe { libc::chmod(c.as_ptr(), mode) };
-            }
-        }
+    let mode = unit
+        .get("Mount", "DirectoryMode")
+        .and_then(|m| u32::from_str_radix(&m, 8).ok())
+        .map(Mode::from_raw_mode);
+    // mount(8) follows symlinks, and is_mounted() finds only the real path.
+    if let Err(e) = owndir::make_canonical(Path::new(&where_), mode) {
+        eprintln!(
+            "uinitconverter: {}: not mounted: Where={where_}: {e}",
+            unit.id
+        );
+        return 1;
     }
     let mut cmd = Command::new(tools::path("mount"));
     if let Some(t) = unit.get("Mount", "Type") {
@@ -172,10 +176,64 @@ pub fn swap_down(unit: &Unit) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loader::LoadState;
+    use crate::unit::UnitFile;
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     #[test]
     fn octal() {
         assert_eq!(decode_octal("/mnt/a\\040b"), "/mnt/a b");
         assert_eq!(decode_octal("/mnt/\\é1"), "/mnt/\\é1");
+    }
+
+    /// With cp in mount(8)'s place: it puts What= (a file) into Where=.
+    #[test]
+    fn mounts_only_at_the_real_path() {
+        let _l = tools::TEST_LOCK.lock().unwrap();
+        tools::configure("mount=cp").unwrap();
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let d = tmp.join(format!("uinitconverter-mount-up-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dir/sub")).unwrap();
+        fs::write(d.join("what"), "what").unwrap();
+        fs::write(d.join("file"), "file").unwrap();
+        fs::set_permissions(d.join("dir/sub"), fs::Permissions::from_mode(0o700)).unwrap();
+        symlink("dir", d.join("link")).unwrap();
+        let up = |where_: &str| {
+            let mut file = UnitFile::default();
+            file.parse_str(&format!(
+                "[Mount]\nWhat={0}/what\nWhere={0}/{where_}\nDirectoryMode=0711\n",
+                d.display()
+            ));
+            mount_up(&Unit {
+                id: "x.mount".into(),
+                names: Vec::new(),
+                fragment: None,
+                dropins: Vec::new(),
+                load_state: LoadState::Loaded,
+                load_error: None,
+                file,
+            })
+        };
+        let mode = |p: &str| fs::metadata(d.join(p)).unwrap().mode() & 0o7777;
+
+        // The last component, one on the way, what is missing behind it.
+        for p in ["link", "link/sub", "link/new"] {
+            assert_eq!(up(p), 1, "{p}");
+        }
+        assert_eq!(fs::read_dir(d.join("dir")).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(d.join("dir/sub")).unwrap().count(), 0);
+
+        for (p, m) in [("new/mnt", 0o711), ("dir/sub", 0o700)] {
+            assert_eq!(up(p), 0, "{p}");
+            assert_eq!(mode(p), m, "{p}");
+            assert_eq!(fs::read_to_string(d.join(p).join("what")).unwrap(), "what");
+        }
+        // A bind mount's target can be a file.
+        assert_eq!(up("file"), 0);
+        assert_eq!(fs::read_to_string(d.join("file")).unwrap(), "what");
+
+        tools::configure("").unwrap();
+        fs::remove_dir_all(&d).unwrap();
     }
 }

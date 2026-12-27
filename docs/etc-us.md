@@ -200,6 +200,7 @@ How each one is built, installed and run: [standalone/uinitconverter-fdstore](..
 
 **Mounts, swap, path units**
 - `.mount` and `.swap` units run `mount(8)`/`swapon(8)`. Their state comes from the kernel (`mountinfo`, `/proc/swaps`), so `systemctl status tmp.mount` is correct whoever mounted it. `RequiresMountsFor=` becomes a dependency on the covering mount units.
+- A `.mount` unit's `Where=` must be the real path: as in systemd, the start fails if any component of it is a symlink, root's own included (`/var/run/NAME`: write `/run/NAME`). Missing directories are made, the last one with `DirectoryMode=`. **Don't use `.mount` units for a `Where=` inside a directory that another user controls** (a home directory, a service's state directory): `mount(8)` looks the path up again after this check, so that user can put a symlink there in between and have the filesystem mounted elsewhere. With a mount program that contacts a server first (NFS, CIFS, sshfs) that time is long.
 - `.automount` units are mounted eagerly at boot (there is no autofs support).
 - `/etc/fstab` is still mounted by the early `mount-fs` service, which `local-fs.target` contains.
 - `.path` units: `PathExists=`, `PathExistsGlob=`, `DirectoryNotEmpty=` (re-checked while the unit is inactive), `PathChanged=`, `PathModified=` (inotify), `MakeDirectory=`, `TriggerLimitBurst=`.

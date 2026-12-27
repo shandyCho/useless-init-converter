@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
     chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType,
-    Mode, OFlags, ResolveFlags, StatxFlags,
+    Mode, OFlags, ResolveFlags, StatxFlags, CWD,
 };
 use rustix::io::Errno;
 
@@ -156,6 +156,38 @@ fn set_mode_of_new(dir: &OwnedFd, name: &OsStr, mode: Mode) -> io::Result<OwnedF
     // An O_PATH descriptor takes no fchmod(); its /proc link does.
     chmod(format!("/proc/self/fd/{}", new.as_raw_fd()), mode)?;
     Ok(new)
+}
+
+/// Open `path` (O_PATH; it may be a file), of which no component may be a
+/// symlink, root's own included. What is missing is made as mkdir -p does, and
+/// if `path` itself is, it gets `mode` (whatever the umask), if there is one.
+/// What is there already stays as it is.
+pub fn make_canonical(path: &Path, mode: Option<Mode>) -> io::Result<OwnedFd> {
+    let open = || {
+        let flags = OFlags::PATH | OFlags::CLOEXEC;
+        match openat2(CWD, path, flags, Mode::empty(), ResolveFlags::NO_SYMLINKS) {
+            Err(Errno::LOOP) => Err(io::Error::other("a symlink in the path")),
+            r => Ok(r?),
+        }
+    };
+    let (parent, name) = match (open(), path.parent(), path.file_name()) {
+        (Err(e), Some(parent), Some(name)) if e.kind() == io::ErrorKind::NotFound => (parent, name),
+        (r, ..) => return r,
+    };
+    let dir = make_canonical(parent, None)?;
+    let made = mkdirat(&dir, name, mode.map_or(Mode::from(0o777), |_| NEW));
+    match (made, mode) {
+        // The directory can be used without its mode too (FAT has none).
+        (Ok(()), Some(m)) => {
+            if let Err(e) = set_mode_of_new(&dir, name, m) {
+                eprintln!("uinitconverter: mode of {}: {e}", path.display());
+            }
+        }
+        // EEXIST: someone else has just made it.
+        (Ok(()) | Err(Errno::EXIST), _) => {}
+        (Err(e), _) => return Err(e.into()),
+    }
+    open()
 }
 
 /// open(2) with `flags` (not O_NOFOLLOW; a new file is 0644), but a symlink
@@ -503,6 +535,48 @@ mod tests {
         set_mode(&svc, 0o755);
         make_new(&svc.join("queue/x"), Mode::from(0o750)).unwrap();
         assert_eq!(mode(&d.join("dir/x")), 0o750);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn make_canonical_follows_no_symlink() {
+        let d = fs::canonicalize(tree("make-canonical")).unwrap();
+        set_mode(&d.join("dir"), 0o2700);
+        symlink("dir", d.join("last")).unwrap();
+        symlink("missing", d.join("dangling")).unwrap();
+        let make = |p: &str, m: u32| make_canonical(&d.join(p), Some(Mode::from(m)));
+
+        // Our own symlinks, in a directory only we can write.
+        for p in ["last", "last/", "last/inner", "last/new", "last/new/x"] {
+            let e = make(p, 0o777).unwrap_err().to_string();
+            assert_eq!(e, "a symlink in the path", "{p}");
+        }
+        for p in ["dangling", "dangling/x"] {
+            assert!(make(p, 0o777).is_err(), "{p}");
+        }
+        assert!(!d.join("missing").exists());
+
+        // What is there: a directory, a file.
+        for (p, m) in [("dir", 0o2700), ("dir/inner", mode(&d.join("dir/inner")))] {
+            let ino = fstat(make(p, 0o777).unwrap()).unwrap().st_ino;
+            assert_eq!(ino, fs::metadata(d.join(p)).unwrap().ino());
+            assert_eq!(mode(&d.join(p)), m, "{p}");
+        }
+        assert!(make("file/x", 0o777).is_err());
+        assert_eq!(fs::read_dir(d.join("dir")).unwrap().count(), 1);
+
+        // Only the last one gets the mode; without one it is as those above.
+        fs::create_dir(d.join("plain")).unwrap();
+        let plain = mode(&d.join("plain"));
+        for m in [0o700, 0o777, 0o1777] {
+            let new = make("a/b/c/", m).unwrap();
+            assert_eq!(fstat(&new).unwrap().st_mode & 0o7777, m);
+            assert_eq!(mode(&d.join("a/b/c")), m);
+            assert_eq!([mode(&d.join("a")), mode(&d.join("a/b"))], [plain; 2]);
+            fs::remove_dir_all(d.join("a")).unwrap();
+        }
+        make_canonical(&d.join("a/b"), None).unwrap();
+        assert_eq!(mode(&d.join("a/b")), plain);
         fs::remove_dir_all(&d).unwrap();
     }
 

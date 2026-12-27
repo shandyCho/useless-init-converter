@@ -184,6 +184,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 
 **마운트, 스왑, path 유닛**
 - `.mount`와 `.swap` 유닛은 `mount(8)`/`swapon(8)`을 실행합니다. 상태는 커널(`mountinfo`, `/proc/swaps`)에서 읽으므로, 누가 마운트했든 `systemctl status tmp.mount`가 정확합니다. `RequiresMountsFor=`는 해당 경로를 덮는 마운트 유닛에 대한 의존성이 됩니다.
+- `.mount` 유닛의 `Where=`는 실제 경로여야 합니다. systemd처럼 경로의 구성 요소 중 하나라도 심볼릭 링크이면, root가 만든 링크라도 시작이 실패합니다(`/var/run/NAME`은 `/run/NAME`으로 쓰세요). 없는 디렉터리는 만들고, 마지막 디렉터리에는 `DirectoryMode=`를 적용합니다. **다른 사용자가 제어하는 디렉터리(홈 디렉터리, 서비스의 상태 디렉터리) 안의 `Where=`에는 `.mount` 유닛을 쓰지 마세요.** 이 확인 뒤에 `mount(8)`이 경로를 다시 찾으므로, 그 사이에 그 사용자가 심볼릭 링크를 넣어 파일 시스템이 다른 곳에 마운트되게 할 수 있습니다. 먼저 서버에 접속하는 마운트 프로그램(NFS, CIFS, sshfs)에서는 이 시간이 깁니다.
 - `.automount` 유닛은 부팅 시 바로 마운트됩니다(autofs는 지원하지 않습니다).
 - `/etc/fstab`은 여전히 초기 부팅 서비스 `mount-fs`가 마운트하며, `local-fs.target`이 이를 포함합니다.
 - `.path` 유닛: `PathExists=`, `PathExistsGlob=`, `DirectoryNotEmpty=`(유닛이 비활성인 동안 다시 확인), `PathChanged=`, `PathModified=`(inotify), `MakeDirectory=`, `TriggerLimitBurst=`.
