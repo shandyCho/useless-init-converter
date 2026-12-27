@@ -28,10 +28,17 @@ pub fn where_of(unit: &Unit) -> String {
 /// Mount points currently mounted (octal escapes in mountinfo decoded).
 pub fn mounted_points() -> Vec<String> {
     // Bytes: one mount point that isn't UTF-8 must not hide all the others.
-    let text =
-        String::from_utf8_lossy(&fs::read("/proc/self/mountinfo").unwrap_or_default()).into_owned();
-    text.lines()
-        .filter_map(|l| l.split_whitespace().nth(4))
+    points(&String::from_utf8_lossy(
+        &fs::read("/proc/self/mountinfo").unwrap_or_default(),
+    ))
+}
+
+/// The kernel writes a space, tab or newline in a name as an octal escape, but
+/// not Unicode's other spaces: a user's mount on "a<U+00A0>b" isn't one on "a".
+fn points(mountinfo: &str) -> Vec<String> {
+    mountinfo
+        .split('\n')
+        .filter_map(|l| l.split(' ').nth(4))
         .map(decode_octal)
         .collect()
 }
@@ -184,6 +191,14 @@ mod tests {
     fn octal() {
         assert_eq!(decode_octal("/mnt/a\\040b"), "/mnt/a b");
         assert_eq!(decode_octal("/mnt/\\é1"), "/mnt/\\é1");
+    }
+
+    #[test]
+    fn mount_points_end_at_a_plain_space_only() {
+        let info = "30 1 0:27 / /run rw - tmpfs tmpfs rw\n\
+                    31 1 0:28 / /home/a\\040b rw - tmpfs none rw\n\
+                    32 1 0:29 / /home/share\u{a0}x\r rw - fuse x rw\n";
+        assert_eq!(points(info), ["/run", "/home/a b", "/home/share\u{a0}x\r"]);
     }
 
     /// With cp in mount(8)'s place: it puts What= (a file) into Where=.
