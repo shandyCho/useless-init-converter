@@ -334,8 +334,8 @@ impl Runner {
                 .set(keys::CONDITION_FAILED, &ev.failure.unwrap_or_default());
             return Ok(false);
         }
-        for line in self.unit.get_all("Service", "ExecCondition") {
-            for cmd in execcmd::parse(&line)? {
+        for line in self.unit.file.get_all("Service", "ExecCondition") {
+            for cmd in execcmd::parse(line, &self.unit)? {
                 match self.spawn_wait(&cmd, &[]) {
                     Status::Exited(0) => {}
                     st @ Status::Exited(c) if (1..255).contains(&c) => {
@@ -362,14 +362,14 @@ impl Runner {
     }
 
     fn main_command(&self) -> Result<ExecCommand, String> {
-        let lines = self.unit.get_all("Service", "ExecStart");
+        let lines = self.unit.file.get_all("Service", "ExecStart");
         if lines.len() != 1 {
             return Err(format!(
                 "expected exactly one ExecStart= for a long-running service, found {}",
                 lines.len()
             ));
         }
-        let cmd = execcmd::parse(&lines[0])?
+        let cmd = execcmd::parse(lines[0], &self.unit)?
             .into_iter()
             .next()
             .ok_or_else(|| "empty ExecStart=".to_string())?;

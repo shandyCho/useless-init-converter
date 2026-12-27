@@ -1,5 +1,6 @@
 //! ExecStart=-style command lines: prefixes, word splitting, $VAR expansion.
 
+use crate::loader::{expand_specifiers, Unit};
 use crate::unit::split_words;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,26 +18,30 @@ pub struct ExecCommand {
     pub no_env_expand: bool,
 }
 
-pub fn parse(value: &str) -> Result<Vec<ExecCommand>, String> {
+/// The commands of one Exec*= line of `unit`, as written in the file
+/// (`unit.file`, not `unit.get_all()`). As systemd does, the words, ";" and
+/// the prefixes are read first and the specifiers expanded in each word after
+/// that: whatever an instance name decodes to (%I) stays within its word.
+pub fn parse(value: &str, unit: &Unit) -> Result<Vec<ExecCommand>, String> {
     let words = split_words(value)?;
     let mut cmds = Vec::new();
     let mut cur: Vec<String> = Vec::new();
     for w in words {
         if w == ";" {
             if !cur.is_empty() {
-                cmds.push(build(std::mem::take(&mut cur))?);
+                cmds.push(build(std::mem::take(&mut cur), unit)?);
             }
         } else {
             cur.push(w);
         }
     }
     if !cur.is_empty() {
-        cmds.push(build(cur)?);
+        cmds.push(build(cur, unit)?);
     }
     Ok(cmds)
 }
 
-fn build(mut words: Vec<String>) -> Result<ExecCommand, String> {
+fn build(mut words: Vec<String>, unit: &Unit) -> Result<ExecCommand, String> {
     let mut cmd = ExecCommand::default();
     let first = words.remove(0);
     let mut argv0_from_next = false;
@@ -66,10 +71,13 @@ fn build(mut words: Vec<String>) -> Result<ExecCommand, String> {
             break;
         }
     }
-    if rest.is_empty() {
+    cmd.path = expand_specifiers(rest, unit);
+    if cmd.path.is_empty() {
         return Err("empty executable path".into());
     }
-    cmd.path = rest.to_string();
+    for w in &mut words {
+        *w = expand_specifiers(w, unit);
+    }
     if argv0_from_next {
         if words.is_empty() {
             return Err("'@' prefix requires argv[0]".into());
@@ -166,14 +174,50 @@ mod tests {
 
     #[test]
     fn prefixes() {
-        let c = &parse("-@/usr/bin/foo foo-argv0 --x").unwrap()[0];
+        let u = crate::test_unit("");
+        let c = &parse("-@/usr/bin/foo foo-argv0 --x", &u).unwrap()[0];
         assert!(c.ignore_failure);
         assert_eq!(c.path, "/usr/bin/foo");
         assert_eq!(c.argv, vec!["foo-argv0", "--x"]);
-        let c = &parse("+/bin/true").unwrap()[0];
+        let c = &parse("+/bin/true", &u).unwrap()[0];
         assert!(c.privileged);
-        let c = &parse("!/bin/true").unwrap()[0];
+        let c = &parse("!/bin/true", &u).unwrap()[0];
         assert!(c.no_setuid && !c.privileged);
+    }
+
+    #[test]
+    fn an_instance_stays_within_its_word() {
+        let parse_as = |instance: &str, line: &str| {
+            let mut u = crate::test_unit("");
+            u.id = format!("backup@{instance}.service");
+            parse(line, &u)
+        };
+        // %I: "x ; +/bin/sh -c id"
+        let inst = r"x\x20\x3b\x20\x2b\x2fbin\x2fsh\x20\x2dc\x20id";
+        for line in ["/bin/b %I --end", "/bin/b \"%I\" --end"] {
+            let c = parse_as(inst, line).unwrap();
+            assert_eq!(c.len(), 1, "{line}");
+            assert_eq!(c[0].argv, vec!["/bin/b", "x ; +/bin/sh -c id", "--end"]);
+            assert!(!c[0].privileged);
+        }
+        // A decoded quote neither closes the unit's nor opens one.
+        let c = parse_as(r"a\x22\x20b\x27", "/bin/b \"%I\"").unwrap();
+        assert_eq!(c[0].argv, vec!["/bin/b", "a\" b'"]);
+        // A word that is only ";" after the expansion separates nothing, and
+        // %i keeps its escapes.
+        let c = parse_as(r"\x3b", "/bin/b %I %i /bin/c").unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].argv, vec!["/bin/b", ";", r"\x3b", "/bin/c"]);
+        // The prefixes are the unit file's.
+        let c = parse_as(r"\x2bx", "-%I %%i").unwrap();
+        assert!(c[0].ignore_failure && !c[0].privileged);
+        assert_eq!(c[0].path, "+x");
+        assert_eq!(c[0].argv, vec!["+x", "%i"]);
+        // The unit file's own ";" still separates.
+        let c = parse_as("x", "/bin/b %i ; +/bin/c %i").unwrap();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[1].argv, vec!["/bin/c", "x"]);
+        assert!(c[1].privileged);
     }
 
     #[test]

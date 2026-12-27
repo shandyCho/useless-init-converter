@@ -87,9 +87,10 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
 
     // As systemd: the socket carries the label of the template's program.
     let label = tmpl
+        .file
         .get_all("Service", "ExecStart")
         .first()
-        .and_then(|l| execcmd::parse(l).ok())
+        .and_then(|l| execcmd::parse(l, &tmpl).ok())
         .and_then(|c| c.into_iter().next())
         .and_then(|c| crate::selinux::exec_label(&execcmd::resolve_path(&c.path)));
     crate::selinux::set_socket_label(label.as_deref());

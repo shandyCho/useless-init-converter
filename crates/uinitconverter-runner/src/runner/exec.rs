@@ -545,8 +545,8 @@ impl Runner {
 
     /// Run a list of Exec*= settings in order. Returns false on a non-ignored failure.
     pub(super) fn run_list(&self, key: &str, extra_env: &[(String, String)]) -> Result<(), Status> {
-        for line in self.unit.get_all("Service", key) {
-            let cmds = match execcmd::parse(&line) {
+        for line in self.unit.file.get_all("Service", key) {
+            let cmds = match execcmd::parse(line, &self.unit) {
                 Ok(c) => c,
                 Err(e) => {
                     log(self.id(), &format!("{key}: {e}"));

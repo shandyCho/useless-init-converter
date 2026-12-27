@@ -452,10 +452,17 @@ impl Unit {
             .collect()
     }
 
+    /// Split first, then the specifiers expanded in each word, as systemd
+    /// does: whatever an instance name decodes to (%I) stays within its word.
+    /// A word that expands to nothing is left out.
     pub fn get_words(&self, section: &str, key: &str) -> Vec<String> {
-        self.get_all(section, key)
-            .iter()
-            .flat_map(|v| crate::unit::split_words(v).unwrap_or_default())
+        self.file
+            .get_words(section, key)
+            .into_iter()
+            .filter_map(|w| {
+                let e = expand_specifiers(&w, self);
+                (w.is_empty() || !e.is_empty()).then_some(e)
+            })
             .collect()
     }
 
@@ -552,6 +559,40 @@ mod tests {
             resolve_template("plain.service", "b@y.target"),
             "plain.service"
         );
+    }
+
+    #[test]
+    fn an_instance_stays_within_its_word() {
+        let mut file = crate::unit::UnitFile::default();
+        file.parse_str(
+            "[Unit]\nAfter=a@%i.service b.service\n\
+             [Service]\nEnvironment=X=%I \"Y=%I z\" P=100%%\n",
+        );
+        let mut unit = Unit {
+            // %I: `a B=1" c`
+            id: r"t@a\x20B\x3d1\x22\x20c.service".into(),
+            names: Vec::new(),
+            fragment: None,
+            dropins: Vec::new(),
+            load_state: LoadState::Loaded,
+            load_error: None,
+            file,
+        };
+        assert_eq!(
+            unit.get_words("Service", "Environment"),
+            vec!["X=a B=1\" c", "Y=a B=1\" c z", "P=100%"]
+        );
+        // %i keeps its escapes: the name of the same instance.
+        assert_eq!(
+            unit.get_words("Unit", "After"),
+            vec![r"a@a\x20B\x3d1\x22\x20c.service", "b.service"]
+        );
+        // Nothing left of a word: no word.
+        unit.id = "t.service".into();
+        unit.file = crate::unit::UnitFile::default();
+        unit.file
+            .parse_str("[Service]\nRuntimeDirectory=%i \"%I\" d\n");
+        assert_eq!(unit.get_words("Service", "RuntimeDirectory"), vec!["d"]);
     }
 
     #[test]

@@ -79,8 +79,8 @@ impl Daemon {
         type Exec = (String, Vec<String>, bool, u64, u64, u64, u64, u32, i32, i32);
         let st = state::for_unit(&self.cfg.run_dir, id);
         let mut out: Vec<Exec> = Vec::new();
-        for line in unit.get_all("Service", key) {
-            if let Ok(cmds) = execcmd::parse(&line) {
+        for line in unit.file.get_all("Service", key) {
+            if let Ok(cmds) = execcmd::parse(line, unit) {
                 for c in cmds {
                     // Runtime details are only tracked for the main command.
                     let (t0, m0, t1, m1, pid, code, status) = if key == "ExecStart" {
