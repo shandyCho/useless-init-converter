@@ -140,6 +140,11 @@ fn usec(v: u64) -> String {
     }
 }
 
+/// Settings that are a mode: a number on D-Bus, octal in a unit file.
+fn is_mode(name: &str) -> bool {
+    name == "UMask" || name == "SocketMode" || name.ends_with("DirectoryMode")
+}
+
 /// Render one property as unit-file lines ([section], key, value).
 fn render(
     name: &str,
@@ -297,6 +302,7 @@ fn render(
                     }
                 }
                 Value::I64(n) => n.to_string(),
+                Value::U32(n) if is_mode(name) => format!("{n:04o}"),
                 Value::U32(n) => n.to_string(),
                 Value::I32(n) => n.to_string(),
                 Value::U16(n) => n.to_string(),
@@ -590,6 +596,38 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Description=ok\n"), "{text}");
+    }
+
+    #[test]
+    fn modes_are_octal() {
+        // Read back as the runner does: the text is octal.
+        let read = |k: &str, v: u32| {
+            let text = unit_file("a.service", &[prop(k, Value::from(v))]).unwrap();
+            let mut f = crate::unit::UnitFile::default();
+            f.parse_str(&text);
+            let val = f
+                .entries
+                .iter()
+                .find(|(s, key, _)| s == "Service" && key == k)
+                .map(|(_, _, val)| val.clone())
+                .unwrap_or_else(|| panic!("{k} is not in {text}"));
+            (u32::from_str_radix(&val, 8).ok(), val)
+        };
+        for k in [
+            "UMask",
+            "RuntimeDirectoryMode",
+            "StateDirectoryMode",
+            "CacheDirectoryMode",
+            "LogsDirectoryMode",
+            "ConfigurationDirectoryMode",
+        ] {
+            for v in [0, 0o022, 0o066, 0o077, 0o700, 0o750, 0o2755, 0o7777] {
+                assert_eq!(read(k, v).0, Some(v), "{k} {v:o}");
+            }
+        }
+        assert_eq!(read("UMask", 0o077).1, "0077");
+        // Other numbers stay decimal.
+        assert_eq!(read("FileDescriptorStoreMax", 63).1, "63");
     }
 
     #[test]
