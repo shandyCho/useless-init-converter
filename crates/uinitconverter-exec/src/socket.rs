@@ -4,9 +4,11 @@
 use std::ffi::CString;
 use std::fs;
 use std::io;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+
+use uinitconverter_base::owndir;
 
 use crate::loader::Unit;
 use crate::util::{self, errno};
@@ -39,9 +41,12 @@ pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
                 .and_then(|m| u32::from_str_radix(&m, 8).ok())
                 .unwrap_or(0o755);
             if !parent.exists() {
-                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-                crate::selinux::restorecon(&parent.display().to_string());
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(mode));
+                // Label and mode on the open directory, not on its path: the
+                // one above it may belong to the service's user, who could
+                // put a symlink there.
+                let dir = owndir::make(Path::new("/"), parent)?;
+                crate::selinux::restorecon_dir(dir.as_fd(), &parent.display().to_string());
+                let _ = fs::File::from(dir).set_permissions(fs::Permissions::from_mode(mode));
             }
         }
         // Remove a stale socket from a previous run.
@@ -435,6 +440,31 @@ mod tests {
             assert!(socket_access(&link.to_string_lossy(), 0o666, None, None).is_err());
         }
         assert_eq!((mode(&file), mode(&sock)), (0o600, 0o640));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The socket's directory is made with DirectoryMode=, but not through a
+    /// symlink in a directory that others can write.
+    #[test]
+    fn bind_unix_makes_no_directory_through_others_symlinks() {
+        let d = std::env::temp_dir().join(format!("uinitconverter-sdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("target")).unwrap();
+        fs::create_dir_all(d.join("svc")).unwrap();
+        fs::set_permissions(d.join("target"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(d.join("svc"), fs::Permissions::from_mode(0o777)).unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let unit = crate::test_unit("[Socket]\nDirectoryMode=0710\n");
+        let bind = |p: &Path| bind_unix(&p.to_string_lossy(), libc::SOCK_STREAM, &unit);
+
+        let fd = bind(&d.join("svc/a/b/s")).unwrap();
+        unsafe { libc::close(fd) };
+        assert_eq!(mode(&d.join("svc/a/b")), 0o710);
+
+        std::os::unix::fs::symlink(d.join("target"), d.join("svc/l")).unwrap();
+        assert!(bind(&d.join("svc/l/b/s")).is_err());
+        assert!(!d.join("target/b").exists());
+        assert_eq!(mode(&d.join("target")), 0o700);
         fs::remove_dir_all(&d).unwrap();
     }
 }
