@@ -19,11 +19,19 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 - **`systemctl stop` of such a unit did nothing.** It said it was done, and the
   unit came up all the same. The stop now ends the start, as with systemd; the
   rest of the boot goes on, without the units that require the stopped one.
+- **`systemctl restart` could leave a service stopped.** chronyd, for example,
+  tells the manager that it is stopping, and that message then stopped the
+  chronyd that the restart had just started.
+- **A quoted `;` in a command is an argument now**, as with systemd:
+  `systemd-run find ... -exec ... ";"` lost the rest of the line.
 
 ### Security
 - **Fixes from a second security review** (the core, the standalone tools, the
   build and test scripts). Details follow after the next release.
 - What changes with them:
+  - **At boot, a firewall starts before the network.** Until now firewalld and
+    NetworkManager started side by side. The boot waits up to 30 s for it and
+    then goes on without it; the limits are in `docs/etc-us.md`.
   - **`NotifyAccess=` is followed.** Only a service's main process may send its
     status messages, unless the unit sets `NotifyAccess=all`.
   - **`PrivateTmp=` directories are on the host's `/tmp` and `/var/tmp`**, as with
@@ -37,13 +45,32 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   - **Specifiers** (`%i`, ...) are expanded after a line is split into words: one
     that expands to nothing gives an empty argument unless it is part of a word.
   - **A socket's directory** is not made through another user's symlink.
-  - **`busctl`/D-Bus:** `AttachProcessesToUnit` with a very long list needs admin
-    rights.
+  - **`busctl`/D-Bus:** a very long list for `AttachProcessesToUnit`, and a
+    `SetUnitProperties` or `SetProperties` call of more than 16 KiB, need admin
+    rights. The `ListUnits*` calls take at most 4096 names or patterns.
+  - **A transient unit (`systemd-run -p ...`) whose confinement can't be applied
+    fails to start**, `SystemCallFilter=` for example; before, it started
+    without it. `DynamicUser=yes` there now brings the protections it implies.
+  - **`.socket` units with `IPAddressDeny=` or `IPAddressAllow=`** that listen on
+    an IP address aren't opened: the lists aren't enforced for sockets.
+  - **`.mount` units:** a symlink in `Where=` fails the start, `/var/run/...`
+    included (write `/run/...`). Don't use them below a directory that a user
+    controls.
+  - **`EnvironmentFile=`:** a file that only root controls is read before the
+    service's sandbox and user apply, so its options are no longer lost. An
+    optional file that can't be read is logged.
+  - **`StandardOutput=file:` and the like** don't follow another user's symlink,
+    nor does `MakeDirectory=` in `.path` units.
+  - **Log entries that are sent as a file descriptor** (too large for a
+    datagram) are refused by the journal relay (`JOURNAL=no`, Linux 6.16 and
+    newer). On older kernels it logs that a user can still block it.
+  - **Running services keep their old notify socket** until they are restarted;
+    after the update, a reboot is best.
   - **The fd store** answers each request by itself, and each wait for it ends
     after 5 s at most. The standalone one keeps running its old program until the
     next reboot.
-  - **Package builds** refuse directories that others can write, such as those
-    below `/tmp`. `tests/all.sh` and `tests/memtest-check.sh` delete their
+  - **Package builds and the test sandbox** refuse directories that others can
+    write, such as those below `/tmp`. `tests/all.sh` and `tests/memtest-check.sh` delete their
     directory at the end unless you name one.
 
 ## 0.5.2 (2026-12-26)
