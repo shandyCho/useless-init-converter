@@ -221,7 +221,7 @@ impl Runner {
         }
         kill_leftovers();
         if let Some(sock) = self.st.get(keys::NOTIFY_SOCKET) {
-            let _ = fs::remove_file(sock);
+            remove_notify_socket(&sock);
             self.st.clear(keys::NOTIFY_SOCKET);
         }
         // Listening sockets stay in the daemon's fd store across restarts;

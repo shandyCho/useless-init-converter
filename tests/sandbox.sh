@@ -180,6 +180,14 @@ ExecStartPost=/bin/sh -c 'echo "post \$MAINPID" > $R/notifier-post.out'
 WantedBy=multi-user.target
 EOF
 
+# Its notify socket goes with it, stopped or crashed (once nsock.crash exists).
+cat > "$U/nsock.service" <<EOF
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/bin/sh -c '$NOTIFY --ready; while [ ! -e $R/nsock.crash ]; do sleep 0.1; done; exit 3'
+EOF
+
 # EXTEND_TIMEOUT_USEC= (MariaDB's crash recovery): ready after 3 s with a
 # 2 s TimeoutStartSec= that the service pushed to 6 s; the same without it
 # times out.

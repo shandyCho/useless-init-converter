@@ -126,6 +126,16 @@ anon=$(awk '/^RssAnon:/ {print $2}' "/proc/$helper/status" 2>/dev/null)
 nfd=$(find "/proc/$helper/fd" -mindepth 1 2>/dev/null | wc -l)
 # stdio, its socket and the main process's pidfd.
 [ "$nfd" -le 5 ] && ok "notify helper holds $nfd fds" || bad "notify helper holds $nfd fds: $(ls -l "/proc/$helper/fd" 2>&1 | tail -n +2)"
+# Other users may send to the socket but are shown its path nowhere.
+nstate=$R/run/units/notifier.service/notify
+nsock=$(cat "$nstate" 2>/dev/null)
+ndir=${nsock%/*}
+[ -S "$nsock" ] && ok "notify socket is there" || bad "no notify socket at '$nsock'"
+expect_eq "modes of its state file and directories" "$(stat -c %a "$nstate" "$ndir" "${ndir%/*}" 2>&1 | tr '\n' ' ')" "600 711 711 "
+case "$(tr '\0' ' ' < "/proc/$helper/cmdline") $(cat /proc/net/unix)" in
+*"${ndir##*/}"*) bad "the notify socket's path shows in the helper's command line or /proc/net/unix" ;;
+*) ok "notify socket's path not shown" ;;
+esac
 expect_eq "ExecStartPost= ran with \$MAINPID" "$(cat "$R/notifier-post.out" 2>/dev/null)" "post $(prop notifier.service Service MainPID)"
 # The notify helper must block in poll() after READY=1, not spin.
 ticks() {
@@ -776,6 +786,26 @@ if command -v dbus-send >/dev/null; then
 else
     echo "SKIP finished job's object (no dbus-send)"
 fi
+
+section "notify socket"
+nsock_path() { cat "$R/run/units/nsock.service/notify" 2>/dev/null; }
+rm -f "$R/nsock.crash"
+call StartUnit ss nsock.service replace
+expect_state nsock.service active/running
+first=$(nsock_path)
+[ -S "$first" ] && ok "a notify socket for the run" || bad "no notify socket at '$first'"
+: > "$R/nsock.crash"
+expect_state nsock.service failed/failed
+[ ! -e "${first%/*}" ] && ok "gone after a crash" || bad "left after a crash: $first"
+rm -f "$R/nsock.crash"
+call ResetFailedUnit s nsock.service
+call StartUnit ss nsock.service replace
+expect_state nsock.service active/running
+second=$(nsock_path)
+[ -S "$second" ] && [ "$second" != "$first" ] && ok "another one for the next run" || bad "notify socket of the next run: '$second'"
+call StopUnit ss nsock.service replace
+expect_state nsock.service inactive/dead
+[ ! -e "${second%/*}" ] && ok "gone after a stop" || bad "left after a stop: $second"
 
 section "start timeout"
 call StartUnit ss extend.service replace

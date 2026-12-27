@@ -1,6 +1,8 @@
 //! Readiness helpers that outlive exec(): Type=notify, Type=dbus and Type=exec.
 
 use super::*;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::DirBuilderExt;
 
 pub(super) static FORWARD_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -45,7 +47,8 @@ pub struct NotifyHelper {
     unit_id: String,
     fdstore_max: usize,
     notify_reload: bool,
-    /// The socket's path (or @abstract name), removed at the end.
+    /// The socket's path (or @abstract name), removed at the end. Crosses
+    /// exec() in the environment: every user can read a command line.
     path: String,
     /// The unit has ExecStartPost=.
     post: bool,
@@ -73,8 +76,6 @@ impl NotifyHelper {
             self.store.display().to_string(),
             "--fdstore-max".into(),
             self.fdstore_max.to_string(),
-            "--path".into(),
-            self.path.clone(),
             "--config-file".into(),
             self.config.display().to_string(),
         ];
@@ -136,7 +137,6 @@ impl NotifyHelper {
                 "--state" => h.st_dir = PathBuf::from(v),
                 "--store" => h.store = PathBuf::from(v),
                 "--fdstore-max" => h.fdstore_max = num(v)? as usize,
-                "--path" => h.path = v.clone(),
                 "--config-file" => h.config = PathBuf::from(v),
                 "--unit" => h.unit_id = v.clone(),
                 _ => return Err(format!("unknown option {k}")),
@@ -161,12 +161,14 @@ impl NotifyHelper {
         let mut ptrs: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         let path = cstr(&exe.display().to_string());
+        std::env::set_var("NOTIFY_SOCKET", &self.path);
         unsafe {
             for fd in [Some(self.fd), self.notify].into_iter().flatten() {
                 libc::fcntl(fd, libc::F_SETFD, 0);
             }
             libc::execv(path.as_ptr(), ptrs.as_ptr());
         }
+        std::env::remove_var("NOTIFY_SOCKET");
         eprintln!(
             "uinitconverter[{}]: notify helper: exec {}: {}",
             self.unit_id,
@@ -242,7 +244,7 @@ impl NotifyHelper {
                     .unwrap_or(main_pid);
                 let cgroup = st.get(keys::CGROUP);
                 if !notify_sender_ok(cred, current, self.access_all, unit_uid, cgroup.as_deref()) {
-                    // Once: any local process can send here.
+                    // Once: whoever knows the path can send here.
                     if !refused {
                         eprintln!(
                             "uinitconverter[{unit_id}]: notify message from PID {} refused (NotifyAccess={})",
@@ -356,7 +358,15 @@ impl NotifyHelper {
                 ready = true;
             }
         }
-        let _ = fs::remove_file(&self.path);
+        remove_notify_socket(&self.path);
+    }
+}
+
+/// Remove a notify socket and the directory it has to itself.
+pub(super) fn remove_notify_socket(path: &str) {
+    let _ = fs::remove_file(path);
+    if let Some(own) = Path::new(path).parent() {
+        let _ = fs::remove_dir(own);
     }
 }
 
@@ -364,13 +374,16 @@ impl NotifyHelper {
 /// NotifyHelper). Only the fds it was given stay open: the runner's
 /// LISTEN_FDS are the service's.
 pub fn notify_helper_main(args: &[String]) -> i32 {
-    let h = match NotifyHelper::from_args(args) {
+    let mut h = match NotifyHelper::from_args(args) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("initconvert-runner notify-helper: {e}");
             return 2;
         }
     };
+    h.path = std::env::var("NOTIFY_SOCKET").unwrap_or_default();
+    // Not for ExecStartPost=.
+    std::env::remove_var("NOTIFY_SOCKET");
     let keep = [Some(h.fd), h.notify];
     let open: Vec<i32> = fs::read_dir("/proc/self/fd")
         .map(|rd| {
@@ -535,24 +548,50 @@ impl Runner {
         Ok(())
     }
 
-    /// Type=notify: bind NOTIFY_SOCKET and relay READY=1 to s6.
-    pub(super) fn start_notify_helper(&mut self, main_pid: u32) -> Result<String, String> {
+    /// The notify socket and its path, which no other user is shown: they may
+    /// send to it (see below), and a message costs the helper time, and holds
+    /// up the ones behind it, before its sender is known.
+    fn bind_notify_socket(&self) -> Result<(i32, String), String> {
         let dir = self.cfg.run_dir.join("notify");
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         crate::selinux::restorecon(&dir.display().to_string());
         let inv = self
             .st
             .get(keys::INVOCATION)
-            .unwrap_or_else(|| main_pid.to_string());
-        let path = dir.join(&inv[..inv.len().min(32)]);
-        let _ = fs::remove_file(&path);
-        let path_s = path.display().to_string();
+            .unwrap_or_else(|| std::process::id().to_string());
+        let hidden = dir.join("hidden");
+        let name = util::read_trimmed(Path::new("/proc/sys/kernel/random/uuid"))
+            .ok_or("no random name for the notify socket")?
+            .replace('-', "");
+        let own = hidden.join(name);
+        let path_s = own.join("s").display().to_string();
 
-        // sun_path is 108 bytes; fall back to an abstract socket for long paths.
+        // sun_path is 108 bytes; fall back to an abstract socket for long
+        // paths. Its name can't be hidden: /proc/net/unix lists it.
         let path_s = if path_s.len() >= 100 {
             format!("@uinitconverter/notify/{inv}")
         } else {
             path_s
+        };
+        // Before there is anything: the finish script removes what it names.
+        self.st.set_private(keys::NOTIFY_SOCKET, &path_s);
+        let own_dir;
+        let bind_at = if path_s.starts_with('@') {
+            path_s.clone()
+        } else {
+            let err = |e| format!("{}: {e}", hidden.display());
+            // Other users may enter these but not list them. `dir` may be
+            // from an older version, 0755 and open in someone's process;
+            // `hidden` never had another mode.
+            let mut enter_only = fs::DirBuilder::new();
+            enter_only.recursive(true).mode(0o711);
+            enter_only.create(&hidden).map_err(err)?;
+            crate::selinux::restorecon(&hidden.display().to_string());
+            enter_only.create(&own).map_err(err)?;
+            own_dir = fs::File::open(&own).map_err(err)?;
+            // Through the descriptor: /proc/net/unix shows the name given to
+            // bind(), whatever the socket's path is.
+            format!("/proc/self/fd/{}/s", own_dir.as_raw_fd())
         };
         // As uinitconverter_notify_t (dist/selinux): a user manager in a
         // confined user's domain (user_t, staff_t) may not send to init_t's
@@ -560,11 +599,11 @@ impl Runner {
         // kernel refuses the label and the socket gets the default one.
         let label = crate::selinux::own_context().and_then(|c| notify_socket_label(&c));
         crate::selinux::set_socket_label(label.as_deref());
-        let bound = socket::bind_unix(&path_s, libc::SOCK_DGRAM, &self.unit);
+        let bound = socket::bind_unix(&bind_at, libc::SOCK_DGRAM, &self.unit);
         if label.is_some() {
             crate::selinux::set_socket_label(None);
         }
-        let fd = bound?;
+        let fd = bound.map_err(|e| format!("notify socket: {e}"))?;
         // World-writable, as systemd's notify socket: daemons such as chronyd
         // start as root, drop to their own user, and only then send READY=1.
         // Senders are checked by their credentials instead (notify_sender_ok).
@@ -582,7 +621,12 @@ impl Runner {
             let c = cstr(&path_s);
             unsafe { libc::chmod(c.as_ptr(), 0o666) };
         }
-        self.st.set(keys::NOTIFY_SOCKET, &path_s);
+        Ok((fd, path_s))
+    }
+
+    /// Type=notify: bind NOTIFY_SOCKET and relay READY=1 to s6.
+    pub(super) fn start_notify_helper(&mut self, main_pid: u32) -> Result<String, String> {
+        let (fd, path_s) = self.bind_notify_socket()?;
         // Without User= the service runs as we do.
         let unit_uid = Some(
             self.user
@@ -748,7 +792,65 @@ mod tests {
         assert!(!notify_sender_ok(None, main, true, Some(1000), None));
     }
 
-    /// The notify helper's command line carries every field across exec().
+    /// Nothing that other users can read has the notify socket's path, and
+    /// messages sent there arrive.
+    #[test]
+    fn the_notify_sockets_path_is_hidden() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = std::env::temp_dir().join(format!("uinitconverter-nsock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("units")).unwrap();
+        // Readable, as an older version left it.
+        fs::create_dir_all(tmp.join("run/notify")).unwrap();
+        fs::write(
+            tmp.join("units/a.service"),
+            "[Service]\nType=notify\nExecStart=/bin/true\n",
+        )
+        .unwrap();
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![tmp.join("units")];
+        cfg.run_dir = tmp.join("run");
+        cfg.live_dir = tmp.join("live");
+        cfg.state_dir = tmp.join("state");
+        let r = Runner::new(cfg, "a.service", true).unwrap();
+        let state = r.st.path(keys::NOTIFY_SOCKET);
+        // As an older version wrote it.
+        r.st.set(keys::NOTIFY_SOCKET, "old");
+
+        let (fd, path) = r.bind_notify_socket().unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let own = Path::new(&path).parent().unwrap();
+        let hidden = own.parent().unwrap();
+        assert_eq!(hidden, tmp.join("run/notify/hidden"));
+        assert_eq!((mode(own), mode(hidden)), (0o711, 0o711));
+        assert_eq!(mode(Path::new(&path)), 0o666);
+        assert_eq!(fs::read_to_string(&state).unwrap(), path);
+        assert_eq!(mode(&state), 0o600);
+        let name = own.file_name().unwrap().to_str().unwrap();
+        assert!(name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()));
+        let shown = fs::read_to_string("/proc/net/unix").unwrap();
+        assert!(!shown.contains(name) && !shown.contains(&*tmp.to_string_lossy()));
+
+        let client = std::os::unix::net::UnixDatagram::unbound().unwrap();
+        client.send_to(b"READY=1", &path).unwrap();
+        let (data, _, cred) = crate::fdstore::recv(fd).unwrap();
+        assert_eq!(data, b"READY=1");
+        assert_eq!(cred.unwrap().pid as u32, std::process::id());
+
+        // The next start gets another one, and each goes with its directory.
+        let (fd2, path2) = r.bind_notify_socket().unwrap();
+        assert_ne!(path, path2);
+        remove_notify_socket(&path);
+        assert!(!own.exists() && Path::new(&path2).exists());
+        remove_notify_socket(&path2);
+        assert_eq!(fs::read_dir(hidden).unwrap().count(), 0);
+        unsafe { libc::close(fd) };
+        unsafe { libc::close(fd2) };
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// The notify helper's command line carries every field across exec(),
+    /// but not the socket's path.
     #[test]
     fn notify_helper_args_round_trip() {
         let h = NotifyHelper {
@@ -769,6 +871,8 @@ mod tests {
         };
         let args = h.to_args();
         assert_eq!(args[0], "notify-helper");
+        // Every user can read these.
+        assert!(!args.iter().any(|a| a.contains(&h.path)));
         assert_eq!(&args[args.len() - 2..], ["--unit", "a b.service"]);
         let g = NotifyHelper::from_args(&args[1..]).unwrap();
         assert_eq!(
@@ -788,7 +892,7 @@ mod tests {
         );
         assert_eq!(
             (g.unit_id.as_str(), g.path.as_str(), g.notify_reload, g.post),
-            ("a b.service", h.path.as_str(), true, false)
+            ("a b.service", "", true, false)
         );
         assert!(g.access_all);
         let mut a = args[1..].to_vec();

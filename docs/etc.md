@@ -204,6 +204,8 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 
 **실행** (러너)
 - `Type=simple|exec|notify|notify-reload|dbus|forking|oneshot|idle`. 유형마다 준비 완료(readiness) 신호를 s6의 notification fd에 연결합니다.
+  systemd처럼 `$NOTIFY_SOCKET`에는 모든 사용자가 보낼 수 있고(데몬이 자신의 사용자로 바꾼 뒤에 `READY=1`을 보내기도 합니다), 다른 프로세스의 메시지는 받은 뒤에야 거부됩니다. 그래서 소켓 경로에는 시작할 때마다 새로 정하는 임의의 이름이 들어가며, uinitconverter는 이 경로를 다른 사용자에게 보여 주지 않습니다. 경로는 서비스의 환경 변수와 root만 읽을 수 있는 상태 파일에만 있습니다.
+  경로를 아는 프로세스(서비스와 같은 사용자의 프로세스, 서비스의 환경 변수를 넘겨받은 프로세스)는 여전히 그 서비스 하나의 메시지 처리를 막을 수 있습니다. 경로를 다른 사용자에게 드러내는 프로그램도 있습니다. podman은 컨테이너의 `conmon` 명령줄에 경로를 넣는데 이것은 모든 사용자가 읽을 수 있고(`Type=notify` 유닛에서 root로 실행하는 컨테이너), `JOURNAL=yes`에서는 코어 덤프의 저널 항목에 종료된 프로세스의 환경 변수가 들어가 시스템 저널을 읽을 수 있는 사용자가 볼 수 있습니다. `RUN_DIR`이 길어서 경로가 100바이트 이상이 되면 추상 소켓을 쓰는데, 그 이름은 모든 사용자가 `/proc/net/unix`에서 읽을 수 있습니다(기본값 `/run/uinitconverter`에서는 해당하지 않습니다).
 - `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`와 `-@+!:` 접두사, `$VAR`/`${VAR}` 확장.
 - `User=`, `Group=`, `SupplementaryGroups=`. `DynamicUser=`는 영구 시스템 사용자로 근사합니다.
   systemd처럼 시작할 때 사용자를 확인합니다. 정지할 때 이미 사라진 사용자(GDM의 greeter 사용자)는

@@ -2,6 +2,8 @@
 //! Lives in RUN_DIR/units/<unit>/, one small file per value.
 
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::util;
@@ -26,6 +28,20 @@ impl UnitState {
     pub fn set(&self, key: &str, val: &str) {
         self.ensure();
         let _ = util::write_atomic(&self.path(key), val.as_bytes());
+    }
+
+    /// set() for a value that only this process's user (and root) may read.
+    pub fn set_private(&self, key: &str, val: &str) {
+        self.ensure();
+        // A file of its own from the start: another mode, or someone who has
+        // the old one open, doesn't stay.
+        self.clear(key);
+        let _ = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.path(key))
+            .and_then(|mut f| f.write_all(val.as_bytes()));
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
@@ -83,6 +99,7 @@ pub mod keys {
     pub const NRESTARTS: &str = "nrestarts";
     pub const INVOCATION: &str = "invocation";
     pub const CGROUP: &str = "cgroup";
+    /// The notify socket's path; written with set_private().
     pub const NOTIFY_SOCKET: &str = "notify";
     /// Count of RELOADING=1 ... READY=1 cycles seen by the notify helper
     /// (Type=notify-reload); a reload waits for it to go up.

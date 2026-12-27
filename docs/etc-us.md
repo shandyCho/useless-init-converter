@@ -223,6 +223,8 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 
 **Execution** (runner)
 - `Type=simple|exec|notify|notify-reload|dbus|forking|oneshot|idle`. Readiness for each type is mapped onto s6's notification fd.
+  As with systemd, every user may send to `$NOTIFY_SOCKET` (a daemon may switch to its own user before it sends `READY=1`), and the messages of other processes are refused only once received. So the socket's path has a random name, new for each start, that uinitconverter shows to no other user: it is in the service's environment and in a state file only root can read.
+  Whoever knows the path can still hold up that one service's messages: a process of the service's own user, or one that gets the service's environment. Some programs also show it to others: podman puts it on the command line of a container's `conmon`, which every user can read (a root container in a `Type=notify` unit), and with `JOURNAL=yes` a core dump's journal entry has the crashed process's environment, for those who may read the system journal. With a `RUN_DIR` so long that the path would have 100 bytes or more, the socket is an abstract one, whose name every user can read in `/proc/net/unix` (not with the default `/run/uinitconverter`).
 - `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`, with the `-@+!:` prefixes and `$VAR`/`${VAR}` expansion.
 - `User=`, `Group=`, `SupplementaryGroups=`. `DynamicUser=` is approximated by a persistent system user.
   As in systemd, they are resolved for a start; a user that is gone by the stop (GDM's greeter user)
