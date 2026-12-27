@@ -2,13 +2,30 @@
 
 use super::*;
 
+/// Fedora's service.d/10-timeout-abort.conf sets it for every service, and
+/// the other warnings were lost among these: the report has it once, with
+/// the number of units.
+const EVERYWHERE: &str = "[Service] TimeoutStopFailureMode= is ignored";
+
+/// EVERYWHERE, or an `Accept=yes` socket's `TEMPLATE: EVERYWHERE`.
+fn everywhere(warning: &str) -> bool {
+    warning
+        .strip_suffix(EVERYWHERE)
+        .is_some_and(|unit| unit.is_empty() || unit.ends_with(": "))
+}
+
 pub fn report(plan: &Plan) -> String {
     let mut s = String::new();
     let count = |k: Kind| plan.units.values().filter(|p| p.kind == k).count();
     let clean = plan
         .units
         .values()
-        .filter(|p| p.kind != Kind::Bundle && p.warnings.is_empty())
+        .filter(|p| p.kind != Kind::Bundle && p.warnings.iter().all(|w| everywhere(w)))
+        .count();
+    let common = plan
+        .units
+        .values()
+        .filter(|p| p.warnings.iter().any(|w| everywhere(w)))
         .count();
     let _ = writeln!(
         s,
@@ -23,6 +40,12 @@ pub fn report(plan: &Plan) -> String {
     let _ = writeln!(s, "skipped: {}", plan.skipped.len());
     if !plan.broken_cycles.is_empty() {
         let _ = writeln!(s, "cycles broken: {}", plan.broken_cycles.join(", "));
+    }
+    if common > 0 {
+        let _ = writeln!(
+            s,
+            "warning on {common} units, not repeated below: {EVERYWHERE}"
+        );
     }
     let _ = writeln!(s);
     for p in plan.units.values() {
@@ -42,7 +65,7 @@ pub fn report(plan: &Plan) -> String {
             let deps: Vec<&str> = p.deps.iter().map(String::as_str).collect();
             let _ = writeln!(s, "    {label}: {}", deps.join(" "));
         }
-        for w in &p.warnings {
+        for w in p.warnings.iter().filter(|w| !everywhere(w)) {
             let _ = writeln!(s, "    warning: {w}");
         }
     }

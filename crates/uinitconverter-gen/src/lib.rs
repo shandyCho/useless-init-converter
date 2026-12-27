@@ -331,6 +331,45 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// The setting Fedora's service.d drop-in gives every service is in the
+    /// report once, and its services count as without warnings.
+    #[test]
+    fn report_has_the_common_warning_once() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-report-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let units = tmp.join("units");
+        fs::create_dir_all(units.join("service.d")).unwrap();
+        let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        write("a.service", "[Service]\nExecStart=/bin/true\n");
+        write(
+            "b.service",
+            "[Service]\nExecStart=/bin/true\nKeyringMode=shared\n",
+        );
+        write("acc.socket", "[Socket]\nAccept=yes\nListenStream=/run/a\n");
+        write("acc@.service", "[Service]\nExecStart=/bin/cat\n");
+        write("sockets.target", "[Unit]\nWants=acc.socket\n");
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units.clone()];
+        let common = "TimeoutStopFailureMode= is ignored";
+        assert!(!report(&plan(&cfg)).contains(common));
+
+        write(
+            "service.d/10-timeout-abort.conf",
+            "[Service]\nTimeoutStopFailureMode=abort\n",
+        );
+        let r = report(&plan(&cfg));
+        assert_eq!(r.matches(common).count(), 1, "{r}");
+        let line = format!("\nwarning on 3 units, not repeated below: [Service] {common}\n");
+        assert!(r.contains(&line), "{r}");
+        assert!(r.contains("(2 services without warnings)"), "{r}");
+        assert!(
+            r.contains("    warning: [Service] KeyringMode= is ignored\n"),
+            "{r}"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     /// A service the boot reaches only through its enabled socket waits
     /// for activity; one also wanted by name starts at boot. What an
     /// on-demand service requires does not count.

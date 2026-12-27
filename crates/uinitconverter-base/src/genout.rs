@@ -12,9 +12,10 @@
 //! set current: CHANGE
 //! ```
 //!
-//! `plan` (the report): the `translated:` line, then one `NAME [kind]` line
-//! per translated unit (its details indented under it), then `skipped
-//! units:` with one indented `NAME: REASON` line each.
+//! `plan` (the report): the `translated:` line and a few others for the whole
+//! plan (skipped, broken cycles, the warning nearly every service has), then
+//! one `NAME [kind]` line per translated unit (its details indented under it),
+//! then `skipped units:` with one indented `NAME: REASON` line each.
 
 use std::path::{Path, PathBuf};
 

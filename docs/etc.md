@@ -278,6 +278,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - `AccuracySec=`(타이머를 묶지 않고 정시에 실행), `WakeSystem=`, `OnClockChange=`, `OnTimezoneChange=`. 이 타이머 키들은 허용되지만 효과가 없으며, 보고서에 무시됨(ignored)으로 나오지 않습니다.
 - `.mount` 유닛의 `ReadWriteOnly=`. 허용되지만 효과가 없으며, 보고서에 무시됨(ignored)으로 나오지 않습니다. 읽기·쓰기로 마운트할 수 없으면 util-linux `mount`의 기본 동작대로 읽기 전용으로 마운트합니다(systemd의 `ReadWriteOnly=no`). 이 키를 쓰는 Fedora 유닛은 없습니다.
 - `RestartMode=`(Fedora의 malcontent 서비스가 `RestartMode=debug`를 씁니다), `SyslogFacility=`, `TimeoutAbortSec=`. 허용되지만 효과가 없습니다.
+- `TimeoutStopFailureMode=`. 제때 멈추지 않는 서비스는 systemd 자체의 기본값 `terminate`처럼 SIGKILL로 끝냅니다. Fedora의 `service.d/10-timeout-abort.conf`는 모든 서비스에 `abort`를 설정하는데, 이는 SIGABRT로 끝내고 코어 덤프를 남깁니다. 보고서는 이 설정을 유닛마다 적지 않고 맨 위에 유닛 수와 함께 한 번만 적으며, "services without warnings"는 이것을 경고로 세지 않습니다.
 - 워치독, 자격 증명(`LoadCredential=`, `ImportCredential=`), `PrivatePIDs=`, `RemoveIPC=`, `KeyringMode=`, `RestrictFileSystems=`(systemd에서는 BPF LSM 프로그램), IP 사용량 집계(`IPAccounting=`).
 - 이미 실행 중인 작업의 취소.
 - 작업 모드: 한 유닛의 작업은 차례로 실행되므로 `replace`는 아직 기다리는 충돌 작업만 취소하고 실행 중인 작업은 취소하지 않습니다(systemd는 실행 중인 시작을 멈춥니다). `ignore-dependencies`와 `ignore-requirements`는 s6-rc 밖에서 실행되는 유닛(인스턴스, 임시 유닛, 사용자 유닛)만 의존성 없이 시작합니다. s6-rc 데이터베이스의 유닛은 s6-rc에 컴파일된 의존성을 여전히 따릅니다.

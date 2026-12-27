@@ -29,6 +29,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   sets it (200 s, with `RestartSec=30`); with the default 10 s used instead, the
   limit was never reached, and it would have been restarted for ever if it kept
   failing.
+- **The report names `TimeoutStopFailureMode=` once**, with the number of units.
+  Fedora sets it for every service, and the other warnings were lost among these.
 
 ### Security
 - **Fixes from a second security review** (the core, the standalone tools, the
