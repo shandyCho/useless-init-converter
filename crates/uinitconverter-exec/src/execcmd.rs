@@ -12,7 +12,8 @@ pub struct ExecCommand {
     pub ignore_failure: bool,
     /// '+': run with full privileges (no User=, no sandboxing).
     pub privileged: bool,
-    /// '!' or '!!': keep sandboxing, but skip the User=/Group= switch.
+    /// '!': keep sandboxing, but skip the User=/Group= switch. Not for '!!',
+    /// which has an effect only on kernels without ambient capabilities.
     pub no_setuid: bool,
     /// ':' prefix: no environment variable substitution.
     pub no_env_expand: bool,
@@ -45,12 +46,10 @@ fn build(mut words: Vec<String>, unit: &Unit) -> Result<ExecCommand, String> {
     let mut cmd = ExecCommand::default();
     let first = words.remove(0);
     let mut argv0_from_next = false;
+    let mut bangs = 0;
     let mut rest = first.as_str();
     loop {
-        if let Some(r) = rest.strip_prefix("!!") {
-            cmd.no_setuid = true;
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix('-') {
+        if let Some(r) = rest.strip_prefix('-') {
             cmd.ignore_failure = true;
             rest = r;
         } else if let Some(r) = rest.strip_prefix('@') {
@@ -60,7 +59,7 @@ fn build(mut words: Vec<String>, unit: &Unit) -> Result<ExecCommand, String> {
             cmd.privileged = true;
             rest = r;
         } else if let Some(r) = rest.strip_prefix('!') {
-            cmd.no_setuid = true;
+            bangs += 1;
             rest = r;
         } else if let Some(r) = rest.strip_prefix(':') {
             cmd.no_env_expand = true;
@@ -71,6 +70,7 @@ fn build(mut words: Vec<String>, unit: &Unit) -> Result<ExecCommand, String> {
             break;
         }
     }
+    cmd.no_setuid = bangs == 1;
     cmd.path = expand_specifiers(rest, unit);
     if cmd.path.is_empty() {
         return Err("empty executable path".into());
@@ -183,6 +183,28 @@ mod tests {
         assert!(c.privileged);
         let c = &parse("!/bin/true", &u).unwrap()[0];
         assert!(c.no_setuid && !c.privileged);
+        let c = &parse("-!/bin/true", &u).unwrap()[0];
+        assert!(c.no_setuid && c.ignore_failure);
+    }
+
+    /// "!!" keeps the User= switch: the kernel has ambient capabilities.
+    #[test]
+    fn double_bang_keeps_user() {
+        let u = crate::test_unit("");
+        for line in [
+            "!!/bin/true --x",
+            "-!!/bin/true --x",
+            "!!-/bin/true --x",
+            "!-!/bin/true --x",
+        ] {
+            let c = &parse(line, &u).unwrap()[0];
+            assert!(!c.no_setuid && !c.privileged, "{line}");
+            assert_eq!(c.path, "/bin/true", "{line}");
+            assert_eq!(c.argv, vec!["/bin/true", "--x"], "{line}");
+        }
+        // Each command of a line has its own prefixes.
+        let cmds = parse("!!/bin/a ; !/bin/b", &u).unwrap();
+        assert!(!cmds[0].no_setuid && cmds[1].no_setuid);
     }
 
     #[test]
