@@ -12,10 +12,12 @@
 # the s6 database. On every boot it waits SECS seconds (default 600, counted
 # from its own start, so the time at the LUKS prompt doesn't count), takes a
 # tests/memcompare.sh snapshot into DIR (default ~/uinitconverter-mem/memtest
-# of the user who ran sudo) and rewrites DIR/report.txt. For a fair
-# comparison don't log in until it is done: both inits are then measured at
-# the GDM greeter (or log in and open the same apps every time). Its log is
-# /var/lib/uinitconverter-memtest/log.
+# of the user who ran sudo, or of --owner USER) and rewrites DIR/report.txt.
+# That user writes them, not root, so DIR has to be one they can make or write
+# to, or one that nobody but root controls (as for tests/memcompare.sh), on
+# every boot. For a fair comparison don't log in until it is done: both inits
+# are then measured at the GDM greeter (or log in and open the same apps every
+# time). Its log is /var/lib/uinitconverter-memtest/log.
 # run takes a snapshot now, by hand (it waits until SECS after boot).
 # report prints the median of each init's snapshots in DIR and passes
 # (exit 0) when s6's "total - available" is at most MIB (default 50) above
@@ -23,6 +25,8 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# For compare, and as-user.sh.
+. "$HERE/memcompare.sh" || exit 1
 # Not uinitconverter-*: the default EXCLUDE (uinitconverter*) would keep it
 # out of the s6 database. OLD_UNIT is the name it had before.
 UNIT=memtest-uinitconverter.service
@@ -33,7 +37,7 @@ LOG_DIR=${MEMTEST_LOG_DIR:-/var/lib/uinitconverter-memtest}
 UNIT_DIR=${MEMTEST_UNIT_DIR:-/etc/systemd/system}
 
 usage() {
-    sed -n '2,22s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,24s/^# \{0,1\}//p' "$0" >&2
     exit 2
 }
 
@@ -72,6 +76,7 @@ parse_opts() {
     done
     case $WAIT$MAX in *[!0-9]* | "") die "--wait and --max-diff take whole numbers" ;; esac
     [ -n "$DIR" ] || DIR=$(getent passwd "$OWNER" | cut -d: -f6)/uinitconverter-mem/memtest
+    [[ $DIR = /* ]] || DIR=$PWD/$DIR
 }
 
 # The s6 database follows unit files only on a reload: on the systemd boot
@@ -88,9 +93,10 @@ install() {
     need_root install
     command -v initconvert >/dev/null || die "initconvert not found"
     case $DIR in *[[:space:]]*) die "--dir must not contain spaces (it goes into ExecStart=)" ;; esac
-    mkdir -p "$LIB" "$LOG_DIR" "$DIR" || exit 1
-    chown "$OWNER:" "$DIR" 2>/dev/null
-    cp "$HERE/memtest.sh" "$HERE/memcompare.sh" "$LIB/" && chmod 755 "$LIB/memtest.sh" "$LIB/memcompare.sh" || exit 1
+    make_dir "$OWNER" "$DIR" || exit 1
+    mkdir -p "$LIB" "$LOG_DIR" || exit 1
+    cp "$HERE/memtest.sh" "$HERE/memcompare.sh" "$HERE/as-user.sh" "$LIB/" &&
+        chmod 755 "$LIB/memtest.sh" "$LIB/memcompare.sh" "$LIB/as-user.sh" || exit 1
     # bin_t: a script under /home can't be run by a service with SELinux enforcing.
     if command -v restorecon >/dev/null; then
         restorecon -R "$LIB"
@@ -134,19 +140,24 @@ uninstall() {
 }
 
 # Take a snapshot into DIR and rewrite DIR/report.txt. $1: memcompare's
-# --wait (seconds of uptime).
+# --wait (seconds of uptime). Who writes in DIR makes the report too: it reads
+# what is there. They get the functions' text, as they may not be able to read
+# this script (a checkout in somebody else's home).
 snapshot() {
     local out rc
-    mkdir -p "$DIR" || exit 1
-    out=$("$HERE/memcompare.sh" snap --wait "$1" --exclude-cgroup "$UNIT" "$DIR") || die "snapshot failed"
+    out=$(SUDO_USER=$OWNER "$HERE/memcompare.sh" snap --wait "$1" --exclude-cgroup "$UNIT" "$DIR") || die "snapshot failed"
     echo "$(date '+%F %T') $(current_init): $out"
-    report "$DIR" --max-diff "$MAX" >"$DIR/report.txt" 2>&1
+    # shellcheck disable=SC2016  # expanded in there
+    in_dir "$OWNER" "$DIR" report.txt bash -c "$(declare -f die compare report)"'
+        set -C  # a new file, not what a link leads to
+        rm -f report.txt && exec >report.txt 2>&1 || exit 3
+        report . --max-diff "$1"' bash "$MAX" </dev/null
     rc=$?
-    chown -R "$OWNER:" "$DIR" 2>/dev/null
     case $rc in
         0) echo "report: PASS ($DIR/report.txt)" ;;
         1) echo "report: FAIL ($DIR/report.txt)" ;;
-        *) echo "report: needs snapshots of both inits ($DIR/report.txt)" ;;
+        2) echo "report: needs snapshots of both inits ($DIR/report.txt)" ;;
+        *) die "can't make $DIR/report.txt" ;;
     esac
 }
 
@@ -247,7 +258,7 @@ report() {
     done
     if [ -n "$a" ] && [ -n "$b" ]; then
         printf '\nLatest pair in detail (%s, %s):\n' "${a##*/}" "${b##*/}"
-        "$HERE/memcompare.sh" compare "$a" "$b"
+        (compare "$a" "$b")
     fi
     return $rc
 }

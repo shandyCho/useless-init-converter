@@ -8,14 +8,19 @@
 # snap waits until the system has been up SECS seconds (default 300) so both
 # boots are measured after the same settling time, then writes
 # DIR/mem-<init>-<date>.tsv (DIR defaults to ~/uinitconverter-mem of the user who
-# ran sudo). Without root it still works, but other users' processes have no
-# PSS and the comparison falls back to private anonymous memory (RssAnon).
+# ran sudo). That user writes it, not root, so DIR has to be one they can make
+# or write to, or one that nobody but root controls: nothing in its path that
+# others own (a link too) or can write to, not on a user's drive or an SMB
+# share. Without root it still works, but other users' processes have no PSS
+# and the comparison falls back to private anonymous memory (RssAnon).
 # --exclude-cgroup leaves out the processes of a unit's cgroup (the
 # measuring service of tests/memtest.sh). It only reads; nothing is changed.
 set -u
 
+. "$(dirname "$(readlink -f "$0")")/as-user.sh" || exit 1
+
 usage() {
-    sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,18s/^# \{0,1\}//p' "$0" >&2
     exit 2
 }
 
@@ -54,6 +59,9 @@ snap() {
         [ -n "$owner" ] && home=$(getent passwd "$owner" | cut -d: -f6)
         dir=$home/uinitconverter-mem
     fi
+    [[ $dir = /* ]] || dir=$PWD/$dir
+    [ -n "$owner" ] || owner=$(id -un)
+    make_dir "$owner" "$dir" || exit 1
 
     local up
     up=$(cut -d. -f1 /proc/uptime)
@@ -71,11 +79,10 @@ snap() {
         *) init=$pid1 ;;
     esac
 
-    mkdir -p "$dir" || exit 1
-    local out
+    local out data
     out=$dir/mem-$init-$(date +%Y%m%d-%H%M%S).tsv
 
-    {
+    data=$(
         printf 'meta\tinit\t%s\n' "$init"
         printf 'meta\tdate\t%s\n' "$(date '+%F %T')"
         printf 'meta\tuptime_s\t%s\n' "$(cut -d. -f1 /proc/uptime)"
@@ -121,9 +128,8 @@ snap() {
                 "$pid" "$name" "$(group_of "$pid" "$name")" "$rss" "$anon" "$shm" "$pss"
         done
         printf 'meta\tkernel_threads\t%s\n' "$kthreads"
-    } >"$out"
-
-    [ -n "$owner" ] && chown -R "$owner:" "$dir"
+    )
+    printf '%s\n' "$data" | save "$owner" "$out" || exit 1
     echo "$out"
 }
 
@@ -209,6 +215,9 @@ compare() {
         if (m > 40) printf "  ... %d more\n", m - 40
     }' "$1" "$2"
 }
+
+# memtest.sh only wants the functions.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 case ${1:-} in
     snap) shift; snap "$@" ;;

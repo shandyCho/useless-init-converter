@@ -477,8 +477,22 @@ apps open each time:
 sudo tests/memcompare.sh snap        # waits until 5 minutes after boot
 ```
 
-Each run writes `~/uinitconverter-mem/mem-<s6|systemd>-<date>.tsv`. Then, on either
-boot:
+Each run writes `~/uinitconverter-mem/mem-<s6|systemd>-<date>.tsv`. Root only
+measures; the user who ran `sudo` writes the file, so a directory of your choice
+(`snap DIR`, and `--dir` and `hardencompare.sh snap DIR` below) has to be one
+that user can make or write to. If an earlier version left `~/uinitconverter-mem`
+(or the directory in it that you use) owned by root, `.root` is added to its name
+(`~/uinitconverter-mem.root`) and a copy of the user's own takes its place. You
+are told so, and also when the user couldn't read all of it: the old results are
+still in the renamed one then.
+
+Where that user can't write, root does it for them, but only in a place that
+nobody else controls, such as `/srv/mem`: every directory and link in the path
+is root's, only root can write to the directories, and none is on a drive that
+was mounted for a user (removable drives, FUSE, `user` in `/etc/fstab`) or on an
+SMB share, where the owners shown mean nothing. The same goes for root without
+`sudo` (`su -`): for a directory in a user's home or in `/tmp`, use `sudo` from
+that user's account (or `memtest.sh --owner USER`). Then, on either boot:
 
 ```sh
 tests/memcompare.sh compare ~/uinitconverter-mem/mem-systemd-*.tsv ~/uinitconverter-mem/mem-s6-*.tsv
@@ -515,7 +529,8 @@ smooth out the noise), one line per snapshot, the latest pair in
 the old `.tsv` files to start over. `sudo tests/memtest.sh run` takes a
 snapshot by hand; `sudo tests/memtest.sh uninstall` removes the service
 (the snapshots stay). The service's own processes are left out of the
-snapshots; its log is `/var/lib/uinitconverter-memtest/log`.
+snapshots; its log is `/var/lib/uinitconverter-memtest/log`. It runs copies of
+the scripts: run `install` again after updating them.
 `tests/memtest-check.sh` checks the script itself, unprivileged.
 
 **Optional: compare service hardening.** Whether the sandboxing of the

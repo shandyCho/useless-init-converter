@@ -429,8 +429,20 @@ sudo tests/collect-diagnostics.sh
 sudo tests/memcompare.sh snap        # 부팅 후 5분이 될 때까지 기다립니다
 ```
 
-실행할 때마다 `~/uinitconverter-mem/mem-<s6|systemd>-<날짜>.tsv`가 생깁니다. 그다음
-어느 부팅에서든:
+실행할 때마다 `~/uinitconverter-mem/mem-<s6|systemd>-<날짜>.tsv`가 생깁니다. root는
+측정만 하고 파일은 `sudo`를 실행한 사용자가 만들므로, 직접 지정하는 디렉터리(`snap DIR`,
+아래의 `--dir`와 `hardencompare.sh snap DIR`)는 그 사용자가 만들거나 쓸 수 있는 곳이어야
+합니다. 이전 버전이 `~/uinitconverter-mem`(또는 그 안에서 사용하는 디렉터리)을 root
+소유로 남겼다면 이름 뒤에 `.root`를 붙이고(`~/uinitconverter-mem.root`) 사용자 소유의
+복사본으로 대신합니다. 이때 메시지로 알려 주며, 사용자가 읽을 수 없어 다 복사하지 못했을 때도 알려
+줍니다. 그 경우 이전 결과는 이름을 바꾼 디렉터리에 그대로 있습니다.
+
+그 사용자가 쓸 수 없는 곳에는 root가 대신 쓰지만, `/srv/mem`처럼 root만 바꿀 수 있는
+곳에만 씁니다. 경로의 모든 디렉터리와 링크가 root 소유이고 디렉터리에는 root만 쓸 수
+있어야 합니다. 사용자를 위해 마운트한 드라이브(이동식 드라이브, FUSE, `/etc/fstab`의
+`user`)나 SMB 공유는 표시되는 소유자를 믿을 수 없으므로 안 됩니다. `sudo` 없이 root로
+실행할 때(`su -`)도 같습니다. 사용자의 홈이나 `/tmp`에 있는 디렉터리를 쓰려면 그 사용자
+계정에서 `sudo`로 실행하세요(또는 `memtest.sh --owner USER`). 그다음 어느 부팅에서든:
 
 ```sh
 tests/memcompare.sh compare ~/uinitconverter-mem/mem-systemd-*.tsv ~/uinitconverter-mem/mem-s6-*.tsv
@@ -465,7 +477,8 @@ s6 부팅의 "total - available"이 systemd 부팅보다 50 MiB 이하로 많으
 전에는 `INCOMPLETE`로 2). 처음부터 다시 하려면 이전 `.tsv` 파일을 지우세요.
 `sudo tests/memtest.sh run`은 수동으로 스냅샷을 만들고, `sudo tests/memtest.sh
 uninstall`은 서비스를 제거합니다(스냅샷은 남습니다). 서비스 자신의 프로세스는
-스냅샷에서 빠지며, 로그는 `/var/lib/uinitconverter-memtest/log`입니다.
+스냅샷에서 빠지며, 로그는 `/var/lib/uinitconverter-memtest/log`입니다. 서비스는 설치할 때
+복사한 스크립트를 실행하므로, 스크립트를 업데이트한 뒤에는 `install`을 다시 실행하세요.
 `tests/memtest-check.sh`는 스크립트 자체를 root 없이 검사합니다.
 
 **선택: 서비스 강화 설정 비교.** systemd 유닛의 샌드박스 설정

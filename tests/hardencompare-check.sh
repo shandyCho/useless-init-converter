@@ -66,6 +66,48 @@ check "mounts per path" 'grep -qP "^unit\ta.service\tmount:/usr\t/\S* \S+ r[ow]"
 check "limits" 'grep -qP "^unit\ta.service\tlimit_nofile\t\d+/\d+$" "$S"'
 kill "$helper" "$svc" "$sub" "$rootsvc" "$rootsvc2" 2>/dev/null
 
+echo "== as root: only the owner's rights are used where others than root have a say"
+. "$TOP/tests/root-ns.sh"
+root_ns <<'EOF'
+M=/home/u/uinitconverter-mem F=harden-s6-now.tsv
+export HARDEN_INIT=s6 HARDEN_CGROUP_ROOT=/cg
+mkdir -p /cg/system.slice/a.service && : >/cg/cgroup.procs
+sleep 60 &
+echo $! >/cg/system.slice/a.service/cgroup.procs
+snap() { SUDO_USER=u /tests/hardencompare.sh snap "$@"; }
+echo keep >/victim
+as 1000 sh -c 'echo keep >/home/u/rc'
+intact() {
+    [ "$(cat /victim /home/u/rc)" = "keep
+keep" ] && [ "$(owner /victim /home/u/rc /etc/target)" = "root u root" ] && [ -z "$(ls -A /etc/target)" ]
+}
+for mask in 022 077; do
+    umask $mask
+    check "umask $mask: the directories and the snapshot are the user's" 'snap | grep -q ": 1 services (s6)$" && [ "$(owner "$M" "$M/harden" "$M/harden/$F")" = "u u u" ] && as 1000 grep -q "a.service.pid" "$M/harden/$F" && as 1000 rm -r "$M"'
+done
+umask 022
+as 1000 mkdir -p "$M/harden"
+as 1000 ln -s /victim "$M/harden/$F"
+check "a link under the snapshot's name is replaced" 'snap && intact && [ ! -L "$M/harden/$F" ]'
+as 1000 ln -s /victim "$M/harden/$F.tmp"
+check "a link under the temporary name isn't followed" '! snap && intact'
+as 1000 rm -r "$M" && as 1000 ln -s /etc/target "$M"
+check "nothing through a link to root's directory" '! snap && intact'
+as 1000 rm "$M"
+as 1001 sh -c "mkdir -m 777 /tmp/x && ln -s /home/u/rc /tmp/x/$F"
+check "another user's directory: written as the one who ran sudo" 'snap /tmp/x && intact && [ "$(owner "/tmp/x/$F")" = u ]'
+check "a new directory below root's is the user's" 'snap /srv/new && [ "$(owner /srv /srv/new "/srv/new/$F")" = "root u u" ] && as 1000 grep -q "a.service.pid" "/srv/new/$F"'
+mkdir /srv/existing
+check "in one of root's only the snapshot is" 'snap /srv/existing && [ "$(owner /srv/existing "/srv/existing/$F")" = "root u" ] && as 1000 grep -q "a.service.pid" "/srv/existing/$F"'
+mkdir -p /srv/x/mem && chown 1001 /srv/x
+check "below another user's: refused, and said so" '! snap /srv/x/mem 2>/err && grep -q "^hardencompare.sh: u can.t write to /srv/x/mem, and it isn.t a place that only root controls" /err && [ -z "$(ls -A /srv/x/mem)" ]'
+check "root without sudo: not in a user's home" '! /tests/hardencompare.sh snap /home/u/new && [ ! -e /home/u/new ] && /tests/hardencompare.sh snap /root/new'
+# As an interrupted snap of an earlier version left it.
+as 1000 mkdir "$M" && mkdir "$M/harden" && printf 'meta\tinit\tsystemd\nunit\ta.service\tpid\t1\n' >"$M/harden/harden-systemd-1.tsv"
+check "a directory left to root: the user goes on with a copy, and is told" 'snap 2>/err && grep -q "renamed to $M/harden.root" /err && [ "$(owner "$M/harden" "$M/harden/$F" "$M/harden.root")" = "u u root" ]'
+check "and report finds the old snapshot and the new" 'SUDO_USER=u /tests/hardencompare.sh report | grep -q "^Snapshots: harden-systemd-1.tsv $F$"'
+EOF
+
 echo "== compare"
 # FILE INIT then "UNIT FIELD VALUE" lines.
 mk() {

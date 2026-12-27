@@ -8,7 +8,9 @@
 #   tests/hardencompare.sh report [DIR]
 #
 # snap writes DIR/harden-INIT-TIME.tsv (DIR: ~/uinitconverter-mem/harden of
-# the user who ran sudo). Take one on each boot, after the services you care
+# the user who ran sudo). That user writes it, not root, so DIR has to be one
+# they can make or write to, or one that nobody but root controls (as for
+# tests/memcompare.sh). Take one on each boot, after the services you care
 # about have started. It covers system.slice and what runs in the root cgroup
 # (s6 services that aren't units, named by program). compare lists, per service running on both, what
 # differs: WEAKER where the s6 boot confines it less (no_new_privs off,
@@ -25,6 +27,8 @@
 # SystemCallArchitectures= is one filter on s6, three on systemd).
 set -u
 
+. "$(dirname "$(readlink -f "$0")")/as-user.sh" || exit 2
+
 # HARDEN_* overrides are for tests/hardencompare-check.sh.
 CGROOT=${HARDEN_CGROUP_ROOT:-/sys/fs/cgroup}
 PATHS="/ /usr /etc /boot /efi /var /home /root /run /run/user /tmp /var/tmp /dev /dev/shm /proc /proc/sys /sys /sys/fs/cgroup /usr/lib/modules"
@@ -32,7 +36,7 @@ NS="mnt net uts ipc pid user cgroup"
 CAPS="chown dac_override dac_read_search fowner fsetid kill setgid setuid setpcap linux_immutable net_bind_service net_broadcast net_admin net_raw ipc_lock ipc_owner sys_module sys_rawio sys_chroot sys_ptrace sys_pacct sys_admin sys_boot sys_nice sys_resource sys_time sys_tty_config mknod lease audit_write audit_control setfcap mac_override mac_admin syslog wake_alarm block_suspend audit_read perfmon bpf checkpoint_restore"
 
 usage() {
-    sed -n '2,26s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,28s/^# \{0,1\}//p' "$0" >&2
     exit 2
 }
 
@@ -172,12 +176,13 @@ fields() {
 }
 
 snap() {
-    local dir=${1:-$(default_dir)} init out cg u p
+    local dir=${1:-$(default_dir)} owner=${SUDO_USER:-$(id -un)} init out data cg u p
     [ "$(id -u)" = 0 ] || [ -n "${HARDEN_TEST:-}" ] || die "snap needs root (sudo)"
     init=$(current_init)
-    mkdir -p "$dir" || exit 2
+    [[ $dir = /* ]] || dir=$PWD/$dir
+    make_dir "$owner" "$dir" || exit 2
     out=$dir/harden-$init-$(date +%Y%m%d-%H%M%S).tsv
-    {
+    data=$(
         printf 'meta\tinit\t%s\nmeta\tkernel\t%s\nmeta\ttime\t%s\n' "$init" "$(uname -r)" "$(date '+%F %T')"
         # Every service cgroup, but not the ones nested inside a service
         # (user@UID.service's own).
@@ -190,9 +195,9 @@ snap() {
         root_services | while read -r u p; do
             fields "$u" "$p" "$CGROOT"
         done
-    } >"$out.tmp" && mv "$out.tmp" "$out" || exit 2
-    [ -n "${SUDO_USER:-}" ] && chown -R "$SUDO_USER:" "$dir" 2>/dev/null
-    echo "$out: $(awk -F'\t' '$1 == "unit" && $3 == "pid"' "$out" | wc -l) services ($init)"
+    )
+    printf '%s\n' "$data" | save "$owner" "$out" || exit 2
+    echo "$out: $(printf '%s\n' "$data" | awk -F'\t' '$1 == "unit" && $3 == "pid"' | wc -l) services ($init)"
 }
 
 compare() {
