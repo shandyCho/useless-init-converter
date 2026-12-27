@@ -24,6 +24,10 @@
   멈췄습니다.
 - **명령에서 따옴표로 감싼 `;`는 이제 systemd처럼 인자입니다.** 전에는
   `systemd-run find ... -exec ... ";"`가 줄의 나머지를 잃었습니다.
+- **`[Unit]`의 `StartLimitInterval=`이 작동합니다.** `StartLimitIntervalSec=`의 옛
+  이름이며 systemd는 지금도 받습니다. Fedora의 intel_lpmd가 씁니다(200초,
+  `RestartSec=30`). 전에는 기본값 10초를 써서 제한에 걸리지 않았고, 계속 실패하면 끝없이
+  다시 시작했을 것입니다.
 
 ### 보안
 - **두 번째 보안 점검에서 찾은 것을 고쳤습니다**(코어, 독립 도구, 빌드와 테스트

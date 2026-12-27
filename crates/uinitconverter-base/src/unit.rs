@@ -61,8 +61,9 @@ impl UnitFile {
             return;
         }
         if let Some((k, v)) = line.split_once('=') {
+            let k = current_name(section, k.trim());
             self.entries
-                .push((section.clone(), k.trim().to_string(), v.trim().to_string()));
+                .push((section.clone(), k.to_string(), v.trim().to_string()));
         }
     }
 
@@ -122,6 +123,17 @@ impl UnitFile {
             }
         }
         out
+    }
+}
+
+/// The name systemd documents for a setting it still accepts by its old one.
+/// Here, so that every reader of a unit knows only one name and the last
+/// assignment counts, whichever name it has. Fedora's intel_lpmd.service
+/// sets StartLimitInterval=.
+fn current_name<'a>(section: &str, key: &'a str) -> &'a str {
+    match (section, key) {
+        ("Unit", "StartLimitInterval") => "StartLimitIntervalSec",
+        _ => key,
     }
 }
 
@@ -306,6 +318,23 @@ mod tests {
         u.parse_str("[Service]\n# old: \\\nType=notify\nExecStart=/bin/a \\\n # inside\n  -x\n");
         assert_eq!(u.get("Service", "Type"), Some("notify"));
         assert_eq!(u.get("Service", "ExecStart"), Some("/bin/a  -x"));
+    }
+
+    #[test]
+    fn old_names() {
+        let get = |text: &str| {
+            let mut u = UnitFile::default();
+            u.parse_str(text);
+            assert_eq!(u.get("Unit", "StartLimitInterval"), None);
+            u.get("Unit", "StartLimitIntervalSec").map(str::to_string)
+        };
+        let (old, new) = ("StartLimitInterval=200\n", "StartLimitIntervalSec=5\n");
+        assert_eq!(get(&format!("[Unit]\n{old}")).as_deref(), Some("200"));
+        // A drop-in's assignment counts under either name.
+        assert_eq!(get(&format!("[Unit]\n{old}{new}")).as_deref(), Some("5"));
+        assert_eq!(get(&format!("[Unit]\n{new}{old}")).as_deref(), Some("200"));
+        assert_eq!(get(&format!("[Unit]\n{new}StartLimitInterval=\n")), None);
+        assert_eq!(get(&format!("[Service]\n{old}")), None);
     }
 
     #[test]

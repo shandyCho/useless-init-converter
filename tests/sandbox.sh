@@ -381,9 +381,9 @@ EOF
 
 cat > "$U/flappy.service" <<EOF
 [Unit]
-Description=Restart=on-failure with a start limit
+Description=Restart=on-failure with a start limit (the interval's old name)
 StartLimitBurst=2
-StartLimitIntervalSec=60
+StartLimitInterval=60
 [Service]
 ExecStart=/bin/sh -c 'exit 4'
 Restart=on-failure

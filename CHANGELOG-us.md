@@ -24,6 +24,11 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   chronyd that the restart had just started.
 - **A quoted `;` in a command is an argument now**, as with systemd:
   `systemd-run find ... -exec ... ";"` lost the rest of the line.
+- **`StartLimitInterval=` in `[Unit]` works**, the old name of
+  `StartLimitIntervalSec=`, which systemd still accepts. Fedora's intel_lpmd
+  sets it (200 s, with `RestartSec=30`); with the default 10 s used instead, the
+  limit was never reached, and it would have been restarted for ever if it kept
+  failing.
 
 ### Security
 - **Fixes from a second security review** (the core, the standalone tools, the
