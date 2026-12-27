@@ -109,6 +109,7 @@ map() { awk '{ printf "%s%s %s %s", s, $1, $2, $3; s = "," } END { print "" }' "
     if mount -t tmpfs none /tmp/pu-mnt 2>/dev/null; then echo "mount allowed"; else echo "mount refused"; fi
     # Root in its namespace owns /, so only a read-only mount stops this.
     if touch /pu-rootfs 2>/dev/null; then echo "rootfs rw"; rm -f /pu-rootfs; else echo "rootfs ro"; fi
+    echo "cwd $(readlink /proc/self/cwd)"
 } >"$1.tmp"
 mv "$1.tmp" "$1"
 PROBE
@@ -131,6 +132,9 @@ pu_unit pu-full PrivateUsers=full
 pu_unit pu-no PrivateUsers=no
 pu_unit pu-chroot PrivateUsers=yes RootDirectory=/pu-root
 pu_unit pu-strict PrivateUsers=yes ProtectSystem=strict
+pu_unit wd-chroot RootDirectory=/pu-root WorkingDirectory=-/missing
+pu_unit wd-own User=puser StateDirectory=wd StateDirectoryMode=0700 WorkingDirectory=/var/lib/wd
+pu_unit wd-closed User=puser WorkingDirectory=/closed/work
 # init-selinux, with stand-ins for what it loads and execs.
 ln -s ../libexec/uinitconverter/initconvert "$R/usr/sbin/init-selinux"
 printf '#!/bin/sh\nexit 0\n' >"$R/usr/sbin/load_policy"
@@ -385,6 +389,20 @@ mount --rbind / /pu-root
 wait_for '[ -e /run/pu/pu-chroot ]' || bad "PrivateUsers= with RootDirectory=: no result: $(cat /run/pu-chroot.log)"
 is "PrivateUsers= with RootDirectory=: chrooted" "$(pu pu-chroot chroot)" yes
 is "PrivateUsers= with RootDirectory=: uid_map" "$(pu pu-chroot uid_map)" "0 0 1"
+
+echo '--- WorkingDirectory='
+# From a directory outside the root, as the runner's own is.
+cd /service
+pu_run run wd-chroot
+cd /
+is "WorkingDirectory=-PATH missing in RootDirectory=: starts in the root" "$(pu wd-chroot cwd)" /
+pu_run run wd-own
+is "WorkingDirectory= with User=: the user's own 0700 directory" "$(pu wd-own cwd)" /var/lib/wd
+mkdir -p -m 700 /closed
+mkdir /closed/work
+/usr/libexec/uinitconverter/initconvert-runner run -- wd-closed.service >/run/wd-closed.log 2>&1
+is "WorkingDirectory= closed to User=: 200/CHDIR" "$?" 200
+[ -e /run/pu/wd-closed ] && bad "WorkingDirectory= closed to User=: started" || ok "WorkingDirectory= closed to User=: not started"
 umount -l /pu-root
 
 echo VM-DONE

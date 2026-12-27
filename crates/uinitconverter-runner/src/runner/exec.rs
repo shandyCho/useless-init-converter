@@ -185,28 +185,13 @@ impl Runner {
                 if unsafe { libc::chroot(c.as_ptr()) } < 0 {
                     return (EXIT_CHROOT, format!("chroot {root}: {}", errno()));
                 }
+                // chroot() keeps the current directory, here the runner's own
+                // on the host, and a missing WorkingDirectory=-PATH doesn't
+                // change it: from there, ".." leads out of the root.
+                if unsafe { libc::chdir(c"/".as_ptr()) } < 0 {
+                    return (EXIT_CHROOT, format!("chdir to {root}: {}", errno()));
+                }
             }
-        }
-
-        let wd = self
-            .unit
-            .get("Service", "WorkingDirectory")
-            .unwrap_or_else(|| "/".into());
-        let (wd_optional, wd) = match wd.strip_prefix('-') {
-            Some(w) => (true, w.to_string()),
-            None => (false, wd),
-        };
-        let wd = if wd == "~" {
-            self.user
-                .as_ref()
-                .map(|u| u.home.clone())
-                .unwrap_or_else(|| "/root".into())
-        } else {
-            wd
-        };
-        let c = cstr(&wd);
-        if unsafe { libc::chdir(c.as_ptr()) } < 0 && !wd_optional {
-            return (EXIT_CHDIR, format!("chdir {wd}: {}", errno()));
         }
 
         // Root once exec()ed: the user switch below does not happen.
@@ -240,6 +225,29 @@ impl Runner {
             if let Err(e) = self.switch_user(ambient) {
                 return e;
             }
+        }
+
+        // As systemd, after the user switch: the service's user must be able to
+        // enter the directory itself, also through its symlinks.
+        let wd = self
+            .unit
+            .get("Service", "WorkingDirectory")
+            .unwrap_or_else(|| "/".into());
+        let (wd_optional, wd) = match wd.strip_prefix('-') {
+            Some(w) => (true, w.to_string()),
+            None => (false, wd),
+        };
+        let wd = if wd == "~" {
+            self.user
+                .as_ref()
+                .map(|u| u.home.clone())
+                .unwrap_or_else(|| "/root".into())
+        } else {
+            wd
+        };
+        let c = cstr(&wd);
+        if unsafe { libc::chdir(c.as_ptr()) } < 0 && !wd_optional {
+            return (EXIT_CHDIR, format!("chdir {wd}: {}", errno()));
         }
 
         // Final environment and argv.
@@ -690,6 +698,82 @@ impl Runner {
                 }
                 128 + sig
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In a user namespace, where this process may chroot(). WorkingDirectory=
+    /// after the user switch needs real root: tests/confine-vm.sh.
+    #[test]
+    fn missing_working_directory_stays_in_the_root() {
+        let dir =
+            std::env::temp_dir().join(format!("uinitconverter-chroot-{}", std::process::id()));
+        let root = dir.join("root");
+        fs::create_dir_all(&root).unwrap();
+        let mut file = crate::unit::UnitFile::default();
+        file.parse_str(&format!(
+            "[Service]\nRootDirectory={}\nWorkingDirectory=-/missing\nStandardOutput=inherit\n",
+            root.display()
+        ));
+        let snap = crate::snapshot::Snapshot {
+            unit: Unit {
+                id: "t.service".into(),
+                names: vec!["t.service".into()],
+                fragment: None,
+                dropins: Vec::new(),
+                load_state: LoadState::Loaded,
+                load_error: None,
+                file,
+            },
+            dir_deps: Default::default(),
+            mtimes: Default::default(),
+        };
+        let mut cfg = Config::defaults();
+        cfg.run_dir = dir.join("run");
+        let runner = Runner::from_snapshot(cfg, "t.service", snap, false).unwrap();
+        // Not in the root either, so exec_command() returns after its setup.
+        let cmd = ExecCommand {
+            path: "/missing".into(),
+            argv: vec!["/missing".into()],
+            ..Default::default()
+        };
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let code = (|| {
+                if unsafe { libc::unshare(libc::CLONE_NEWUSER) } < 0
+                    || fs::write("/proc/self/setgroups", "deny").is_err()
+                    || fs::write("/proc/self/uid_map", format!("0 {uid} 1")).is_err()
+                    || fs::write("/proc/self/gid_map", format!("0 {gid} 1")).is_err()
+                {
+                    return 77;
+                }
+                if std::env::set_current_dir(&dir).is_err() {
+                    return 2;
+                }
+                let (code, msg) = runner.exec_command(&cmd, &[]);
+                if code != EXIT_EXEC {
+                    eprintln!("exec_command: {code}, {msg}");
+                    return 3;
+                }
+                // An error if the directory is outside the root.
+                match std::env::current_dir() {
+                    Ok(d) if d == Path::new("/") => 0,
+                    _ => 4,
+                }
+            })();
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        unsafe { libc::waitpid(pid, &mut status, 0) };
+        let _ = fs::remove_dir_all(&dir);
+        match libc::WEXITSTATUS(status) {
+            77 => eprintln!("no user namespaces, skipping"),
+            code => assert_eq!(code, 0),
         }
     }
 }
