@@ -24,6 +24,7 @@ mod s6;
 mod scopes;
 mod startstop;
 mod status;
+mod stored;
 mod transient;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -147,6 +148,8 @@ pub struct Daemon {
     /// The s6 set's directories' mtimes the cache was filled under.
     file_state_set_stamp: Mutex<Vec<Option<std::time::SystemTime>>>,
     pub fdstore: crate::fdstore::Store,
+    /// Our requests to the fd store, whoever serves it (see stored.rs).
+    stored: stored::State,
 }
 
 pub fn unit_path(name: &str) -> String {
@@ -647,6 +650,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         file_state_cache: Mutex::new(HashMap::new()),
         file_state_set_stamp: Mutex::new(Vec::new()),
         fdstore: crate::fdstore::Store::default(),
+        stored: stored::State::default(),
     });
     daemon.verify_state_reader().await;
     daemon.load_dynamic();
@@ -735,6 +739,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             gc.gc_scopes().await;
+            crate::fdstore::send_owed_dels(&gc.cfg.run_dir.join("fdstore"));
         }
     });
 

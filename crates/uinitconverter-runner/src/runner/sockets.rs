@@ -58,16 +58,31 @@ impl Runner {
         for b in bound?.into_iter().flatten() {
             let owned = unsafe { OwnedFd::from_raw_fd(b.fd) };
             // Best effort: without the daemon we just rebind next time.
-            let _ = crate::fdstore::put(
+            let put = crate::fdstore::put_until(
                 &store,
                 &key,
                 &b.name,
                 owned.as_fd(),
                 crate::fdstore::SOCKETS_MAX,
+                self.deadline.get(),
             );
+            if let (Err(e), true) = (put, self.is_late()) {
+                // The next run must not get only those the store took.
+                let _ = crate::fdstore::owe_del(&store, &key);
+                return Err(e);
+            }
             fds.push((b.name, owned));
         }
         Ok(fds)
+    }
+
+    /// Past the start's deadline. It holds for the fd store's answers too:
+    /// s6-rc waits for the start, and with it every other change, and has no
+    /// limit of its own for a Type=notify service.
+    pub(super) fn is_late(&self) -> bool {
+        self.deadline
+            .get()
+            .is_some_and(|d| std::time::Instant::now() >= d)
     }
 
     /// The first start of an on-demand service: listen on its sockets
@@ -83,16 +98,26 @@ impl Runner {
         if socks.is_empty() {
             return false;
         }
+        self.deadline
+            .set(self.start_timeout().map(|t| std::time::Instant::now() + t));
+        let held = self.hold_sockets(&socks);
+        self.deadline.set(None);
+        held.unwrap_or_else(|e| {
+            log(self.id(), &format!("on demand: {e}; starting it now"));
+            false
+        })
+    }
+
+    /// Whether the fd store holds the unit's sockets, bound now if need be.
+    fn hold_sockets(&self, socks: &[Unit]) -> Result<bool, String> {
         let store = self.cfg.run_dir.join("fdstore");
         let key = format!("{}#sockets", self.unit.id);
-        if crate::fdstore::get(&store, &key).is_empty() {
+        let until = self.deadline.get();
+        if crate::fdstore::get_until(&store, &key, until)?.is_empty() {
             // Dropped here; the store keeps its own copies.
-            if let Err(e) = self.bind_sockets(&socks) {
-                log(self.id(), &format!("on demand: {e}; starting it now"));
-                return false;
-            }
+            self.bind_sockets(socks)?;
         }
-        !crate::fdstore::get(&store, &key).is_empty()
+        Ok(!crate::fdstore::get_until(&store, &key, until)?.is_empty())
     }
 
     /// Sockets (kept open by the daemon across restarts) and FDSTORE=
@@ -100,10 +125,12 @@ impl Runner {
     pub(super) fn setup_listen_fds(&mut self) -> Result<(), String> {
         use std::os::fd::{IntoRawFd, OwnedFd};
         let store = self.cfg.run_dir.join("fdstore");
+        let until = self.deadline.get();
         let mut fds: Vec<(String, OwnedFd)> = Vec::new();
         let socks = self.socket_units();
         if !socks.is_empty() {
-            let held = crate::fdstore::get(&store, &format!("{}#sockets", self.unit.id));
+            let key = format!("{}#sockets", self.unit.id);
+            let held = crate::fdstore::get_until(&store, &key, until)?;
             fds = if held.is_empty() {
                 self.bind_sockets(&socks)?
             } else {
@@ -116,7 +143,7 @@ impl Runner {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if max > 0 {
-            fds.extend(crate::fdstore::get(&store, &self.unit.id));
+            fds.extend(crate::fdstore::get_until(&store, &self.unit.id, until)?);
         }
         if fds.is_empty() {
             return Ok(());
@@ -211,5 +238,74 @@ impl Runner {
         }
         let store = self.cfg.run_dir.join("fdstore");
         !crate::fdstore::get(&store, &format!("{}#sockets", self.unit.id)).is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsFd;
+    use std::time::{Duration, Instant};
+
+    /// A Type=notify start has no limit in s6-rc, whose lock it holds: the
+    /// runner gives up at the start's deadline when the store doesn't answer,
+    /// and the next run doesn't get the sockets of the one that gave up.
+    #[test]
+    fn a_start_waits_for_the_store_until_its_deadline() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-runner-st-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let units = tmp.join("units");
+        fs::create_dir_all(&units).unwrap();
+        let listen = tmp.join("a.sock");
+        fs::write(
+            units.join("a.service"),
+            "[Service]\nType=notify\nSockets=a.socket\nExecStart=/bin/true\n",
+        )
+        .unwrap();
+        fs::write(
+            units.join("a.socket"),
+            format!("[Socket]\nListenStream={}\n", listen.display()),
+        )
+        .unwrap();
+        // All in the test's directory: the defaults are the machine's own.
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![units];
+        cfg.run_dir = tmp.join("run");
+        cfg.live_dir = tmp.join("live");
+        cfg.state_dir = tmp.join("state");
+        let store = cfg.run_dir.join("fdstore");
+        let (go, stop) = std::sync::mpsc::channel::<()>();
+        crate::fdstore::Store::default()
+            .serve_in_turn(&store, move |_| {
+                let _ = stop.recv();
+                0
+            })
+            .unwrap();
+        let mut r = Runner::new(cfg, "a.service", true).unwrap();
+        let socks = r.socket_units();
+        assert_eq!(socks.len(), 1);
+        // Stuck from here on, until `go` is dropped.
+        let null = fs::File::open("/dev/null").unwrap();
+        drop(crate::fdstore::put_now(&store, "stuck", "x", null.as_fd(), 9, true).unwrap());
+
+        let t = Instant::now();
+        let soon = || Some(Instant::now() + Duration::from_millis(200));
+        r.deadline.set(soon());
+        assert_eq!(
+            r.setup_listen_fds().unwrap_err(),
+            "the fd store does not answer"
+        );
+        assert!(r.is_late());
+        r.deadline.set(soon());
+        assert!(r.bind_sockets(&socks).is_err());
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+
+        drop(go);
+        // The next run: what was asked for in vain above is done by now.
+        r.deadline.set(None);
+        assert_eq!(r.hold_sockets(&socks), Ok(true));
+        assert_eq!(crate::fdstore::get(&store, "a.service#sockets").len(), 1);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

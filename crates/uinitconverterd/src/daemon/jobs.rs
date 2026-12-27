@@ -330,7 +330,7 @@ impl Daemon {
                 "stop" => {
                     let r = self.dyn_stop(id, unit).await;
                     if self.is_transient_file(unit) {
-                        self.remove_transient_file(id);
+                        self.remove_transient_file(id).await;
                     }
                     self.emit(
                         MANAGER_PATH,

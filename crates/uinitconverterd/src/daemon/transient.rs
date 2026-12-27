@@ -408,7 +408,7 @@ impl Daemon {
     }
 
     /// Put the fds of Standard*FileDescriptor properties into the fd store.
-    pub(super) fn store_stdio(
+    pub(super) async fn store_stdio(
         &self,
         name: &str,
         props: &[(String, OwnedValue)],
@@ -425,24 +425,27 @@ impl Daemon {
             let Value::Fd(fd) = &**v else {
                 return Err(format!("{k}: not a file descriptor"));
             };
-            crate::fdstore::put(
-                &store,
-                &format!("{name}#stdio"),
-                stdio_name(key),
-                fd.as_fd(),
-                3,
-            )
-            .map_err(|e| format!("{k}: {e}"))?;
+            self.stored
+                .put(
+                    &store,
+                    &format!("{name}#stdio"),
+                    stdio_name(key),
+                    fd.as_fd(),
+                    3,
+                )
+                .await
+                .map_err(|e| format!("{k}: {e}"))?;
         }
         Ok(())
     }
 
-    pub(super) fn remove_transient_file(&self, id: &str) {
-        crate::fdstore::del(
-            &self.cfg.run_dir.join("fdstore"),
-            &format!("{id}#stdio"),
-            None,
-        );
+    pub(super) async fn remove_transient_file(&self, id: &str) {
+        // Done before the name is free for a new unit, whose own fds it
+        // would take otherwise.
+        let store = self.cfg.run_dir.join("fdstore");
+        self.stored
+            .drop_keys(&store, &[&format!("{id}#stdio")])
+            .await;
         let _ = fs::remove_file(self.cfg.transient_dir.join(id));
         self.unit_cache.lock().unwrap().remove(id);
         let _ = fs::remove_dir_all(self.cfg.unit_run_dir(id));
@@ -539,7 +542,7 @@ impl Daemon {
                 && !triggered.contains(&id);
             if idle || elapsed_timer {
                 self.dyn_stop(&id, &unit).await;
-                self.remove_transient_file(&id);
+                self.remove_transient_file(&id).await;
                 last.remove(&id);
                 self.emit(
                     super::MANAGER_PATH,

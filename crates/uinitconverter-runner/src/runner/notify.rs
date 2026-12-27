@@ -313,18 +313,28 @@ impl NotifyHelper {
                         remove = true;
                     }
                 }
+                // Not past the start's deadline, which this loop enforces.
+                let until = deadline.filter(|_| !ready).map(|d| {
+                    let left = d.saturating_sub(util::now_monotonic_usec());
+                    std::time::Instant::now() + std::time::Duration::from_micros(left)
+                });
                 if store_fds {
                     for f in &fds {
                         use std::os::fd::AsFd;
-                        if let Err(e) =
-                            crate::fdstore::put(store, unit_id, &fdname, f.as_fd(), fdstore_max)
-                        {
+                        if let Err(e) = crate::fdstore::put_until(
+                            store,
+                            unit_id,
+                            &fdname,
+                            f.as_fd(),
+                            fdstore_max,
+                            until,
+                        ) {
                             eprintln!("uinitconverter[{unit_id}]: FDSTORE: {e}");
                         }
                     }
                 }
                 if remove {
-                    crate::fdstore::del(store, unit_id, Some(&fdname));
+                    crate::fdstore::del_until(store, unit_id, Some(&fdname), until);
                 }
                 continue;
             }

@@ -454,7 +454,7 @@ impl Daemon {
                         "initconvertd: {id}: {}: {e}; keeping its service directory",
                         link.display()
                     );
-                    self.drop_stored_fds(id);
+                    self.drop_stored_fds(id).await;
                     return "done";
                 }
             }
@@ -470,7 +470,7 @@ impl Daemon {
                 }
             }
         }
-        self.drop_stored_fds(id);
+        self.drop_stored_fds(id).await;
         // Wait for s6-supervise (and its logger's) to exit before removing
         // its directory, as long as it takes, up to 5 s (s6-svunlink's
         // limit before, part 187: s6-svscan doesn't end the supervisors

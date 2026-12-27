@@ -218,7 +218,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - `Restart=`(모든 모드), `RestartSec=`, `SuccessExitStatus=`, `RestartPrevent/ForceExitStatus=`, `StartLimitBurst/IntervalSec=`. 시작 제한은 s6-supervise가 직접 남기는 기록인 서비스의 death tally를 셉니다(`s6-svdt`로 볼 수 있고, `systemctl reset-failed`가 `s6-svdt-clear`로 지웁니다). 원인과 상관없이 간격 안에 burst보다 많이 죽으면 서비스를 포기합니다. systemd가 모든 시작을 세는 것과 같습니다.
 - gen이 s6용으로 쓰는 스크립트(`run`, `finish`, s6-log 로거)는 직접 작성한 스크립트처럼 execline입니다. 서비스를 시작할 때 셸이 실행되지 않습니다.
 - `OnFailure=`, `OnSuccess=`, `SuccessAction=`, `FailureAction=`(reboot/poweroff/halt).
-- `FDSTORE=1` / `FileDescriptorStoreMax=`: 저장된 fd를 보관했다가 재시작 후 돌려줍니다(journald와 logind가 사용). 리스닝 소켓도 같은 방식으로 보관하므로 서비스를 재시작해도 열린 채로 유지됩니다. 저장소는 독립 도구 `initconvert-fdstore`를 실행하는 별도의 s6 서비스이므로 initconvertd를 다시 시작해도 fd가 남습니다. 이 도구를 설치하지 않았으면 데몬이 직접 보관합니다. `FileDescriptorStoreMax=`가 있는 서비스는 이 서비스 다음에 시작됩니다.
+- `FDSTORE=1` / `FileDescriptorStoreMax=`: 저장된 fd를 보관했다가 재시작 후 돌려줍니다(journald와 logind가 사용). 리스닝 소켓도 같은 방식으로 보관하므로 서비스를 재시작해도 열린 채로 유지됩니다. 저장소는 독립 도구 `initconvert-fdstore`를 실행하는 별도의 s6 서비스이므로 initconvertd를 다시 시작해도 fd가 남습니다. 이 도구를 설치하지 않았으면 데몬이 직접 보관합니다. `FileDescriptorStoreMax=`가 있는 서비스는 이 서비스 다음에 시작됩니다. 저장된 fd 때문에 저장소가 응답하지 못할 수 있지만(`close()`가 막히는 경우) initconvertd는 멈추지 않습니다. 중지는 유닛의 fd가 버려지기를 최대 5초(저장소가 요청 하나에 응답하지 않은 뒤로는 0.2초) 기다리고, 그 안에 버려지지 않은 fd는 저장소가 다시 동작할 때, 유닛의 다음 시작이 fd를 받기 전에 버려집니다. 저장소가 필요한 시작은 `TimeoutStartSec=`이 지나면 실패합니다.
 - `TimeoutStartSec=`는 러너가 직접 적용합니다. 제한 시간을 넘기면 시작이 실패하고 서비스는 종료됩니다.
 - 출력은 stdout 스트림 프로토콜을 통해 **systemd-journald**로 보냅니다(PID 1이 하는 방식 그대로). journald가 cgroup으로 유닛을 식별하므로 `journalctl -u UNIT`과 `systemctl status`의 로그 줄이 동작합니다. `JOURNAL=no`이면 서비스마다 s6-log 디렉터리를 씁니다.
 - 조건과 단언: 경로, 커널 명령줄, 가상화, 보안 등에 대한 `Condition*=`/`Assert*=`.
@@ -710,6 +710,7 @@ crates/                    본체 (Cargo 작업공간 하나)
     daemon/                dispatch.rs, manager.rs(Manager 메서드), jobs.rs,
                            s6.rs(s6 도구 호출), status.rs(유닛 상태), startstop.rs,
                            beside.rs(실행 중인 s6-rc change와 나란히 하는 시작),
+                           stored.rs(fd 저장소에 보내는 요청),
                            props.rs와 props/: unit.rs, service.rs, types.rs,
                            scopes.rs(StartTransientUnit), accept.rs(Accept=yes
                            연결 인스턴스), caller.rs, errors.rs, ...
@@ -745,7 +746,7 @@ tests/                     비특권 샌드박스, 시나리오 검사, systemct
 |---|---|---|---|
 | `result` 상태 값(`success`, `exit-code`, ... 그리고 `success`로 보이는 우리 값 `running`) | `base/state.rs`, `state::result` | 러너가 쓰고 데몬이 읽어 `Result`로 내보냄 | `state::tests`: 러너·데몬·타이머에서 `keys::RESULT` 옆에 리터럴 값이 없는지 |
 | 러너와 타이머의 명령(`run`, `finish`, `up`, `down`, `stop-atom`, `accept`, ..., `timer-run`, `path-run`) | `base/config.rs`, `runner_cmd`, `timers_cmd` | gen의 스크립트, 데몬, `initconvert svc`(`confine`), 러너 | 러너의 `Cmd` 열거형(처리하지 않은 명령은 빌드되지 않음), `cmd_tests`(목록, `dist/s6`), `config::contract_tests`(gen과 데몬에 리터럴 명령이 없는지) |
-| fd 저장소 프로토콜 | `base/fdstore.rs`(맨 위에 설명) | 본체의 클라이언트와 대체 저장소, 독립 도구 `initconvert-fdstore`(공유 코드 없음) | `fdstore::tests::protocol_conformance_*`: 본체의 클라이언트로 같은 경우들을 두 서버에 실행(독립 도구는 빌드되어 있으면, 아니면 메모를 남기고 건너뜀) |
+| fd 저장소 프로토콜과, 저장소가 받을 자리가 없었던 삭제 요청(`RUN_DIR/fdstore-drop`: initconvertd나 러너가 남기고, 나중에 둘 중 하나가 보냄) | `base/fdstore.rs`(맨 위에 설명) | 본체의 클라이언트와 대체 저장소, 독립 도구 `initconvert-fdstore`(공유 코드 없음) | `fdstore::tests::protocol_conformance_*`: 본체의 클라이언트로 같은 경우들을 두 서버에 실행(독립 도구는 빌드되어 있으면, 아니면 메모를 남기고 건너뜀); `fdstore::tests::a_removal_without_room_is_owed` |
 | `uinitconverter.conf`의 키 | `base/config.rs`, `KEYS`, `REMOVED_KEYS` | 파서, `dist/uinitconverter.conf`, `initconvert init` | `config::contract_tests`(파서의 키, dist 파일), `init::tests::init_writes_known_keys` |
 | 유닛 스냅샷: 데이터베이스를 만든 유닛(longrun은 자기 `data/unit`, 나머지와 인덱스는 `uinitconverter-units` 보관 서비스의 `data/`) | `base/snapshot.rs`(형식은 맨 위) | gen이 쓰고, 러너, 타이머, 데몬이 읽음 | `snapshot::tests`(다시 읽으면 로드한 유닛과 같음), gen의 `database_carries_its_units`, `check.sh`(라이브 데이터베이스의 보관 서비스, `usable` 유지) |
 | `initconvert-gen reload`와 `plan`의 출력 | `base/genout.rs`(형식은 파일 맨 위), `Reloaded`, `plan_entry` | gen이 출력하고 데몬이 읽습니다(reload의 유닛 수, 데이터베이스, 세트 변경. 유닛을 관리할 수 없는 이유) | `genout::tests`(출력과 해석의 왕복. gen은 이 함수들로만 출력합니다) |

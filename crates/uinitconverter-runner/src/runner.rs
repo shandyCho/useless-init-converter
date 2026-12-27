@@ -476,13 +476,20 @@ impl Runner {
         if ty == "forking" {
             return self.run_forking(&main);
         }
-        self.deadline.set(None);
 
         if let Err(e) = self.setup_listen_fds() {
-            self.st.set(keys::RESULT, result::RESOURCES);
+            self.st.set(
+                keys::RESULT,
+                if self.is_late() {
+                    result::TIMEOUT
+                } else {
+                    result::RESOURCES
+                },
+            );
             self.soft_fail(&e);
             return 1;
         }
+        self.deadline.set(None);
 
         let pid = std::process::id();
         self.st.set(keys::MAIN_PID, &pid.to_string());

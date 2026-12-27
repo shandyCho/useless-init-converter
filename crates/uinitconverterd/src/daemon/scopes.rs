@@ -405,20 +405,20 @@ impl Daemon {
         })?;
         let (id, unit) = self.load_unit(name);
         if !unit.is_loaded() {
-            self.remove_transient_file(name);
+            self.remove_transient_file(name).await;
             return Err(err(
                 E_LOAD_FAILED,
                 unit.load_error
                     .unwrap_or_else(|| format!("Unit {name} failed to load.")),
             ));
         }
-        if let Err(e) = self.store_stdio(&id, props) {
-            self.remove_transient_file(&id);
+        if let Err(e) = self.store_stdio(&id, props).await {
+            self.remove_transient_file(&id).await;
             return Err(err(E_INVALID_ARGS, e));
         }
         let job = self.new_job(&id, "start");
         if let Err(e) = self.reply_job(c, msg, job).await {
-            self.remove_transient_file(&id);
+            self.remove_transient_file(&id).await;
             return Err(e);
         }
         self.emit(

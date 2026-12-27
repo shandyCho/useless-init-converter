@@ -483,7 +483,7 @@ impl Daemon {
             self.wait_ready(id, unit, None).await
         };
         st.clear(keys::PARK_REQUESTED);
-        self.drop_stored_fds(id);
+        self.drop_stored_fds(id).await;
         recorded(Duration::from_secs(5)).await;
         self.forget_unit_state(id);
         Some(r)
@@ -548,7 +548,7 @@ impl Daemon {
                 };
                 // FileDescriptorStorePreserve=restart: a real stop discards
                 // stored fds and the held listening sockets.
-                self.drop_stored_fds(id);
+                self.drop_stored_fds(id).await;
                 self.forget_unit_state(id);
                 r
             }

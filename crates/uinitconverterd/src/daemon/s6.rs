@@ -127,13 +127,11 @@ impl Daemon {
     }
 
     /// A real stop discards the unit's stored fds and its held sockets.
-    pub(super) fn drop_stored_fds(&self, id: &str) {
+    pub(super) async fn drop_stored_fds(&self, id: &str) {
         let store = self.cfg.run_dir.join("fdstore");
-        // del() may wait for its limit: not on one of the two workers.
-        tokio::task::block_in_place(|| {
-            crate::fdstore::del(&store, id, None);
-            crate::fdstore::del(&store, &format!("{id}#sockets"), None);
-        });
+        self.stored
+            .drop_keys(&store, &[id, &format!("{id}#sockets")])
+            .await;
     }
 
     pub(super) fn forget_unit_state(&self, id: &str) {

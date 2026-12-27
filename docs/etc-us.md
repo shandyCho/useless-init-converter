@@ -243,7 +243,12 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
   own s6 service running the standalone `initconvert-fdstore` tool, so the fds
   also survive a restart of initconvertd; when that tool is not installed the
   daemon holds them itself.
-  Services with `FileDescriptorStoreMax=` start after it.
+  Services with `FileDescriptorStoreMax=` start after it. A stored fd can keep
+  the store from answering (its `close()` may block); initconvertd goes on
+  then: a stop waits at most 5 s for the unit's fds to be dropped (0.2 s once
+  the store has left a request unanswered), and otherwise they are dropped when
+  the store goes on, before the unit's next start gets any. A start that needs
+  the store fails after `TimeoutStartSec=`.
 - `TimeoutStartSec=` is enforced by the runner: on timeout the start fails and the service is terminated.
 - Output goes to **systemd-journald** through its stdout stream protocol (as PID 1 does). journald attributes it to the unit from the cgroup, so `journalctl -u UNIT` and the log lines in `systemctl status` work. With `JOURNAL=no`, each service gets an s6-log directory instead.
 - Conditions and asserts: `Condition*=`/`Assert*=` for paths, the kernel command line, virtualization, security and more.
@@ -814,6 +819,7 @@ crates/                    the core (one Cargo workspace)
     daemon/                dispatch.rs, manager.rs (Manager methods), jobs.rs,
                            s6.rs (s6's tools), status.rs (unit states), startstop.rs,
                            beside.rs (starts beside a running s6-rc change),
+                           stored.rs (requests to the fd store),
                            props.rs with props/: unit.rs, service.rs, types.rs,
                            scopes.rs (StartTransientUnit), accept.rs (Accept=yes
                            connection instances), caller.rs, errors.rs, ...
@@ -850,7 +856,7 @@ together.
 |---|---|---|---|
 | The `result` state values (`success`, `exit-code`, ... and our `running`, shown as `success`) | `base/state.rs`, `state::result` | the runner writes, the daemon reads and exports `Result` | `state::tests`: no literal value beside `keys::RESULT` in the runner, the daemon or the timers |
 | The runner's and the timers' commands (`run`, `finish`, `up`, `down`, `stop-atom`, `accept`, ..., `timer-run`, `path-run`) | `base/config.rs`, `runner_cmd`, `timers_cmd` | gen's scripts, the daemon, `initconvert svc` (`confine`) and the runners | the runner's `Cmd` enum (an unhandled command doesn't build); `cmd_tests` (the list, `dist/s6`); `config::contract_tests` (no literal command in gen or the daemon) |
-| The fd store protocol | `base/fdstore.rs` (documented at the top) | the core's client and fallback store, and the standalone `initconvert-fdstore` (no shared code) | `fdstore::tests::protocol_conformance_*`: the same cases through the core's client against both servers (the standalone one if built, else skipped with a note) |
+| The fd store protocol, and the removals the store had no room for (`RUN_DIR/fdstore-drop`: initconvertd or the runner leaves them there, and either sends them later) | `base/fdstore.rs` (documented at the top) | the core's client and fallback store, and the standalone `initconvert-fdstore` (no shared code) | `fdstore::tests::protocol_conformance_*`: the same cases through the core's client against both servers (the standalone one if built, else skipped with a note); `fdstore::tests::a_removal_without_room_is_owed` |
 | The keys of `uinitconverter.conf` | `base/config.rs`, `KEYS`, `REMOVED_KEYS` | the parser, `dist/uinitconverter.conf`, `initconvert init` | `config::contract_tests` (the parser's keys, the dist file); `init::tests::init_writes_known_keys` |
 | The unit snapshot: the units a database was generated from (a longrun's `data/unit`; the others and the index in the `uinitconverter-units` holder's `data/`) | `base/snapshot.rs` (format at the top) | gen writes it; the runner, the timers and the daemon read it | `snapshot::tests` (read back, it is the unit as loaded); gen's `database_carries_its_units`; `check.sh` (the holder in the live database, kept `usable`) |
 | What `initconvert-gen reload` and `plan` print | `base/genout.rs` (format at the top), `Reloaded`, `plan_entry` | gen prints, the daemon reads (a reload's unit count, database and set changes; why a unit isn't managed) | `genout::tests` (render and parse round trip; gen prints only through these functions) |
