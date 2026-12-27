@@ -655,6 +655,8 @@ impl Runner {
         }
         let child = unsafe { libc::fork() };
         if child == 0 {
+            // Before the exec: the notify helper takes messages only from it.
+            self.st.set(keys::MAIN_PID, &std::process::id().to_string());
             let (code, msg) = self.exec_command(main, &env);
             log(self.id(), &msg);
             if let Some(fd) = EXEC_FAIL_PIPE.with(|c| c.get()) {
@@ -676,7 +678,6 @@ impl Runner {
         if let Some(fd) = EXEC_FAIL_PIPE.with(|c| c.take()) {
             unsafe { libc::close(fd) };
         }
-        self.st.set(keys::MAIN_PID, &child.to_string());
         let status = Status::from_wait(wait_pid(child));
         let t = std::time::Instant::now();
         session.close();

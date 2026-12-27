@@ -1379,6 +1379,16 @@ tries=50
 while [ $tries -gt 0 ] && [ "$(state nbound.service)" != inactive/dead ]; do tries=$((tries - 1)); sleep 0.2; done
 expect_state nstop.service inactive/dead
 expect_state nbound.service inactive/dead
+call StartUnit ss nworker.service replace
+expect_state nworker.service active/running
+touch "$R/nworker.go"
+tries=50
+while [ $tries -gt 0 ] && [ ! -e "$R/nworker.sent" ]; do tries=$((tries - 1)); sleep 0.2; done
+[ -e "$R/nworker.sent" ] && ok "a worker sent STOPPING=1" || bad "nworker's worker did not send"
+sleep 1
+expect_state nworker.service active/running
+expect_eq "NotifyAccess=main refuses a worker's message" "$(prop nworker.service Service StatusText)" "main"
+call StopUnit ss nworker.service replace
 
 # polkitd's question for every caller (GetUnitByPIDFD), here for hello's main process.
 hp=$(prop hello.service Service MainPID)

@@ -167,7 +167,7 @@ cat > "$U/notifier.service" <<EOF
 Description=Type=notify service
 [Service]
 Type=notify
-ExecStart=/bin/sh -c 'sleep 0.3; $NOTIFY --ready --status="all good"; exec sleep 1000'
+ExecStart=/bin/sh -c 'sleep 0.3; exec $NOTIFY --ready --status="all good" --exec ";" sleep 1000'
 ExecStartPost=/bin/sh -c 'echo "post \$MAINPID" > $R/notifier-post.out'
 [Install]
 WantedBy=multi-user.target
@@ -179,6 +179,7 @@ EOF
 cat > "$U/extend.service" <<EOF
 [Service]
 Type=notify
+NotifyAccess=all
 TimeoutStartSec=2
 ExecStart=/bin/sh -c '$NOTIFY EXTEND_TIMEOUT_USEC=6000000; sleep 3; $NOTIFY --ready; exec sleep 1000'
 EOF
@@ -186,7 +187,7 @@ cat > "$U/noextend.service" <<EOF
 [Service]
 Type=notify
 TimeoutStartSec=1
-ExecStart=/bin/sh -c 'sleep 3; $NOTIFY --ready; exec sleep 1000'
+ExecStart=/bin/sh -c 'sleep 3; exec $NOTIFY --ready --exec ";" sleep 1000'
 EOF
 
 cat > "$U/once.service" <<EOF
@@ -404,7 +405,7 @@ cat > "$U/mk-slow.service" <<EOF
 Description=Marked, slow to be ready
 [Service]
 Type=notify
-ExecStart=/bin/sh -c 'rm -f $R/mk-slow.ready; sleep 1; touch $R/mk-slow.ready; $NOTIFY --ready; exec sleep 1000'
+ExecStart=/bin/sh -c 'rm -f $R/mk-slow.ready; sleep 1; touch $R/mk-slow.ready; exec $NOTIFY --ready --exec ";" sleep 1000'
 ExecStopPost=/bin/rm -f $R/mk-slow.ready
 [Install]
 WantedBy=multi-user.target
@@ -416,7 +417,7 @@ Requires=mk-slow.service
 After=mk-slow.service
 [Service]
 Type=notify
-ExecStart=/bin/sh -c 'sleep 0.3; [ -e $R/mk-slow.ready ] || { echo failed >> $R/mk-after.out; exit 1; }; $NOTIFY --ready; exec sleep 1000'
+ExecStart=/bin/sh -c 'sleep 0.3; [ -e $R/mk-slow.ready ] || { echo failed >> $R/mk-after.out; exit 1; }; exec $NOTIFY --ready --exec ";" sleep 1000'
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -427,6 +428,7 @@ cat > "$U/notreload.service" <<EOF
 Description=Type=notify-reload
 [Service]
 Type=notify-reload
+NotifyAccess=all
 ReloadSignal=USR1
 ExecStart=/bin/sh -c 'trap "$NOTIFY --reloading; sleep 1; echo reloaded >> $R/notreload.out; $NOTIFY --ready" USR1; $NOTIFY --ready; while :; do sleep 0.1; done'
 EOF
@@ -492,7 +494,7 @@ BindsTo=prep@%i.service
 After=prep@%i.service
 [Service]
 Type=notify
-ExecStart=/bin/sh -c 'echo instance %i up; $NOTIFY --ready; exec sleep 1000'
+ExecStart=/bin/sh -c 'echo instance %i up; exec $NOTIFY --ready --exec ";" sleep 1000'
 EOF
 
 # quit@N exits with status N after a second (an idle-exit D-Bus service);
@@ -1015,6 +1017,12 @@ cat > "$U/nstop.service" <<EOF
 Type=notify
 NotifyAccess=all
 ExecStart=/bin/sh -c 'systemd-notify --ready; while [ ! -e $R/nstop.go ]; do sleep 0.2; done; systemd-notify STOPPING=1; exec sleep 1000'
+EOF
+# The default NotifyAccess=main: a worker's STOPPING=1 is refused.
+cat > "$U/nworker.service" <<EOF
+[Service]
+Type=notify
+ExecStart=/bin/sh -c '(while [ ! -e $R/nworker.go ]; do sleep 0.2; done; $NOTIFY STOPPING=1 STATUS=worker; touch $R/nworker.sent) & exec $NOTIFY --ready --status=main --exec ";" sleep 1000'
 EOF
 cat > "$U/nbound.service" <<EOF
 [Unit]

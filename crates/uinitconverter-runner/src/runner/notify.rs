@@ -37,6 +37,8 @@ pub struct NotifyHelper {
     notify: Option<i32>,
     main_pid: u32,
     unit_uid: Option<u32>,
+    /// NotifyAccess=all (see notify_sender_ok).
+    access_all: bool,
     timeout_us: Option<u64>,
     st_dir: PathBuf,
     store: PathBuf,
@@ -76,6 +78,9 @@ impl NotifyHelper {
             "--config-file".into(),
             self.config.display().to_string(),
         ];
+        if self.access_all {
+            a.push("--access-all".into());
+        }
         if self.notify_reload {
             a.push("--reload".into());
         }
@@ -94,6 +99,7 @@ impl NotifyHelper {
             notify: None,
             main_pid: 0,
             unit_uid: None,
+            access_all: false,
             timeout_us: None,
             st_dir: PathBuf::new(),
             store: PathBuf::new(),
@@ -106,6 +112,10 @@ impl NotifyHelper {
         };
         let mut it = args.iter();
         while let Some(k) = it.next() {
+            if k == "--access-all" {
+                h.access_all = true;
+                continue;
+            }
             if k == "--reload" {
                 h.notify_reload = true;
                 continue;
@@ -179,7 +189,7 @@ impl NotifyHelper {
             );
         }
         let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, main_pid as i32, 0) } as i32;
-        let (mut ready, mut reloading) = (false, false);
+        let (mut ready, mut reloading, mut refused) = (false, false, false);
         let release = |reason: Option<&str>| {
             if let Some(r) = reason {
                 st.set(keys::START_FAILED, r);
@@ -225,7 +235,22 @@ impl NotifyHelper {
                 let Ok((data, fds, cred)) = crate::fdstore::recv(fd) else {
                     continue;
                 };
-                if !notify_sender_ok(cred, main_pid, unit_uid) {
+                // The current main process: PAMName='s child, or a MAINPID=.
+                let current = st
+                    .get(keys::MAIN_PID)
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(main_pid);
+                let cgroup = st.get(keys::CGROUP);
+                if !notify_sender_ok(cred, current, self.access_all, unit_uid, cgroup.as_deref()) {
+                    // Once: any local process can send here.
+                    if !refused {
+                        eprintln!(
+                            "uinitconverter[{unit_id}]: notify message from PID {} refused (NotifyAccess={})",
+                            cred.map_or(0, |c| c.pid),
+                            if self.access_all { "all" } else { "main" }
+                        );
+                        refused = true;
+                    }
                     continue;
                 }
                 let msg = String::from_utf8_lossy(&data).into_owned();
@@ -406,9 +431,6 @@ pub(super) fn double_fork<F: FnOnce()>(f: F) -> Result<(), String> {
     Ok(())
 }
 
-/// May this sender talk to a unit's notify socket? Root, the unit's User=,
-/// the main process, or any process in the main process's cgroup (systemd's
-/// NotifyAccess=all; children may notify via systemd-notify).
 /// The runner's own context with the type of its notify sockets
 /// (user:role:type:level, the level may hold colons itself).
 pub(super) fn notify_socket_label(own: &str) -> Option<String> {
@@ -420,17 +442,45 @@ pub(super) fn notify_socket_label(own: &str) -> Option<String> {
     })
 }
 
+/// May this sender talk to a unit's notify socket? As systemd, the current
+/// main process, and with NotifyAccess=all any process of the unit (children
+/// may notify via systemd-notify). Every other value is `main`: systemd
+/// forces `none` to it for Type=notify, and `exec` adds the control
+/// processes, which get no NOTIFY_SOCKET here.
 pub(super) fn notify_sender_ok(
     cred: Option<libc::ucred>,
     main_pid: u32,
+    access_all: bool,
     unit_uid: Option<u32>,
+    cgroup: Option<&str>,
 ) -> bool {
     let Some(c) = cred else { return false };
-    if c.uid == 0 || Some(c.uid) == unit_uid || c.pid as u32 == main_pid {
+    if c.pid as u32 == main_pid {
         return true;
     }
+    // A child that exited before its cgroup is read has only its uid left:
+    // root's or the unit's.
+    access_all
+        && in_unit_cgroup(c.pid as u32, main_pid, cgroup)
+            .unwrap_or(c.uid == 0 || Some(c.uid) == unit_uid)
+}
+
+/// Whether `pid` runs in the unit's cgroup `cgroup` (without one, in the
+/// main process's); None if it is gone.
+fn in_unit_cgroup(pid: u32, main_pid: u32, cgroup: Option<&str>) -> Option<bool> {
     let cg = |pid: u32| fs::read_to_string(format!("/proc/{pid}/cgroup")).ok();
-    matches!((cg(c.pid as u32), cg(main_pid)), (Some(a), Some(b)) if a == b)
+    let own = cg(pid)?;
+    Some(match cgroup {
+        // Subgroups too (Delegate=yes).
+        Some(dir) => own
+            .lines()
+            .find_map(|l| l.strip_prefix("0::"))
+            .is_some_and(|rel| {
+                let full = format!("{}{rel}", cgroup::CGROUP_ROOT);
+                full == dir || full.starts_with(&format!("{dir}/"))
+            }),
+        None => cg(main_pid).is_some_and(|main| main == own),
+    })
 }
 
 /// MAINPID=: systemd's service_is_suitable_main_pid(), an existing process
@@ -442,21 +492,7 @@ pub(super) fn main_pid_ok(pid: u32, sender_uid: u32, main_pid: u32, cgroup: Opti
     if sender_uid == 0 {
         return true;
     }
-    let cg = |pid: u32| fs::read_to_string(format!("/proc/{pid}/cgroup")).ok();
-    match cgroup {
-        // Subgroups too (Delegate=yes).
-        Some(dir) => cg(pid)
-            .and_then(|c| {
-                c.lines()
-                    .find_map(|l| l.strip_prefix("0::"))
-                    .map(str::to_string)
-            })
-            .is_some_and(|rel| {
-                let full = format!("{}{rel}", cgroup::CGROUP_ROOT);
-                full == dir || full.starts_with(&format!("{dir}/"))
-            }),
-        None => matches!((cg(pid), cg(main_pid)), (Some(a), Some(b)) if a == b),
-    }
+    in_unit_cgroup(pid, main_pid, cgroup) == Some(true)
 }
 
 impl Runner {
@@ -537,8 +573,7 @@ impl Runner {
             unsafe { libc::chmod(c.as_ptr(), 0o666) };
         }
         self.st.set(keys::NOTIFY_SOCKET, &path_s);
-        // Without User= the service runs as we do. Matching the uid also
-        // covers a notifying child that exits before its cgroup is read.
+        // Without User= the service runs as we do.
         let unit_uid = Some(
             self.user
                 .as_ref()
@@ -551,6 +586,7 @@ impl Runner {
             notify: self.notify_fd,
             main_pid,
             unit_uid,
+            access_all: self.unit.get("Service", "NotifyAccess").as_deref() == Some("all"),
             // None: no start timeout (TimeoutStartSec=infinity or 0).
             timeout_us: self
                 .start_timeout()
@@ -667,6 +703,41 @@ mod tests {
         assert_eq!(notify_socket_label("garbage"), None);
     }
 
+    /// NotifyAccess=: with `main` only the main process may notify, whatever
+    /// the sender's uid or cgroup; with `all` the unit's processes too.
+    #[test]
+    fn notify_access() {
+        let main = std::process::id();
+        let ok = |pid: u32, uid: u32, all: bool, cgroup: Option<&str>| {
+            let cred = libc::ucred {
+                pid: pid as i32,
+                uid,
+                gid: uid,
+            };
+            notify_sender_ok(Some(cred), main, all, Some(1000), cgroup)
+        };
+        // A worker in the main process's cgroup.
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let worker = child.id();
+        for uid in [0, 1000, 65534] {
+            assert!(ok(main, uid, false, None));
+            assert!(!ok(worker, uid, false, None));
+            assert!(ok(worker, uid, true, None));
+            // Running, but not in the unit's cgroup.
+            assert!(!ok(worker, uid, true, Some("/sys/fs/cgroup/no-such")));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        // Exited since: with `all` its uid decides.
+        assert!(ok(worker, 0, true, None) && ok(worker, 1000, true, None));
+        assert!(!ok(worker, 65534, true, None));
+        assert!(!ok(worker, 0, false, None) && !ok(worker, 1000, false, None));
+        assert!(!notify_sender_ok(None, main, true, Some(1000), None));
+    }
+
     /// The notify helper's command line carries every field across exec().
     #[test]
     fn notify_helper_args_round_trip() {
@@ -675,6 +746,7 @@ mod tests {
             notify: None,
             main_pid: 1234,
             unit_uid: Some(0),
+            access_all: true,
             timeout_us: None,
             st_dir: PathBuf::from("/run/u/units/a b.service"),
             store: PathBuf::from("/run/u/fdstore"),
@@ -708,8 +780,9 @@ mod tests {
             (g.unit_id.as_str(), g.path.as_str(), g.notify_reload, g.post),
             ("a b.service", h.path.as_str(), true, false)
         );
+        assert!(g.access_all);
         let mut a = args[1..].to_vec();
-        a.retain(|x| x != "--reload");
+        a.retain(|x| x != "--reload" && x != "--access-all");
         a.extend([
             "--post".to_string(),
             "--notify-fd".into(),
@@ -722,6 +795,7 @@ mod tests {
             (g.notify, g.timeout_us, g.notify_reload, g.post),
             (Some(9), Some(90_000_000), false, true)
         );
+        assert!(!g.access_all);
         assert!(NotifyHelper::from_args(&["--fd".into(), "x".into()]).is_err());
         assert!(NotifyHelper::from_args(&["--bogus".into(), "1".into()]).is_err());
         assert!(NotifyHelper::from_args(&[]).is_err());
