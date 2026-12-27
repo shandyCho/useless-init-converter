@@ -649,6 +649,7 @@ transaction() {
             systemctl show -p Id,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus "$u" | paste -sd' ' | sed 's/^/   /'
             s6-svstat "/run/service/$u" 2>&1 | sed 's/^/   /'
             tail -n 5 "/var/log/uinitconverter/$u/current" 2>/dev/null | cut -c1-200 | sed 's/^/   /'
+            grep -aF "$u" <<<"$since" | tail -n 8 | cut -c1-250 | sed 's/^/   caught: /'
         done
     }
     x=$(($(denials | wc -l) - a0))
