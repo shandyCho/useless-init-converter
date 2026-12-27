@@ -87,26 +87,16 @@ pub(super) fn unit_of_cgroup(cg: &str) -> Option<String> {
 }
 
 /// PIDs behind the pidfds of a PIDFDs (ah) property.
-pub(super) fn pids_from_pidfds(v: &OwnedValue) -> Vec<u32> {
-    use std::os::fd::AsRawFd;
-    let mut out = Vec::new();
-    if let Value::Array(a) = &**v {
-        for item in a.iter() {
-            if let Value::Fd(fd) = item {
-                let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()))
-                    .unwrap_or_default();
-                if let Some(pid) = info
-                    .lines()
-                    .find_map(|l| l.strip_prefix("Pid:"))
-                    .and_then(|p| p.trim().parse::<i64>().ok())
-                    .filter(|&p| p > 0)
-                {
-                    out.push(pid as u32);
-                }
-            }
-        }
-    }
-    out
+fn pids_from_pidfds(v: &Value<'_>, fds: &Handles<'_>) -> Vec<u32> {
+    let Value::Array(a) = v else {
+        return Vec::new();
+    };
+    a.iter()
+        .filter_map(|item| match item {
+            Value::Fd(fd) => fds.pid(fd),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Daemon {
@@ -236,15 +226,17 @@ impl Daemon {
     pub(super) async fn start_transient(&self, c: &Peer, msg: &Message) -> R<()> {
         self.mac_check(c, msg, None, "start").await?;
         self.require_privileged(c, msg).await?;
-        type Aux = Vec<(String, Vec<(String, OwnedValue)>)>;
-        let (name, mode, props, aux): (String, String, Vec<(String, OwnedValue)>, Aux) =
-            Self::args(msg)?;
+        type Aux<'a> = Vec<(String, Vec<(String, Value<'a>)>)>;
+        let body = msg.body();
+        let fds = Handles::new(&body, &c.fds)?;
+        let (name, mode, props, aux): (String, String, Vec<(String, Value<'_>)>, Aux<'_>) =
+            fds.args()?;
         // The name becomes a cgroup and a state directory: as for the job
         // methods, only valid unit names (no '/', no "..").
         Self::valid_name(&name)?;
         if name.ends_with(".service") || name.ends_with(".timer") || name.ends_with(".path") {
             return self
-                .start_transient_file(c, msg, &name, &mode, &props, &aux)
+                .start_transient_file(c, msg, &name, &mode, &props, &aux, &fds)
                 .await;
         }
         let kind: &'static str = if name.ends_with(".scope") {
@@ -287,19 +279,19 @@ impl Daemon {
                         pids.extend(list);
                     }
                 }
-                "PIDFDs" => pids.extend(pids_from_pidfds(v)),
+                "PIDFDs" => pids.extend(pids_from_pidfds(v, &fds)),
                 "Slice" => {
-                    if let Ok(s) = <&str>::try_from(&**v) {
+                    if let Ok(s) = <&str>::try_from(v) {
                         slice = s.to_string();
                     }
                 }
                 "Description" => {
-                    if let Ok(s) = <&str>::try_from(&**v) {
+                    if let Ok(s) = <&str>::try_from(v) {
                         description = s.to_string();
                     }
                 }
                 "SendSIGHUP" => {
-                    if let Ok(b) = <bool>::try_from(&**v) {
+                    if let Ok(b) = <bool>::try_from(v) {
                         send_sighup = b;
                     }
                 }
@@ -380,8 +372,9 @@ impl Daemon {
         msg: &Message,
         name: &str,
         mode: &str,
-        props: &[(String, OwnedValue)],
-        aux: &[(String, Vec<(String, OwnedValue)>)],
+        props: &[(String, Value<'_>)],
+        aux: &[(String, Vec<(String, Value<'_>)>)],
+        fds: &Handles<'_>,
     ) -> R<()> {
         if crate::loader::parse_name(name).is_none() {
             return Err(err(E_INVALID_ARGS, format!("Invalid unit name {name}")));
@@ -412,7 +405,7 @@ impl Daemon {
                     .unwrap_or_else(|| format!("Unit {name} failed to load.")),
             ));
         }
-        if let Err(e) = self.store_stdio(&id, props).await {
+        if let Err(e) = self.store_stdio(&id, props, fds).await {
             self.remove_transient_file(&id).await;
             return Err(err(E_INVALID_ARGS, e));
         }

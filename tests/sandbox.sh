@@ -8,8 +8,8 @@
 # it or a directory above it: not one below /tmp (tests/private-dir.sh).
 # Default: ~/.cache/uinitconverter-sandbox.
 # SANDBOX_JOURNAL=no sets it up as a JOURNAL=no install (per-service s6-log).
-# SANDBOX_FDSTORE=no runs it without the standalone initconvert-fdstore (the
-# daemon then holds the fds itself).
+# SANDBOX_FDSTORE=no runs it without the standalone initconvert-fdstore (a
+# child process of the daemon then holds the fds, and ends with it).
 # SANDBOX_BUS=broker runs the bus with dbus-broker-launch instead of
 # dbus-daemon --systemd-activation (needs dbus-broker and unshare).
 #

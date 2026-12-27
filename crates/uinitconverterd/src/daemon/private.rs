@@ -16,7 +16,7 @@ use tokio::net::{UnixListener, UnixStream};
 use zbus::message::Type as MsgType;
 use zbus::MessageStream;
 
-use super::{Daemon, Peer};
+use super::{received, Daemon, Peer};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -107,7 +107,8 @@ async fn serve(d: Arc<Daemon>, mut stream: UnixStream) {
         eprintln!("initconvertd: private socket handshake: {e}");
         return;
     }
-    let conn = match zbus::connection::Builder::authenticated_socket(stream, guid).map(|b| b.p2p())
+    let (socket, arrived) = received::socket(stream);
+    let conn = match zbus::connection::Builder::authenticated_socket(socket, guid).map(|b| b.p2p())
     {
         Ok(b) => match b.build().await {
             Ok(c) => c,
@@ -133,6 +134,7 @@ async fn serve(d: Arc<Daemon>, mut stream: UnixStream) {
                 uid: Some(uid),
                 pid,
                 label: label.clone(),
+                fds: arrived.take(&msg),
             };
             tokio::spawn(d.clone().handle_call(peer, msg));
         }

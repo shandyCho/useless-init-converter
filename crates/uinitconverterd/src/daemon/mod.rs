@@ -19,6 +19,7 @@ mod manager;
 mod private;
 mod prop_order;
 mod props;
+mod received;
 mod relations;
 mod s6;
 mod scopes;
@@ -64,8 +65,10 @@ use uinitconverter_base::config::UINITCONVERTER_IFACE;
 use errors::*;
 use jobs::*;
 use manager::*;
+use received::{Arrived, Brought, Handles};
 #[cfg(test)]
 use scopes::*;
+pub use stored::{own_store, OWN_STORE};
 
 pub struct Job {
     pub id: u32,
@@ -88,6 +91,8 @@ pub struct Peer {
     pub pid: Option<u32>,
     /// SO_PEERSEC of a private socket peer (bus callers: asked of the bus).
     pub label: Option<String>,
+    /// The descriptors that came with the request.
+    pub fds: Brought,
 }
 
 #[derive(Clone)]
@@ -147,7 +152,6 @@ pub struct Daemon {
     pub file_state_cache: Mutex<HashMap<String, String>>,
     /// The s6 set's directories' mtimes the cache was filled under.
     file_state_set_stamp: Mutex<Vec<Option<std::time::SystemTime>>>,
-    pub fdstore: crate::fdstore::Store,
     /// Our requests to the fd store, whoever serves it (see stored.rs).
     stored: stored::State,
 }
@@ -583,15 +587,14 @@ pub enum Bus {
 
 /// Connect, watch ActivationRequest and own BUS_NAME. The stream is made
 /// before the name is owned, so no call to it is missed.
-async fn connect_bus(bus: &Bus) -> Result<(Connection, MessageStream), String> {
-    let builder = match bus {
-        Bus::System => zbus::connection::Builder::system(),
-        Bus::Session => zbus::connection::Builder::session(),
-        Bus::Address(a) => zbus::connection::Builder::address(a.as_str()),
+async fn connect_bus(bus: &Bus) -> Result<(Connection, MessageStream, Arrived), String> {
+    let address = match bus {
+        Bus::System => zbus::Address::system(),
+        Bus::Session => zbus::Address::session(),
+        Bus::Address(a) => a.parse(),
     }
     .map_err(|e| e.to_string())?;
-    let conn = builder
-        .build()
+    let (conn, arrived) = received::connect(&address)
         .await
         .map_err(|e| format!("connecting to D-Bus: {e}"))?;
     let stream = MessageStream::from(&conn);
@@ -611,7 +614,7 @@ async fn connect_bus(bus: &Bus) -> Result<(Connection, MessageStream), String> {
     conn.request_name(BUS_NAME)
         .await
         .map_err(|e| format!("cannot own {BUS_NAME}: {e}"))?;
-    Ok((conn, stream))
+    Ok((conn, stream, arrived))
 }
 
 pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), String> {
@@ -649,7 +652,6 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         unit_cache: Mutex::new(HashMap::new()),
         file_state_cache: Mutex::new(HashMap::new()),
         file_state_set_stamp: Mutex::new(Vec::new()),
-        fdstore: crate::fdstore::Store::default(),
         stored: stored::State::default(),
     });
     daemon.verify_state_reader().await;
@@ -684,16 +686,12 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
     }
 
     // The uinitconverter-fdstore service keeps the fds across our own restarts;
-    // without it, serve the store here (they then go with the daemon).
+    // without it, a process of ours serves the store (they then go with the
+    // daemon).
     let store_path = daemon.cfg.run_dir.join("fdstore");
+    let mut own_store = None;
     if !crate::fdstore::is_served(&store_path) {
-        let cfg = daemon.cfg.clone();
-        if let Err(e) = daemon
-            .fdstore
-            .serve(&store_path, move |key| crate::fdstore::limit(&cfg, key))
-        {
-            eprintln!("initconvertd: fd store unavailable: {e}");
-        }
+        own_store = stored::serve_own(&daemon.cfg).await;
     }
 
     if let Some(sock) = daemon.cfg.private_socket.clone() {
@@ -721,7 +719,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         }
     });
 
-    let mut current: Option<(Connection, MessageStream)> = Some(first);
+    let mut current: Option<(Connection, MessageStream, Arrived)> = Some(first);
 
     let rec = daemon.clone();
     let mut changed = changes;
@@ -739,7 +737,17 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             gc.gc_scopes().await;
-            crate::fdstore::send_owed_dels(&gc.cfg.run_dir.join("fdstore"));
+            // Ours was killed, and no other one has come since.
+            if own_store
+                .as_mut()
+                .is_some_and(|s| !matches!(s.try_wait(), Ok(None)))
+                && !crate::fdstore::is_served(&store_path)
+            {
+                eprintln!("initconvertd: the fd store has ended, starting it again");
+                own_store = stored::serve_own(&gc.cfg).await.or(own_store);
+            }
+            crate::fdstore::send_owed_dels(&store_path);
+            received::keepers();
         }
     });
 
@@ -772,8 +780,9 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
                 match msg.message_type() {
                     MsgType::MethodCall => {
                         let d = daemon.clone();
-                        let conn = current.as_ref().unwrap().0.clone();
-                        let peer = Peer { conn, uid: None, pid: None, label: None };
+                        let (conn, _, arrived) = current.as_ref().unwrap();
+                        let (conn, fds) = (conn.clone(), arrived.take(&msg));
+                        let peer = Peer { conn, uid: None, pid: None, label: None, fds };
                         tokio::spawn(d.handle_call(peer, msg));
                     }
                     MsgType::Signal => {
@@ -809,6 +818,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
     if let Some(flag) = &daemon.cfg.booted_flag {
         let _ = std::fs::remove_dir(flag);
     }
+    received::leave();
     Ok(())
 }
 

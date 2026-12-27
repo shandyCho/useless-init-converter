@@ -26,6 +26,8 @@ usage: initconvertd [--config PATH] [daemon] [OPTIONS]
                 serve org.freedesktop.systemd1 (default: system bus and
                 PRIVATE_SOCKET); with --ready-fd, write a newline to fd N
                 when ready. This is also what initconvertd does with no command.
+  fdstore       hold the fd store until stdin closes; the daemon runs this
+                when initconvert-fdstore doesn't hold it
 ";
 
 fn die(msg: &str) -> ! {
@@ -105,6 +107,7 @@ fn main() {
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
     let code = match cmd.as_str() {
         "daemon" => serve(cfg, rest),
+        daemon::OWN_STORE => daemon::own_store(cfg).map_or_else(|e| die(&e), |()| 0),
         o if o.starts_with("--") => serve(cfg, &args),
         other => die(&format!("unknown command {other} (see initconvertd help)")),
     };

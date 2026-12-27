@@ -4,7 +4,7 @@
 //!
 //! Served by the standalone initconvert-fdstore, its own s6 service, so the
 //! descriptors also survive a restart of initconvertd; the daemon serves it
-//! itself (Store) when that service is not running.
+//! (Store, in a process that ends with it) when that service is not running.
 //!
 //! Protocol: SOCK_SEQPACKET at RUN_DIR/fdstore, one fd per message (SCM_RIGHTS).
 //!   PUT\0<key>\0<name>\0<max>  +fd   -> "OK" | "ERR <msg>"
@@ -454,9 +454,22 @@ pub fn put_now(
     max: usize,
     old: bool,
 ) -> io::Result<OwnedFd> {
+    put_by(path, key, name, |s, msg| send(s, msg, Some(fd)), max, old)
+}
+
+/// put_now() of an fd that another process has: `send` has it sent over the
+/// connection, with the request.
+pub fn put_by(
+    path: &Path,
+    key: &str,
+    name: &str,
+    send: impl FnOnce(BorrowedFd<'_>, &[u8]) -> io::Result<()>,
+    max: usize,
+    old: bool,
+) -> io::Result<OwnedFd> {
     let msgs = put_msgs(key, name, max).map_err(io::Error::other)?;
     let s = connect_now(path)?;
-    send(&s, msgs[usize::from(old)].as_bytes(), Some(fd))?;
+    send(s.as_fd(), msgs[usize::from(old)].as_bytes())?;
     Ok(s)
 }
 
@@ -606,12 +619,13 @@ pub struct Store {
 
 impl Store {
     /// Serve requests, each in its own thread. `limit(key)` returns the maximum
-    /// number of fds for a key (FileDescriptorStoreMax=); 0 rejects.
+    /// number of fds for a key (FileDescriptorStoreMax=); 0 rejects. Returns the
+    /// listening socket: once that is shut down, there is no store for a client.
     pub fn serve(
         &self,
         path: &Path,
         limit: impl Fn(&str) -> usize + Send + Sync + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<Arc<OwnedFd>, String> {
         self.serve_as(path, limit, true)
     }
 
@@ -622,7 +636,7 @@ impl Store {
         &self,
         path: &Path,
         limit: impl Fn(&str) -> usize + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<Arc<OwnedFd>, String> {
         let limit = Mutex::new(limit);
         self.serve_as(path, move |key| (limit.lock().unwrap())(key), false)
     }
@@ -632,7 +646,7 @@ impl Store {
         path: &Path,
         limit: impl Fn(&str) -> usize + Send + Sync + 'static,
         threads: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Arc<OwnedFd>, String> {
         let p = path.display().to_string();
         if path.as_os_str().len() >= 100 {
             return Err(format!("{p}: path too long"));
@@ -643,6 +657,7 @@ impl Store {
         }
         let addr = net::SocketAddrUnix::new(path).map_err(|e| format!("{p}: {e}"))?;
         let lfd = seqpacket_socket(net::SocketFlags::empty()).map_err(|e| e.to_string())?;
+        let lfd = Arc::new(lfd);
         net::bind(&lfd, &addr)
             .and_then(|()| net::listen(&lfd, 64))
             .map_err(|e| format!("{p}: {e}"))?;
@@ -651,6 +666,7 @@ impl Store {
         let own = own_label();
         let store = self.clone();
         let limit = Arc::new(limit);
+        let listener = lfd.clone();
         std::thread::spawn(move || loop {
             let Ok(conn) = net::accept_with(&lfd, net::SocketFlags::CLOEXEC) else {
                 // EMFILE and the like stay until something is freed: don't spin.
@@ -690,7 +706,7 @@ impl Store {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         });
-        Ok(())
+        Ok(listener)
     }
 
     fn handle(&self, conn: &OwnedFd, limit: &dyn Fn(&str) -> usize) {

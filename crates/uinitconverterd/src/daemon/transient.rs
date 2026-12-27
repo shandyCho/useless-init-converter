@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 use std::fs;
 
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::zvariant::Value;
 
-use super::{Daemon, Transient};
+use super::{Daemon, Handles, Transient};
 use crate::state::{self, keys};
 
 // Scopes and slices (systemd-run --scope, logind's session scopes, slices)
@@ -339,7 +339,7 @@ fn check_line(key: &str, val: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn unit_file(name: &str, props: &[(String, OwnedValue)]) -> Result<String, String> {
+pub fn unit_file(name: &str, props: &[(String, Value<'_>)]) -> Result<String, String> {
     let is_timer = name.ends_with(".timer");
     let mut sections: Vec<(&'static str, Vec<String>)> = vec![
         ("Unit", Vec::new()),
@@ -384,8 +384,8 @@ impl Daemon {
     pub(super) fn write_transient(
         &self,
         name: &str,
-        props: &[(String, OwnedValue)],
-        aux: &[(String, Vec<(String, OwnedValue)>)],
+        props: &[(String, Value<'_>)],
+        aux: &[(String, Vec<(String, Value<'_>)>)],
     ) -> Result<(), String> {
         fs::create_dir_all(&self.cfg.transient_dir).map_err(|e| e.to_string())?;
         let mut files = vec![(name.to_string(), unit_file(name, props)?)];
@@ -411,9 +411,9 @@ impl Daemon {
     pub(super) async fn store_stdio(
         &self,
         name: &str,
-        props: &[(String, OwnedValue)],
+        props: &[(String, Value<'_>)],
+        fds: &Handles<'_>,
     ) -> Result<(), String> {
-        use std::os::fd::AsFd;
         let store = self.cfg.run_dir.join("fdstore");
         for (k, v) in props {
             let Some(key) = k
@@ -422,7 +422,7 @@ impl Daemon {
             else {
                 continue;
             };
-            let Value::Fd(fd) = &**v else {
+            let Value::Fd(fd) = v else {
                 return Err(format!("{k}: not a file descriptor"));
             };
             self.stored
@@ -430,7 +430,7 @@ impl Daemon {
                     &store,
                     &format!("{name}#stdio"),
                     stdio_name(key),
-                    fd.as_fd(),
+                    |sock, request| fds.send(fd, sock, request),
                     3,
                 )
                 .await
@@ -561,8 +561,8 @@ mod tests {
     use super::*;
     use crate::state::result;
 
-    fn prop(k: &str, v: Value<'_>) -> (String, OwnedValue) {
-        (k.to_string(), v.try_to_owned().unwrap())
+    fn prop<'a>(k: &str, v: Value<'a>) -> (String, Value<'a>) {
+        (k.to_string(), v)
     }
 
     #[test]

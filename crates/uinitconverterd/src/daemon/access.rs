@@ -10,7 +10,7 @@
 //! SELinux enabled (libselinux loaded at run time); libselinux decides
 //! permissive mode and permissive domains, and logs denials to stderr.
 
-use zbus::Message;
+use zbus::{Connection, Message};
 
 use super::{err, Daemon, Peer, E_ACCESS, R};
 use crate::loader::{LoadState, Unit};
@@ -73,10 +73,24 @@ pub(super) fn peer_label(fd: std::os::fd::RawFd) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// The label the bus has of the connection `sender`. Not asked for with
+/// GetConnectionCredentials, as systemd does: that reply also has a pidfd,
+/// which must not come into this process (received.rs). Its LinuxSecurityLabel
+/// is the same label with a NUL at the end.
+async fn bus_label(conn: &Connection, sender: &str) -> Option<String> {
+    let proxy = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let name = zbus::names::BusName::try_from(sender).ok()?;
+    let label = proxy.get_connection_selinux_security_context(name).await;
+    let label = String::from_utf8_lossy(&label.ok()?)
+        .trim_end_matches('\0')
+        .to_string();
+    (!label.is_empty()).then_some(label)
+}
+
 impl Daemon {
     /// The caller's label: SO_PEERSEC on the private socket, the bus's
-    /// LinuxSecurityLabel (GetConnectionCredentials) otherwise. As systemd,
-    /// never read from /proc, which would race with an exec.
+    /// (bus_label()) otherwise. As systemd, never read from /proc, which would
+    /// race with an exec.
     async fn caller_label(&self, c: &Peer, msg: &Message) -> Option<String> {
         if c.uid.is_some() {
             return c.label.clone();
@@ -87,16 +101,7 @@ impl Daemon {
         if let Some(l) = self.label_cache.lock().unwrap().get(&sender) {
             return Some(l.clone());
         }
-        let proxy = zbus::fdo::DBusProxy::new(&c.conn).await.ok()?;
-        let name = zbus::names::BusName::try_from(sender.clone()).ok()?;
-        let creds = proxy.get_connection_credentials(name).await.ok()?;
-        let label = creds.linux_security_label()?;
-        let label = String::from_utf8_lossy(label)
-            .trim_end_matches('\0')
-            .to_string();
-        if label.is_empty() {
-            return None;
-        }
+        let label = bus_label(&c.conn, &sender).await?;
         let mut cache = self.label_cache.lock().unwrap();
         // Unique names are never reused, but they pile up: keep it bounded.
         if cache.len() > 4096 {
@@ -210,6 +215,8 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::StreamExt;
+    use zbus::{connection::Builder, MessageStream};
 
     #[test]
     fn job_types_map_as_systemd() {
@@ -241,6 +248,44 @@ mod tests {
             "/org/freedesktop/systemd1"
         ));
         assert!(!path_below("/org/freedesktop", "/org/freedesktop/systemd1"));
+    }
+
+    /// Without a label a caller is refused (mac_check()).
+    #[tokio::test]
+    async fn the_buss_label() {
+        let known = Some("a:b:c:s0");
+        for (answer, label) in [
+            (Some("a:b:c:s0"), known),
+            (Some("a:b:c:s0\0"), known),
+            (Some(""), None),
+            (Some("\0"), None),
+            (None, None),
+        ] {
+            let (ours, bus) = tokio::net::UnixStream::pair().unwrap();
+            let guid = zbus::Guid::generate();
+            let bus = Builder::unix_stream(bus).server(guid).unwrap().p2p();
+            let ours = Builder::unix_stream(ours).p2p();
+            let (bus, ours) = tokio::try_join!(bus.build(), ours.build()).unwrap();
+            let mut calls = MessageStream::from(&bus);
+            let serve = async {
+                let m = calls.next().await.unwrap().unwrap();
+                let hdr = m.header();
+                assert_eq!(
+                    hdr.member().unwrap().as_str(),
+                    "GetConnectionSELinuxSecurityContext"
+                );
+                assert_eq!(m.body().deserialize::<(String,)>().unwrap().0, ":1.7");
+                match answer {
+                    Some(l) => bus.reply(&hdr, &(l.as_bytes(),)).await.unwrap(),
+                    None => {
+                        let e = "org.freedesktop.DBus.Error.SELinuxSecurityContextUnknown";
+                        bus.reply_error(&hdr, e, &("",)).await.unwrap()
+                    }
+                }
+            };
+            let (got, ()) = tokio::join!(bus_label(&ours, ":1.7"), serve);
+            assert_eq!(got.as_deref(), label, "{answer:?}");
+        }
     }
 
     #[test]

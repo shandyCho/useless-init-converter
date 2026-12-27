@@ -1188,6 +1188,189 @@ rm -f "$R/run/shutting-down"
 restart_daemon "$W/uinitconverter.conf"
 expect_state prep@c.service inactive/dead
 
+section "the SELinux label the bus has of a caller"
+# As root the daemon asks for it, with the call whose reply has no descriptor
+# (daemon/access.rs). Both buses must give the label that is also in
+# GetConnectionCredentials, and an error for a caller that is gone.
+if [ -e /sys/fs/selinux/enforce ]; then
+    r=$(python3 -c '
+import sys
+from gi.repository import Gio, GLib
+c = Gio.DBusConnection.new_for_address_sync(sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+def ask(method, name):
+    r, fds = c.call_with_unix_fd_list_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, GLib.Variant("(s)", (name,)), None, 0, 10000, None, None)
+    return r.unpack()[0], fds.get_length() if fds else 0
+label, fds = ask("GetConnectionSELinuxSecurityContext", c.get_unique_name())
+print(bytes(label).decode(), fds)
+print(bytes(ask("GetConnectionCredentials", c.get_unique_name())[0]["LinuxSecurityLabel"]).rstrip(b"\0").decode())
+try: print(ask("GetConnectionSELinuxSecurityContext", ":1.999999"))
+except GLib.Error as e: print(Gio.DBusError.get_remote_error(e))
+' "unix:path=$R/bus" 2>&1)
+    own=$(tr -d '\0' </proc/self/attr/current)
+    expect_eq "it is the caller's, without a descriptor" "$r" "$own 0
+$own
+org.freedesktop.DBus.Error.NameHasNoOwner"
+else
+    echo "SKIP a caller's SELinux label (no SELinux)"
+fi
+
+section "descriptors that take long to close"
+# Any user may send them, with any message: here sockets that linger for 3 s
+# each. The daemon answers meanwhile, and ends while more of them are unread.
+# dbus-broker has its copies open until the daemon has read the message, so it
+# may be the one that hangs: with it only the end is checked.
+n=30
+if [ "${SANDBOX_BUS:-daemon}" = broker ]; then
+    n=0
+    echo "SKIP answers while descriptors are closed (dbus-broker may hang itself)"
+fi
+r=$(timeout 60 python3 -c '
+import os, select, signal, socket, struct, sys
+from gi.repository import Gio, GLib
+c = Gio.DBusConnection.new_for_address_sync(sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+pid = int(sys.argv[2])
+l = socket.create_server(("127.0.0.1", 0))
+l.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+keep = []
+def send(messages):
+    for _ in range(messages):
+        fds = Gio.UnixFDList.new()
+        for _ in range(4):
+            s = socket.create_connection(l.getsockname())
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 3))
+            s.setblocking(False)
+            try:
+                while True: s.send(bytes(65536))
+            except BlockingIOError: pass
+            fds.append(s.fileno())
+            keep.append((l.accept(), s.detach()))
+        for _, fd in keep[-4:]: os.close(fd)
+        m = Gio.DBusMessage.new_method_call("org.freedesktop.systemd1", "/", "a.b", "C")
+        m.set_flags(Gio.DBusMessageFlags.NO_REPLY_EXPECTED)
+        m.set_body(GLib.Variant("(h)", (0,)))
+        m.set_unix_fd_list(fds)
+        c.send_message(m, Gio.DBusSendMessageFlags.NONE)
+        # The bus has passed it on once it answers.
+        c.call_sync("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetId", None, None, 0, 10000, None)
+# Stopped meanwhile, it is the last to have them, not the bus.
+os.kill(pid, signal.SIGSTOP)
+send(int(sys.argv[3]))
+os.kill(pid, signal.SIGCONT)
+c.call_sync("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit", GLib.Variant("(s)", ("hello.service",)), None, 0, 10000, None)
+print("answers", end=" ")
+p = select.poll()
+p.register(os.pidfd_open(pid), select.POLLIN)
+os.kill(pid, signal.SIGSTOP)
+send(10)
+os.kill(pid, signal.SIGTERM)
+os.kill(pid, signal.SIGCONT)
+print("ends" if p.poll(5000) else "still runs", flush=True)
+os._exit(0)' "unix:path=$R/bus" "$(cat "$W/daemon.pid")" "$n" 2>&1)
+expect_eq "the daemon closes nothing of them itself" "$r" "answers ends"
+restart_daemon "$W/uinitconverter.conf"
+expect_state hello.service active/running
+
+if [ ! -e "$W/fdstore.log" ]; then
+    section "the fd store without initconvert-fdstore"
+    # Services choose what they store: more than the daemon may have open, or a
+    # file whose close() never ends. The daemon still reads the messages that
+    # bring descriptors. With the usual limit, whatever this shell's is.
+    # shellcheck disable=SC3045 # dash has -S as well
+    (ulimit -Sn 1024; restart_daemon "$W/uinitconverter.conf")
+    d=$(cat "$W/daemon.pid")
+    cat > "$W/store-client.py" <<'PYT'
+import ctypes, os, socket, struct, sys
+what, path = sys.argv[1:]
+def ask(request, *fds):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    s.settimeout(5)
+    s.connect(path)
+    socket.send_fds(s, [request.encode()], fds)
+    return s
+def put(key, fd):
+    return ask("PUT\0%s\0x\0004224" % key, fd).recv(100) == b"OK"
+if what == "many":
+    n = 0
+    for _ in range(1500):
+        with open("/dev/null") as f: n += put("many.service", f.fileno())
+    print(n)
+elif what == "count":
+    s, n = ask("GET\0many.service"), 0
+    while s.recv(100).startswith(b"FD"): n += 1
+    print(n)
+elif what == "hang":
+    # This file, served from here, without an answer to any FLUSH. The waits for
+    # one end with this process, which must not have the file open itself.
+    fuse = os.open("/dev/fuse", os.O_RDWR)
+    options = "fd=%d,rootmode=100000,user_id=0,group_id=0" % fuse
+    if ctypes.CDLL(None).mount(b"fuse", __file__.encode(), b"fuse", 0, options.encode()):
+        print("no FUSE mount")
+        sys.exit()
+    if not os.fork():
+        os.close(fuse)
+        ok = put("hang.service", os.open(__file__, os.O_RDONLY))
+        ask("DEL\0hang.service")
+        print("stored" if ok else "refused", flush=True)
+        os._exit(0)
+    INIT, OPEN, GETATTR = 26, 14, 3
+    FLUSH, RELEASE, INTERRUPT = 25, 18, 36
+    answers = {
+        INIT: struct.pack("IIIIHHII", 7, 31, 0, 0, 0, 0, 4096, 1).ljust(64, b"\0"),
+        OPEN: bytes(16),
+        GETATTR: struct.pack("QQ6Q10I", 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0o100644, 1, 0, 0, 0, 512, 0),
+    }
+    while True:
+        op, unique = struct.unpack_from("4xIQ", os.read(fuse, 1 << 18))
+        if op not in (FLUSH, RELEASE, INTERRUPT):
+            answer = answers.get(op, b"")
+            os.write(fuse, struct.pack("IiQ", 16 + len(answer), 0 if answer else -38, unique) + answer)
+PYT
+    store_client() { python3 "$W/store-client.py" "$1" "$R/run/fdstore" 2>&1; }
+    own_store() { pgrep -x -P "$(cat "$W/daemon.pid")" initconvertd-st; }
+    # A call with a descriptor is read, and answered.
+    expect_read() {
+        x=$($B --timeout=15 call $MGR GetUnitByPIDFD h 3 3</dev/null 2>&1)
+        case $x in
+        *"Not a pidfd"*) ok "$1" ;;
+        *) bad "$1: $x" ;;
+        esac
+    }
+    expect_eq "the store takes more than 1024 descriptors" "$(store_client many)" 1500
+    n=$(find "/proc/$d/fd" -type l | wc -l)
+    [ "$n" -lt 100 ] && ok "the daemon has none of them open" || bad "the daemon has $n open files"
+    expect_eq "the daemon's own limit, which its children get, is as before" \
+        "$(awk '/^Max open files/ { print $4 }' "/proc/$d/limits")" 1024
+    expect_read "the daemon reads on while the store is full"
+    unshare -Urm python3 "$W/store-client.py" hang "$R/run/fdstore" >"$W/hang.out" 2>&1 &
+    fuse=$!
+    tries=50
+    while [ $tries -gt 0 ] && [ ! -s "$W/hang.out" ]; do tries=$((tries - 1)); sleep 0.2; done
+    r=$(head -1 "$W/hang.out")
+    if [ "$r" = stored ]; then
+        expect_read "the daemon reads on while a close() hangs in the store"
+    else
+        echo "SKIP a close() that hangs in the store ($r)"
+    fi
+    # The store goes with the daemon, however that ends, and one that hangs is
+    # not in the next one's way.
+    s=$(own_store)
+    kill -KILL "$d"
+    restart_daemon "$W/uinitconverter.conf"
+    if [ "$r" = stored ]; then
+        [ -e "/proc/$s" ] && ok "the last daemon's store still hangs" || bad "the close() in the store didn't hang"
+    fi
+    expect_eq "the next daemon has a store of its own" "$(store_client count)" 0
+    expect_read "the next daemon reads on"
+    kill "$fuse" 2>/dev/null
+    sleep 1
+    [ -e "/proc/$s" ] && bad "the last daemon's store still runs" || ok "the last daemon's store has ended"
+    # Killed alone, it is started again.
+    s=$(own_store) && kill -KILL "$s"
+    sleep 7
+    expect_eq "the daemon starts its store again" "$(own_store | grep -cvx "$s") $(store_client count)" "1 0"
+fi
+
 section "s6-rc repository"
 # The translated units are a store in an s6-rc repository; the set
 # "current" decides what boots. systemd's enable state only gives a new

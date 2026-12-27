@@ -283,6 +283,22 @@ case $(tr -d '\0' </dev/vcs3 2>/dev/null) in
 *"$mark"*) bad "tty3's old screen is still there after the stop: $(logs | grep 'TTYVTDisallocate' | tail -2 | tr '\n' ' ')" ;;
 *) ok "tty3's screen and scrollback were cleared (TTYVTDisallocate=)" ;;
 esac
+# A descriptor that the policy lets the bus pass on, but init_t not receive:
+# initconvertd's process for them is in a domain that may (uinitconverter.cil).
+# Refused, it would be "the descriptor is missing", and a denial below.
+x=$(as busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+    org.freedesktop.systemd1.Manager GetUnitByPIDFD h 3 3<>/dev/ptmx 2>&1)
+case $x in
+*"Not a pidfd"*) ok "initconvertd gets a user's descriptor of /dev/ptmx" ;;
+*) bad "a user's descriptor of /dev/ptmx: $x" ;;
+esac
+# It asks the bus for the SELinux label of a caller, and refuses one without.
+x=$(as busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+    org.freedesktop.systemd1.Manager GetUnit s "user@$u.service" 2>&1)
+case $x in
+'o "/org/freedesktop/systemd1/unit/'*) ok "initconvertd answers a user on the bus ($(getenforce))" ;;
+*) bad "a user's call over the bus: $x" ;;
+esac
 # Known and not ours: syslog-ng's execmem, denied on the stock systemd boot
 # as well (Fedora 45's policy and syslog-ng 4.12).
 known='comm="syslog-ng-main".*execmem|execmem.*comm="syslog-ng-main"'

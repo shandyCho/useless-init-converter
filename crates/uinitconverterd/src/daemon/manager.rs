@@ -206,17 +206,10 @@ impl Daemon {
             // polkitd asks this for every caller, then reads the unit's
             // NoNewPrivileges.
             "GetUnitByPIDFD" => {
-                use std::os::fd::AsRawFd;
-                let (fd,): (zbus::zvariant::OwnedFd,) = Self::args(msg)?;
-                let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()))
-                    .unwrap_or_default();
-                let pid = info
-                    .lines()
-                    .find_map(|l| l.strip_prefix("Pid:"))
-                    .and_then(|p| p.trim().parse::<i64>().ok())
-                    .filter(|&p| p > 0)
-                    .ok_or_else(|| err(E_NO_UNIT_FOR_PID, "Not a pidfd of a running process."))?
-                    as u32;
+                let pid = c
+                    .fds
+                    .pid_arg(&msg.body())?
+                    .ok_or_else(|| err(E_NO_UNIT_FOR_PID, "Not a pidfd of a running process."))?;
                 match self.unit_of_pid(pid) {
                     Some(u) => {
                         self.mac_unit(c, msg, &u, "status").await?;
