@@ -130,8 +130,8 @@ sends native and stream messages through `initconvert-journal-relay` (sockets in
 writes `devlog.out` next to them).
 
 To check that the core works without the standalone `initconvert-fdstore`, run
-`sandbox.sh` and `check.sh` with `SANDBOX_FDSTORE=no` in front. The daemon then
-holds the fds itself, so `check.sh` checks that they are gone after the daemon
+`sandbox.sh` and `check.sh` with `SANDBOX_FDSTORE=no` in front. A child
+process of the daemon then holds the fds, so `check.sh` checks that they are gone after the daemon
 restarts. `tests/sandbox.sh` builds the standalone tools from `standalone/`.
 
 The `Accept=yes` TCP checks need `s6-tcpserverd`. Without it in `PATH`, `check.sh`

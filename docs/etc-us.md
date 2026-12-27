@@ -175,7 +175,7 @@ are not packaged. The packages and how to build them:
 
 | Project | Role | Without it |
 |---|---|---|
-| `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | initconvertd holds them itself; they are lost when initconvertd restarts. |
+| `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | A child process of initconvertd (`initconvertd-st`) holds them; they are lost when initconvertd restarts. |
 | `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | Needed for `JOURNAL=no`; nothing with `JOURNAL=yes` (the default). |
 | `initconvert-linkwatch` | Unblocks a daemon-reload (`s6-rc-update`) or an `s6-svlink` that waits for a new supervisor's start event which came before it listened (an s6 race; the wait has no end and holds s6-rc's lock). Also a start whose `s6-svc -u` reached no supervisor (s6-svscan was replacing it after an update): its `s6-rc change` would wait for the service until the unit's start timeout, holding the lock; linkwatch sends the `s6-svc -u` again. Looks at `/proc` every 2 s and acts on a wait older than 10 s. A reload itself waits until every live service directory has its supervisor before it returns, which closes that window for starts that queue behind it. | Such a reload hangs, and every s6-rc command after it, until the stuck `s6-rc-update` is killed; such a start holds s6-rc's lock until its timeout. |
 | `initconvert-notify` | `systemd-notify` replacement; works under any service manager that sets `$NOTIFY_SOCKET`. | Use `systemd-notify`, which stays installed. |
@@ -251,8 +251,8 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
   after a restart (journald and logind use this). Listening sockets are held
   the same way, so they stay open across service restarts. The store is its
   own s6 service running the standalone `initconvert-fdstore` tool, so the fds
-  also survive a restart of initconvertd; when that tool is not installed the
-  daemon holds them itself.
+  also survive a restart of initconvertd; when that tool is not installed a
+  child process of the daemon holds them.
   Services with `FileDescriptorStoreMax=` start after it. A stored fd can keep
   the store from answering (its `close()` may block); initconvertd goes on
   then: a stop waits at most 5 s for the unit's fds to be dropped (0.2 s once

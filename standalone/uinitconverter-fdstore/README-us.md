@@ -46,7 +46,7 @@ peers in the server's own domain (with uinitconverter: `init_t`, the domain of
 initconvertd and the runner, its only clients; many confined root daemons may
 connect to `init_t`'s sockets). With uinitconverter, the
 `/etc/uinitconverter/s6/uinitconverter-fdstore` s6 service runs it; when this tool is not
-installed that service idles and initconvertd holds the fds itself.
+installed that service idles and a child process of initconvertd holds the fds.
 
 ## Protocol
 

@@ -44,7 +44,7 @@ root와, 서버를 실행한 사용자만 사용할 수 있고, SELinux에서는
 `init_t`. 제한된 root 데몬 상당수가 `init_t`의 소켓에 연결할 수 있기 때문입니다).
 uinitconverter와 함께 쓸 때는
 `/etc/uinitconverter/s6/uinitconverter-fdstore` s6 서비스가 이것을 실행합니다. 이 도구가
-없으면 그 서비스는 아무것도 하지 않고, initconvertd가 fd를 직접 보관합니다.
+없으면 그 서비스는 아무것도 하지 않고, initconvertd의 자식 프로세스가 fd를 보관합니다.
 
 ## 프로토콜
 
