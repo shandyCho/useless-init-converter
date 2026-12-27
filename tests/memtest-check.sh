@@ -9,9 +9,22 @@
 set -u
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
-W=${1:-${TMPDIR:-/tmp}/uinitconverter-memtest-check}
-rm -rf "$W"
-mkdir -p "$W/bin" "$W/units"
+# $W/bin goes first in PATH, so it must not be another user's: a new private
+# directory, removed at the end, or a WORKDIR of the caller's own.
+if [ -n "${1:-}" ]; then
+    W=$1
+    rm -rf "$W"
+    mkdir -p "$W/bin" "$W/units" || exit 1
+    if ! { [ -O "$W" ] && [ -O "$W/bin" ] && [ -O "$W/units" ]; }; then
+        echo "memtest-check: $W, or bin or units in it, belongs to another user" >&2
+        exit 1
+    fi
+else
+    mkdir -p "${TMPDIR:-/tmp}" || exit 1
+    W=$(mktemp -d "${TMPDIR:-/tmp}/uinitconverter-memtest-check.XXXXXX") || exit 1
+    trap 'rm -rf "$W"' EXIT
+    mkdir "$W/bin" "$W/units" || exit 1
+fi
 pass=0 fail=0
 ok() { echo "PASS $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
