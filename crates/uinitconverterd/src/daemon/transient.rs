@@ -325,6 +325,10 @@ fn render(
                     ),
                     _ => (false, Vec::new()),
                 };
+                // The runner reads prefixes within quotes too, as systemd does.
+                if path.starts_with(['-', '@', '+', '!', ':', '|']) {
+                    return Err(format!("Invalid path in transient property {name}"));
+                }
                 out.push((
                     "Service",
                     key.clone(),
@@ -768,6 +772,14 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Description=ok\n"), "{text}");
+        // Nor a prefix in the program's path: "+" runs it as root, unconfined.
+        for path in ["+/bin/sh", "-/bin/sh", "!/bin/sh", "@/bin/sh", ":/bin/sh"] {
+            let exec = Value::from(vec![(path, vec![path], false)]);
+            assert!(
+                unit_file("a.service", &[prop("ExecStart", exec)]).is_err(),
+                "{path}"
+            );
+        }
     }
 
     #[test]

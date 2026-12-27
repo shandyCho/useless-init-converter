@@ -679,6 +679,7 @@ if [ -n "$SR" ]; then
     expect_eq "notify-reload waits for READY=1" "$(cat "$R/notreload.out" 2>/dev/null)" "reloaded"
     expect_state notreload.service active/running
     expect_eq "systemd-run -PGq --wait pipes stdio" "$(echo piped | timeout 30 env SYSTEMCTL="$SR" "$(dirname "$0")/systemctl.sh" -PGq --wait /bin/cat 2>&1)" "piped"
+    expect_eq "a lone ; is an argument, not a second command" "$(timeout 30 env SYSTEMCTL="$SR" "$(dirname "$0")/systemctl.sh" -PGq --wait -p Type=oneshot /bin/echo a ";" +/bin/echo b 2>&1)" "a ; +/bin/echo b"
     # stdin and stdout one socket, as sd-bus's unixexec socketpair for
     # systemctl --user -M UID@: both must reach the unit.
     out=$(SYSTEMCTL=$SR timeout 30 python3 -c '

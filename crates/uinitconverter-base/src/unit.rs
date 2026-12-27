@@ -137,21 +137,28 @@ pub fn parse_bool(v: &str) -> Option<bool> {
 /// words, single and double quotes group, C-style escapes are processed outside
 /// single quotes.
 pub fn split_words(s: &str) -> Result<Vec<String>, String> {
+    Ok(split_marked(s)?.into_iter().map(|(w, _)| w).collect())
+}
+
+/// split_words(), and for each word whether it was written as it is, without
+/// quotes and escapes: only then ";" separates the commands of an Exec line.
+pub fn split_marked(s: &str) -> Result<Vec<(String, bool)>, String> {
     let mut words = Vec::new();
     let mut cur = String::new();
     let mut in_word = false;
+    let mut plain = true;
     let mut chars = s.chars().peekable();
 
     while let Some(c) = chars.next() {
         match c {
             c if c.is_whitespace() => {
                 if in_word {
-                    words.push(std::mem::take(&mut cur));
-                    in_word = false;
+                    words.push((std::mem::take(&mut cur), plain));
+                    (in_word, plain) = (false, true);
                 }
             }
             '"' => {
-                in_word = true;
+                (in_word, plain) = (true, false);
                 loop {
                     match chars.next() {
                         None => return Err(format!("unterminated double quote in: {s}")),
@@ -162,7 +169,7 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
                 }
             }
             '\'' => {
-                in_word = true;
+                (in_word, plain) = (true, false);
                 loop {
                     match chars.next() {
                         None => return Err(format!("unterminated single quote in: {s}")),
@@ -172,7 +179,7 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
                 }
             }
             '\\' => {
-                in_word = true;
+                (in_word, plain) = (true, false);
                 cunescape_one(&mut chars, &mut cur)?;
             }
             c => {
@@ -182,7 +189,7 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
         }
     }
     if in_word {
-        words.push(cur);
+        words.push((cur, plain));
     }
     Ok(words)
 }

@@ -1,7 +1,7 @@
 //! ExecStart=-style command lines: prefixes, word splitting, $VAR expansion.
 
 use crate::loader::{expand_specifiers, Unit};
-use crate::unit::split_words;
+use crate::unit::split_marked;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExecCommand {
@@ -23,12 +23,13 @@ pub struct ExecCommand {
 /// (`unit.file`, not `unit.get_all()`). As systemd does, the words, ";" and
 /// the prefixes are read first and the specifiers expanded in each word after
 /// that: whatever an instance name decodes to (%I) stays within its word.
+/// A ";" that is quoted or escaped is an argument (`find -exec ... \;`).
 pub fn parse(value: &str, unit: &Unit) -> Result<Vec<ExecCommand>, String> {
-    let words = split_words(value)?;
+    let words = split_marked(value)?;
     let mut cmds = Vec::new();
     let mut cur: Vec<String> = Vec::new();
-    for w in words {
-        if w == ";" {
+    for (w, plain) in words {
+        if plain && w == ";" {
             if !cur.is_empty() {
                 cmds.push(build(std::mem::take(&mut cur), unit)?);
             }
@@ -205,6 +206,22 @@ mod tests {
         // Each command of a line has its own prefixes.
         let cmds = parse("!!/bin/a ; !/bin/b", &u).unwrap();
         assert!(!cmds[0].no_setuid && cmds[1].no_setuid);
+    }
+
+    /// Only a ";" on its own separates commands, as in systemd.
+    #[test]
+    fn a_quoted_semicolon_is_an_argument() {
+        let u = crate::test_unit("");
+        for w in ["\";\"", "';'", "\\;", "\\x3b"] {
+            let c = parse(&format!("/bin/find . {w} +/bin/sh"), &u).unwrap();
+            assert_eq!(c.len(), 1, "{w}");
+            assert_eq!(c[0].argv, ["/bin/find", ".", ";", "+/bin/sh"], "{w}");
+            assert!(!c[0].privileged);
+        }
+        let c = parse("/bin/a \"x\" ; +/bin/b", &u).unwrap();
+        assert!(c.len() == 2 && c[1].privileged);
+        // Not a word of its own.
+        assert_eq!(parse("/bin/a ;; b", &u).unwrap()[0].argv.len(), 3);
     }
 
     #[test]
