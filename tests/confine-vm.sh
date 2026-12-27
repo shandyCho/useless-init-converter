@@ -109,6 +109,9 @@ map() { awk '{ printf "%s%s %s %s", s, $1, $2, $3; s = "," } END { print "" }' "
     if mount -t tmpfs none /tmp/pu-mnt 2>/dev/null; then echo "mount allowed"; else echo "mount refused"; fi
     # Root in its namespace owns /, so only a read-only mount stops this.
     if touch /pu-rootfs 2>/dev/null; then echo "rootfs rw"; rm -f /pu-rootfs; else echo "rootfs ro"; fi
+    # access() also says no for a read-only mount: nothing is written.
+    if [ -w /proc/sys/kernel/core_pattern ]; then echo "sysctl rw"; else echo "sysctl ro"; fi
+    if [ -w /sys/fs/cgroup/cgroup.procs ]; then echo "cgroup rw"; else echo "cgroup ro"; fi
     echo "cwd $(readlink /proc/self/cwd)"
 } >"$1.tmp"
 mv "$1.tmp" "$1"
@@ -132,6 +135,10 @@ pu_unit pu-full PrivateUsers=full
 pu_unit pu-no PrivateUsers=no
 pu_unit pu-chroot PrivateUsers=yes RootDirectory=/pu-root
 pu_unit pu-strict PrivateUsers=yes ProtectSystem=strict
+pu_unit ro-sysctl ProtectSystem=strict ReadOnlyPaths=/ ProtectKernelTunables=yes ReadWritePaths=/proc/
+pu_unit ro-cgroup ProtectSystem=strict ReadOnlyPaths=/ ProtectControlGroups=yes ReadWritePaths=/sys/fs
+pu_unit ro-link ProtectKernelTunables=yes ReadWritePaths=/var/lib/ro-link
+ln -s /proc/sys/kernel "$R/var/lib/ro-link"
 pu_unit wd-chroot RootDirectory=/pu-root WorkingDirectory=-/missing
 pu_unit wd-own User=puser StateDirectory=wd StateDirectoryMode=0700 WorkingDirectory=/var/lib/wd
 pu_unit wd-closed User=puser WorkingDirectory=/closed/work
@@ -389,6 +396,20 @@ mount --rbind / /pu-root
 wait_for '[ -e /run/pu/pu-chroot ]' || bad "PrivateUsers= with RootDirectory=: no result: $(cat /run/pu-chroot.log)"
 is "PrivateUsers= with RootDirectory=: chrooted" "$(pu pu-chroot chroot)" yes
 is "PrivateUsers= with RootDirectory=: uid_map" "$(pu pu-chroot uid_map)" "0 0 1"
+
+echo '--- read-only paths'
+# What ReadWritePaths= and ProtectSystem=strict make writable doesn't undo a
+# protection below it. Each unit has one, so the other path shows the probe works.
+for how in run confine; do
+    pu_run "$how" ro-sysctl
+    is "ProtectKernelTunables=, ReadWritePaths=/proc/ ($how): sysctls read-only" "$(pu ro-sysctl sysctl)" ro
+    is "ProtectKernelTunables=, ReadOnlyPaths=/ ($how): cgroups writable" "$(pu ro-sysctl cgroup)" rw
+    pu_run "$how" ro-cgroup
+    is "ProtectControlGroups=, ReadWritePaths=/sys/fs ($how): cgroups read-only" "$(pu ro-cgroup cgroup)" ro
+    is "ProtectControlGroups=, ReadOnlyPaths=/ ($how): sysctls writable" "$(pu ro-cgroup sysctl)" rw
+    pu_run "$how" ro-link
+    is "ProtectKernelTunables=, ReadWritePaths= a symlink to sysctls ($how): read-only" "$(pu ro-link sysctl)" ro
+done
 
 echo '--- WorkingDirectory='
 # From a directory outside the root, as the runner's own is.

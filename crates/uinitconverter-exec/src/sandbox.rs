@@ -7,8 +7,9 @@
 //! (or right before the final exec), as root.
 
 use std::collections::BTreeSet;
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::loader::Unit;
@@ -27,8 +28,8 @@ pub use private::take_private_tmp;
 use private::*;
 pub use userns::*;
 
-fn cstr(p: &str) -> CString {
-    CString::new(p).unwrap_or_default()
+fn cstr(p: impl AsRef<OsStr>) -> CString {
+    CString::new(p.as_ref().as_bytes()).unwrap_or_default()
 }
 
 /// Split "-/path" (ignore missing) and "+/path" prefixes.
@@ -372,6 +373,7 @@ impl Sandbox {
                 None,
             );
         }
+        let mut ro = Vec::new();
         if self.protect_kernel_tunables {
             for (p, inaccessible) in [
                 ("/proc/acpi", false),
@@ -396,20 +398,31 @@ impl Sandbox {
                 if inaccessible {
                     self.make_inaccessible(p)?;
                 } else {
-                    bind_ro(p)?;
-                }
-            }
-            // /sys went read-only with all its submounts: these stay as they were.
-            for p in ["/sys/fs/cgroup", "/sys/fs/selinux"] {
-                if Path::new(p).is_dir() && !(p == "/sys/fs/cgroup" && self.protect_control_groups)
-                {
-                    bind_rw(p)?;
+                    ro.push(p);
                 }
             }
         }
         if self.protect_control_groups && Path::new("/sys/fs/cgroup").is_dir() {
-            bind_ro("/sys/fs/cgroup")?;
+            ro.push("/sys/fs/cgroup");
         }
+        // As systemd, the deepest path counts: a ReadWritePaths= entry below one of
+        // these stays writable (efivars under /sys), one above (/sys/fs) undoes none.
+        // /sys goes read-only with all its submounts: these two stay as they were.
+        let own = ["/sys/fs/cgroup", "/sys/fs/selinux"];
+        let mut keep = Vec::new();
+        for p in rw.iter().map(String::as_str).chain(own) {
+            // Missing: another setting hides it (PrivateDevices=, ProcSubset=).
+            let Ok(real) = fs::canonicalize(p) else {
+                continue;
+            };
+            // Below it as written too: /var/lib/x, a symlink to /proc/sys/kernel,
+            // opens nothing there.
+            let written = |q: &&str| !real.starts_with(q) || Path::new(p).starts_with(q);
+            if ro.iter().all(written) {
+                keep.push(real);
+            }
+        }
+        bind_ro_except(&ro, &keep)?;
         if self.protect_kernel_modules {
             for p in ["/usr/lib/modules", "/lib/modules"] {
                 if Path::new(p).is_dir() {
@@ -424,18 +437,11 @@ impl Sandbox {
                 }
             }
         }
-        // ReadWritePaths= below a path made read-only above (efivars under /sys).
-        if self.protect_kernel_tunables || self.protect_control_groups {
-            for (p, _) in &self.read_write {
-                if (p.starts_with("/sys/") || p.starts_with("/proc/")) && Path::new(p).exists() {
-                    bind_rw(p)?;
-                }
-            }
-        }
 
+        let mut ro = Vec::new();
         for (p, optional) in &self.read_only {
             if Path::new(p).exists() {
-                bind_ro(p)?;
+                ro.push(p.as_str());
             } else if !optional {
                 return Err(format!("ReadOnlyPaths: {p} does not exist"));
             }
@@ -447,9 +453,13 @@ impl Sandbox {
                 .iter()
                 .any(|(q, _)| p != q && Path::new(p).starts_with(q))
         };
+        let mut keep = Vec::new();
         for p in rw.iter().filter(|p| below_ro(p)) {
-            bind_rw(p)?;
+            // Missing: hidden as above, but here the unit doesn't start.
+            let real = fs::canonicalize(p);
+            keep.push(real.map_err(|e| format!("{p}, below ReadOnlyPaths=: {e}"))?);
         }
+        bind_ro_except(&ro, &keep)?;
         for (p, optional) in &self.inaccessible {
             if Path::new(p).exists() {
                 self.make_inaccessible(p)?;
