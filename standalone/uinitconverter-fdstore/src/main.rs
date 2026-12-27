@@ -139,6 +139,124 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A connection whose last close() waits (SO_LINGER, more data than the
+    /// peer, which doesn't read, has room for), as a service can store one,
+    /// and that peer; dropping it ends the wait.
+    fn lingering() -> (std::net::TcpStream, std::net::TcpStream) {
+        use rustix::net::sockopt;
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        sockopt::set_socket_recv_buffer_size(&listener, 4096).unwrap();
+        let mut a = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        sockopt::set_socket_linger(&a, Some(std::time::Duration::from_secs(60))).unwrap();
+        a.set_nonblocking(true).unwrap();
+        while a.write(&[0; 65536]).is_ok() {}
+        (a, peer)
+    }
+
+    /// A request sent without waiting for the answer.
+    fn start(sock: &Path, msg: &str, fd: Option<OwnedFd>) -> OwnedFd {
+        let s = connect(sock);
+        store::send(&s, msg.as_bytes(), fd.as_ref().map(|f| f.as_fd())).unwrap();
+        s
+    }
+
+    fn answered(s: &OwnedFd, seconds: i64) -> bool {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+        let mut p = [PollFd::new(s, PollFlags::IN)];
+        let t = Timespec {
+            tv_sec: seconds,
+            tv_nsec: 500_000_000,
+        };
+        poll(&mut p, Some(&t)).unwrap() > 0
+    }
+
+    /// `key` is served, and at once.
+    fn served(sock: &Path, key: &str) {
+        let begun = std::time::Instant::now();
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let has = || request(sock, &format!("GET\0{key}"), None).contains(&b"FD\0n".to_vec());
+        let put = format!("PUT\0{key}\0n\0100");
+        assert_eq!(request(sock, &put, Some(a.as_fd()))[0], b"OK");
+        assert!(has(), "{key}");
+        assert_eq!(request(sock, &format!("DEL\0{key}\0n"), None)[0], b"OK");
+        assert!(!has(), "{key}");
+        let took = begun.elapsed();
+        assert!(took < std::time::Duration::from_secs(1), "{key}: {took:?}");
+    }
+
+    #[test]
+    fn a_close_that_waits_holds_up_nobody() {
+        let dir = std::env::temp_dir().join(format!(
+            "uinitconverter-fdstore-close-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join("s");
+        Store::default().serve(&sock, |_| 0).unwrap();
+        let (a, a_peer) = lingering();
+        let (b, b_peer) = lingering();
+        let (c, c_peer) = lingering();
+        for (name, fd) in [("a", a), ("c", c)] {
+            let put = format!("PUT\0x.service\0{name}\0100");
+            assert_eq!(request(&sock, &put, Some(fd.as_fd()))[0], b"OK");
+        }
+        // Removed by name, refused, and the whole key.
+        for (what, fd) in [
+            ("DEL\0x.service\0a", None),
+            ("PUT\0x.service\0b\x000", Some(b.into())),
+            ("DEL\0x.service", None),
+        ] {
+            let s = start(&sock, what, fd);
+            assert!(!answered(&s, 0), "{what:?}: this close() waits");
+            served(&sock, "other.service");
+            served(&sock, "x.service");
+        }
+        drop((a_peer, b_peer, c_peer));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_with_too_many_waiting_requests_is_turned_away() {
+        let dir = std::env::temp_dir().join(format!(
+            "uinitconverter-fdstore-busy-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sock = dir.join("s");
+        Store::default().serve(&sock, |_| 0).unwrap();
+        let mut peers = Vec::new();
+        for i in 0..40 {
+            let (a, peer) = lingering();
+            let put = format!("PUT\0x.service\0l{i}\0100");
+            assert_eq!(request(&sock, &put, Some(a.as_fd()))[0], b"OK");
+            peers.push(peer);
+        }
+        let waiting: Vec<OwnedFd> = (0..40)
+            .map(|i| start(&sock, &format!("DEL\0x.service\0l{i}"), None))
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let begun = std::time::Instant::now();
+        for r in [
+            "GET\0x.service",
+            "PUT\0x.service\0n\0100",
+            "DEL\0x.service\0n",
+        ] {
+            assert_eq!(request(&sock, r, None), [b"ERR fd store busy"], "{r:?}");
+        }
+        assert!(begun.elapsed() < std::time::Duration::from_secs(1));
+        served(&sock, "other.service");
+        // A stop still empties the key.
+        let stopped = start(&sock, "DEL\0x.service", None);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        drop(peers);
+        assert!(answered(&stopped, 20));
+        assert!(waiting.iter().all(|s| answered(s, 20)));
+        assert_eq!(request(&sock, "GET\0x.service", None), [b"END"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn put_get_respects_client_max() {
         let dir =

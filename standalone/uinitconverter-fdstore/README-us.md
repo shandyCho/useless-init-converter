@@ -60,3 +60,9 @@ A `SOCK_SEQPACKET` socket, one fd per message (SCM_RIGHTS):
 `FileDescriptorStoreMax=`). The client sends it so the server needs no unit
 files. Without it only the `<unit>#sockets` (1024) and `<unit>#stdio` (3) keys
 are accepted.
+
+Each request has its own thread, since closing a descriptor can wait for as long
+as the service that stored it likes. When 16 requests for one key are waiting,
+further ones for that key get `ERR fd store busy`, except a `DEL` of the whole
+key and a `PUT` that carries its fd. So a client sends a `PUT` without the fd
+first, and with it only after the answer `ERR no fd`.

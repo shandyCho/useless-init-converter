@@ -7,6 +7,9 @@
 //!     "#stdio" keys are accepted, with their fixed limits.
 //!   GET\0<key>                -> "FD\0<name>" +fd ... then "END"
 //!   DEL\0<key>[\0<name>]      -> "OK"
+//!   Any of them -> "ERR fd store busy" when too many requests for the key
+//!   are waiting (REQUESTS_MAX), but not a PUT that carries its fd (a client
+//!   asks without it first: "ERR no fd" means go on) nor a DEL of the key.
 
 use std::collections::HashMap;
 use std::io::IoSlice;
@@ -112,23 +115,24 @@ pub const SOCKETS_MAX: usize = 1024;
 /// fds (POLLHUP/POLLERR): journald stores one per stdout stream and never
 /// removes it, so the key would grow until the store runs out of fds.
 /// Held sockets and stdio ("#" keys) stay: a stdin pipe may be at EOF
-/// before its service takes it.
-fn prune_hung_up(key: &str, list: &mut Vec<(String, OwnedFd)>) {
+/// before its service takes it. They move to `gone`, for the caller to
+/// close once the key is unlocked.
+fn prune_hung_up(key: &str, list: &mut Vec<(String, OwnedFd)>, gone: &mut Vec<(String, OwnedFd)>) {
     if key.contains('#') {
         return;
     }
-    list.retain(|(_, fd)| {
+    gone.extend(list.extract_if(.., |(_, fd)| {
         let mut p = [PollFd::new(fd, PollFlags::empty())];
         let now = Timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
         let ready = matches!(poll(&mut p, Some(&now)), Ok(n) if n > 0);
-        !(ready
+        ready
             && p[0]
                 .revents()
-                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL))
-    });
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+    }));
 }
 
 /// Both fds refer to the same open file description (systemd's same_fd():
@@ -220,19 +224,39 @@ fn peer_uid(fd: BorrowedFd<'_>) -> Option<u32> {
     (r == 0).then_some(cred.uid)
 }
 
-/// The serving side.
+/// How many requests for one key may be under way. One takes microseconds,
+/// unless a descriptor of the key makes it wait.
+const REQUESTS_MAX: usize = 16;
+
+/// The descriptors of one key.
+type Held = Arc<Mutex<Vec<(String, OwnedFd)>>>;
+
+#[derive(Default)]
+struct Inner {
+    held: HashMap<String, Held>,
+    /// One token per key, with a clone for each request under way.
+    busy: HashMap<String, Arc<()>>,
+}
+
+/// The serving side. A service chooses what it stores, and with it how long
+/// close() and poll() take: a FUSE file's wait for its server, which may be
+/// the service's own and never answer; a socket's close() for SO_LINGER. So
+/// each request has a thread, `inner` is never locked over a call that can
+/// wait, a descriptor is closed with its key unlocked, and a key whose
+/// requests pile up gets no more threads: a service holds up only itself.
+/// Keep in step with crates/uinitconverter-base/src/fdstore.rs (no shared code).
 #[derive(Clone, Default)]
 pub struct Store {
-    inner: Arc<Mutex<HashMap<String, Vec<(String, OwnedFd)>>>>,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl Store {
-    /// Serve requests in a dedicated thread. `limit(key)` returns the maximum
+    /// Serve requests, each in its own thread. `limit(key)` returns the maximum
     /// number of fds for a key (FileDescriptorStoreMax=); 0 rejects.
     pub fn serve(
         &self,
         path: &Path,
-        limit: impl Fn(&str) -> usize + Send + 'static,
+        limit: impl Fn(&str) -> usize + Send + Sync + 'static,
     ) -> Result<(), String> {
         let p = path.display().to_string();
         if path.as_os_str().len() >= 100 {
@@ -257,6 +281,7 @@ impl Store {
         let me = rustix::process::geteuid().as_raw();
         let own = own_label();
         let store = self.clone();
+        let limit = Arc::new(limit);
         std::thread::spawn(move || loop {
             let Ok(conn) = net::accept_with(&lfd, net::SocketFlags::CLOEXEC) else {
                 // EMFILE and the like stay until something is freed: don't spin.
@@ -270,8 +295,8 @@ impl Store {
             if !same_domain(conn.as_raw_fd(), own.as_deref()) {
                 continue;
             }
-            // One thread serves everyone: a client that connects and then
-            // neither sends nor reads must not stop the store.
+            // A client that connects and then neither sends nor reads must not
+            // keep its thread.
             for kind in [sockopt::Timeout::Recv, sockopt::Timeout::Send] {
                 let _ = sockopt::set_socket_timeout(
                     &conn,
@@ -279,34 +304,88 @@ impl Store {
                     Some(std::time::Duration::from_secs(2)),
                 );
             }
-            store.handle(&conn, &limit);
+            // Received by the thread: a descriptor never becomes this
+            // thread's to close, also when there is no thread to be had (as
+            // with EMFILE above, wait for one).
+            let conn = Arc::new(conn);
+            loop {
+                let (store, conn, limit) = (store.clone(), conn.clone(), limit.clone());
+                let serve = move || store.handle(&conn, &*limit);
+                if std::thread::Builder::new().spawn(serve).is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
         });
         Ok(())
     }
 
     fn handle(&self, conn: &OwnedFd, limit: &dyn Fn(&str) -> usize) {
-        let Ok((data, mut fds, _)) = recv(conn.as_raw_fd()) else {
+        let Ok((data, fds, _)) = recv(conn.as_raw_fd()) else {
             return;
         };
         let parts: Vec<String> = data
             .split(|&b| b == 0)
             .map(|p| String::from_utf8_lossy(p).into_owned())
             .collect();
-        let reply = |m: &[u8]| {
-            let _ = send(conn, m, None);
+        let busy = self.enter(&parts, !fds.is_empty());
+        let answer = if busy.is_some() {
+            self.answer(conn, &parts, fds, limit)
+        } else {
+            b"ERR fd store busy"
         };
+        // Before the answer: the client's next request doesn't count this one.
+        drop(busy);
+        let _ = send(conn, answer, None);
+    }
+
+    /// The token that counts a request for its key until it is dropped; None
+    /// to turn the request away, as REQUESTS_MAX are under way. Never one
+    /// with a descriptor, which would have to be closed all the same: a client
+    /// sends that only after a request without it got through. Nor a stop's
+    /// DEL of the whole key: it takes the descriptors out for good, and a
+    /// busy key gets no new ones.
+    fn enter(&self, parts: &[String], has_fd: bool) -> Option<Arc<()>> {
+        let key = parts.get(1).cloned().unwrap_or_default();
+        let whole_key = parts[0] == "DEL" && parts.len() == 2;
+        let mut inner = self.inner.lock().unwrap();
+        inner.busy.retain(|_, t| Arc::strong_count(t) > 1);
+        let token = inner.busy.entry(key).or_default();
+        // One of the count is the map's own.
+        (has_fd || whole_key || Arc::strong_count(token) <= REQUESTS_MAX).then(|| token.clone())
+    }
+
+    fn held(&self, key: &str) -> Option<Held> {
+        self.inner.lock().unwrap().held.get(key).cloned()
+    }
+
+    /// Do what a request asks and return the last message of the answer. All
+    /// that it closes is closed on return: after a stop's DEL the unit's
+    /// sockets can be bound again. `gone` is declared before `list`, so it is
+    /// dropped (closed) after the key is unlocked.
+    fn answer(
+        &self,
+        conn: &OwnedFd,
+        parts: &[String],
+        mut fds: Vec<OwnedFd>,
+        limit: &dyn Fn(&str) -> usize,
+    ) -> &'static [u8] {
         match parts.first().map(String::as_str) {
             Some("PUT") if parts.len() == 3 || parts.len() == 4 => {
                 let Some(fd) = fds.pop() else {
-                    return reply(b"ERR no fd");
+                    return b"ERR no fd";
                 };
                 let max = match parts.get(3).and_then(|m| m.parse().ok()) {
                     Some(m) => m,
                     None => limit(&parts[1]),
                 };
-                let mut map = self.inner.lock().unwrap();
-                let list = map.entry(parts[1].clone()).or_default();
-                prune_hung_up(&parts[1], list);
+                let held = {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.held.entry(parts[1].clone()).or_default().clone()
+                };
+                let mut gone = Vec::new();
+                let mut list = held.lock().unwrap();
+                prune_hung_up(&parts[1], &mut list, &mut gone);
                 // As systemd's service_add_fd_store(): the same open file
                 // passed again is stored once. Not for "#stdio": one socket can
                 // be both stdin and stdout (sd-bus unixexec: systemd-run --pipe),
@@ -315,40 +394,39 @@ impl Store {
                 if !parts[1].ends_with("#stdio")
                     && list.iter().any(|(_, f)| same_file(f.as_fd(), fd.as_fd()))
                 {
-                    return reply(b"OK");
+                    return b"OK";
                 }
                 if list.len() >= max {
-                    return reply(b"ERR fd store full");
+                    return b"ERR fd store full";
                 }
                 list.push((parts[2].clone(), fd));
-                reply(b"OK");
+                b"OK"
             }
             Some("GET") if parts.len() == 2 => {
-                let mut map = self.inner.lock().unwrap();
-                if let Some(v) = map.get_mut(&parts[1]) {
-                    prune_hung_up(&parts[1], v);
+                if let Some(held) = self.held(&parts[1]) {
+                    let mut gone = Vec::new();
+                    let mut list = held.lock().unwrap();
+                    prune_hung_up(&parts[1], &mut list, &mut gone);
+                    for (n, fd) in list.iter() {
+                        let _ = send(conn, format!("FD\0{n}").as_bytes(), Some(fd.as_fd()));
+                    }
                 }
-                // The lock stays held: this thread is the only one that takes it.
-                for (n, fd) in map.get(&parts[1]).into_iter().flatten() {
-                    let _ = send(conn, format!("FD\0{n}").as_bytes(), Some(fd.as_fd()));
-                }
-                reply(b"END");
+                b"END"
             }
             Some("DEL") if parts.len() >= 2 => {
-                let mut map = self.inner.lock().unwrap();
-                match parts.get(2) {
-                    Some(n) => {
-                        if let Some(v) = map.get_mut(&parts[1]) {
-                            v.retain(|(name, _)| name != n);
-                        }
-                    }
-                    None => {
-                        map.remove(&parts[1]);
-                    }
+                let name = parts.get(2);
+                let held = match name {
+                    Some(_) => self.held(&parts[1]),
+                    None => self.inner.lock().unwrap().held.remove(&parts[1]),
+                };
+                if let Some(held) = held {
+                    let mut gone = Vec::new();
+                    let mut list = held.lock().unwrap();
+                    gone.extend(list.extract_if(.., |(n, _)| name.is_none_or(|name| n == name)));
                 }
-                reply(b"OK");
+                b"OK"
             }
-            _ => reply(b"ERR bad request"),
+            _ => b"ERR bad request",
         }
     }
 }
