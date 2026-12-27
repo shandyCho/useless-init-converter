@@ -1,7 +1,7 @@
 #!/bin/bash
 # Unprivileged check of tests/memtest.sh: install (on a systemd and on an
 # s6 boot), the boot service's snapshot and report, run, uninstall, with a
-# fake systemctl, uinitconverter and restorecon that only record their
+# fake systemctl, initconvert and restorecon that only record their
 # arguments; then the report's verdict on made-up snapshots. Nothing on the
 # system is installed or changed.
 #
@@ -30,7 +30,7 @@ ok() { echo "PASS $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-for c in systemctl uinitconverter restorecon; do
+for c in systemctl initconvert restorecon; do
     printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$c" "$W" >"$W/bin/$c"
     chmod +x "$W/bin/$c"
 done
