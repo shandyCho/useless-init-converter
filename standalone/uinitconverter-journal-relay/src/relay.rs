@@ -8,8 +8,9 @@
 //! stderr to the stream socket and falls back to /dev/null without it.
 //!
 //! - `socket` (SOCK_DGRAM): the native protocol, `KEY=VALUE\n` fields or
-//!   `KEY\n<le64 size><data>\n` for binary ones, or an empty datagram with a
-//!   memfd holding the fields (for large entries).
+//!   `KEY\n<le64 size><data>\n` for binary ones. An entry too large for a
+//!   datagram comes as an empty one with a memfd holding the fields: received
+//!   only where the kernel can't refuse file descriptors (refuse_fds()).
 //! - `stdout` (SOCK_STREAM): a header of seven lines (identifier, unit,
 //!   priority, level prefix, forward to syslog, kmsg, console), then one
 //!   log line per line, optionally with a `<N>` priority prefix.
@@ -41,6 +42,9 @@ const MEMFD_MAX: u64 = 1024 * 1024;
 /// the stack of each one's thread (a BufReader and two line buffers).
 const STREAMS_MAX: usize = 4096;
 const STREAM_STACK: usize = 128 * 1024;
+
+/// SO_PASSRIGHTS of asm-generic/socket.h (Linux 6.16), not in libc yet.
+const SO_PASSRIGHTS: libc::c_int = 83;
 
 const LOG_USER: u8 = 1 << 3;
 const LOG_INFO: u8 = 6;
@@ -264,6 +268,26 @@ fn unlink_socket(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Turn `option` (SO_PASSRIGHTS) off: the kernel then refuses a message with
+/// file descriptors in its sender's sendmsg() (EPERM), and none gets here.
+fn refuse_fds(sock: &UnixDatagram, option: libc::c_int) -> std::io::Result<()> {
+    let off: libc::c_int = 0;
+    let r = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            option,
+            &off as *const _ as *const libc::c_void,
+            std::mem::size_of_val(&off) as libc::socklen_t,
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 impl Relay {
     pub fn new(dir: &Path, syslog: &Path) -> Result<Relay, String> {
         let out = UnixDatagram::unbound().map_err(|e| e.to_string())?;
@@ -283,13 +307,32 @@ impl Relay {
     /// Bind both sockets (mode 0666, like journald's), then serve them in
     /// threads.
     pub fn start(self) -> Result<(), String> {
+        self.start_with(SO_PASSRIGHTS)
+    }
+
+    /// start(), with the socket option that refuses file descriptors (the
+    /// tests give one that no kernel has).
+    fn start_with(self, passrights: libc::c_int) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let sock_path = self.dir.join("socket");
         let stdout_path = self.dir.join("stdout");
         unlink_socket(&sock_path)?;
         unlink_socket(&stdout_path)?;
-        let dgram =
-            UnixDatagram::bind(&sock_path).map_err(|e| format!("{}: {e}", sock_path.display()))?;
+        let dgram = UnixDatagram::unbound().map_err(|e| e.to_string())?;
+        // Before the bind: nobody can have sent anything yet. An error is
+        // ENOPROTOOPT before Linux 6.16. Any other one is treated the same:
+        // without the relay no message at all would arrive, and programs that
+        // need its sockets wouldn't start.
+        if let Err(e) = refuse_fds(&dgram, passrights) {
+            eprintln!(
+                "initconvert-journal-relay: the kernel can't refuse file descriptors \
+                 (SO_PASSRIGHTS, Linux 6.16): {e}; a local user can block {}",
+                sock_path.display()
+            );
+        }
+        rustix::net::SocketAddrUnix::new(&sock_path)
+            .and_then(|a| rustix::net::bind(&dgram, &a))
+            .map_err(|e| format!("{}: {e}", sock_path.display()))?;
         let listener = UnixListener::bind(&stdout_path)
             .map_err(|e| format!("{}: {e}", stdout_path.display()))?;
         for p in [&sock_path, &stdout_path] {
@@ -414,7 +457,7 @@ pub fn serve_forever(dir: &Path, syslog: &Path, ready_fd: Option<RawFd>) -> i32 
 /// it with writev(), so the shared file offset is at its end. Regular files
 /// only, as journald: reading a pipe whose writer stays open would block
 /// this socket's only thread, and every sender once the socket's queue is
-/// full (the socket is world-writable).
+/// full (the socket is world-writable). None arrives after refuse_fds().
 fn read_from_start(mut f: std::fs::File) -> Vec<u8> {
     if !f
         .metadata()
@@ -433,12 +476,12 @@ fn read_from_start(mut f: std::fs::File) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// The whole path: a client's datagram and stream reach syslog, with the
-    /// sender's pid from the credentials (SO_PASSCRED set on the socket).
-    #[test]
-    fn relays_to_syslog_with_the_senders_pid() {
-        let dir =
-            std::env::temp_dir().join(format!("uinitconverter-relay-e2e-{}", std::process::id()));
+    /// A running relay's directory, and the syslog socket it forwards to.
+    fn started(name: &str, passrights: libc::c_int) -> (PathBuf, UnixDatagram) {
+        let dir = std::env::temp_dir().join(format!(
+            "uinitconverter-relay-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("log");
@@ -446,7 +489,16 @@ mod tests {
         syslog
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
-        Relay::new(&dir, &log).unwrap().start().unwrap();
+        let relay = Relay::new(&dir, &log).unwrap();
+        relay.start_with(passrights).unwrap();
+        (dir, syslog)
+    }
+
+    /// The whole path: a client's datagram and stream reach syslog, with the
+    /// sender's pid from the credentials (SO_PASSCRED set on the socket).
+    #[test]
+    fn relays_to_syslog_with_the_senders_pid() {
+        let (dir, syslog) = started("e2e", SO_PASSRIGHTS);
         let me = std::process::id();
         let mut buf = [0u8; 256];
 
@@ -466,6 +518,81 @@ mod tests {
         assert_eq!(
             String::from_utf8_lossy(&buf[..n]),
             format!("<14>t2[{me}]: line")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A memfd holding `data`, its offset at the end, as after the sender's
+    /// writev().
+    fn memfd(data: &[u8]) -> std::fs::File {
+        use std::io::Write;
+        use std::os::fd::FromRawFd;
+        let fd = unsafe { libc::memfd_create(c"entry".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0);
+        let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
+        f.write_all(data).unwrap();
+        f
+    }
+
+    /// As sd_journal_sendv() sends an entry too big for a datagram.
+    fn send_memfd(dir: &Path, data: &[u8]) -> rustix::io::Result<usize> {
+        use rustix::net::*;
+        use std::os::fd::AsFd;
+        let f = memfd(data);
+        let fds = [f.as_fd()];
+        let mut space = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        sendmsg_addr(
+            UnixDatagram::unbound().unwrap(),
+            &SocketAddrUnix::new(dir.join("socket")).unwrap(),
+            &[],
+            &mut control,
+            SendFlags::empty(),
+        )
+    }
+
+    #[test]
+    fn a_sender_of_fds_gets_an_error() {
+        let refused = refuse_fds(&UnixDatagram::unbound().unwrap(), SO_PASSRIGHTS);
+        if refused.is_err_and(|e| e.raw_os_error() == Some(libc::ENOPROTOOPT)) {
+            eprintln!("skipped: this kernel has no SO_PASSRIGHTS");
+            return;
+        }
+        let (dir, syslog) = started("refused", SO_PASSRIGHTS);
+        assert_eq!(
+            send_memfd(&dir, b"SYSLOG_IDENTIFIER=t\nMESSAGE=big\n"),
+            Err(rustix::io::Errno::PERM)
+        );
+        // What's sent without one still arrives, a long message cut.
+        let c = UnixDatagram::unbound().unwrap();
+        let long = "m".repeat(100 * 1024);
+        for msg in ["next", &long] {
+            let entry = format!("SYSLOG_IDENTIFIER=t\nMESSAGE={msg}\n");
+            c.send_to(entry.as_bytes(), dir.join("socket")).unwrap();
+            let mut buf = vec![0; 2 * MSG_MAX];
+            let n = syslog.recv(&mut buf).unwrap();
+            let cut = &msg[..msg.len().min(MSG_MAX)];
+            let want = format!("<14>t[{}]: {cut}", std::process::id());
+            assert!(buf[..n] == *want.as_bytes(), "{n} bytes");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A kernel before Linux 6.16 answers as this one does for an option it
+    /// doesn't have: the relay starts, and takes an entry in a memfd.
+    #[test]
+    fn without_the_option_a_memfd_is_read() {
+        let unknown = 0x7fff;
+        let e = refuse_fds(&UnixDatagram::unbound().unwrap(), unknown).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(libc::ENOPROTOOPT));
+        let (dir, syslog) = started("fallback", unknown);
+        send_memfd(&dir, b"SYSLOG_IDENTIFIER=t\nMESSAGE=big\n").unwrap();
+        let mut buf = [0u8; 256];
+        let n = syslog.recv(&mut buf).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&buf[..n]),
+            format!("<14>t[{}]: big", std::process::id())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -512,28 +639,10 @@ mod tests {
 
     #[test]
     fn memfd_from_start() {
-        use std::io::Write;
-        let mut f = tempfile_in_tmp();
-        f.write_all(b"MESSAGE=big\n").unwrap();
-        // The offset is at the end now, as after the sender's writev().
-        assert_eq!(read_from_start(f), b"MESSAGE=big\n");
+        assert_eq!(read_from_start(memfd(b"MESSAGE=big\n")), b"MESSAGE=big\n");
         // Not a regular file: ignored at once, not read until EOF.
         let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
         assert!(read_from_start(std::fs::File::from(std::os::fd::OwnedFd::from(a))).is_empty());
-    }
-
-    fn tempfile_in_tmp() -> std::fs::File {
-        let p =
-            std::env::temp_dir().join(format!("uinitconverter-relay-memfd-{}", std::process::id()));
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&p)
-            .unwrap();
-        let _ = std::fs::remove_file(&p);
-        f
     }
 
     #[test]

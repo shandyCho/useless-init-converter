@@ -50,3 +50,17 @@ must be installed (`initconvert init --journal=no` checks).
 Only MESSAGE, PRIORITY, SYSLOG_FACILITY, SYSLOG_IDENTIFIER and SYSLOG_PID are
 forwarded; other fields are dropped. Messages are dropped too when syslog is
 not up or does not keep up, so that clients never block.
+
+The kernel refuses file descriptors sent to the native socket (`SO_PASSRIGHTS`,
+Linux 6.16 and newer): the sender gets an error (`EPERM`). So the relay doesn't
+receive an entry too large for one datagram, which journald's clients send in a
+memfd; they drop that entry and go on. The limit is the sender's send buffer:
+about 200 KB by default, more with libsystemd, which raises it. The relay reads
+the first 256 KB of a datagram: a larger entry that was sent as one can be lost
+too, without an error for the sender. A forwarded message is cut to 16 KB in any
+case.
+
+On an older kernel the relay logs that the kernel can't refuse them, and receives
+such entries. There any local user can stop the native socket, and with it the
+logs of every program that uses it, by sending a file descriptor that blocks when
+it is read or closed (a file on their own FUSE mount, for example).
