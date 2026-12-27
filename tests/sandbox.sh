@@ -246,6 +246,21 @@ Type=oneshot
 ExecStart=/bin/sh -c 'echo \$\${MEMORY_PRESSURE_WATCH-unset} > $R/psi-auto.out'
 EOF
 
+# StandardOutput= through a symlink: followed in a directory that only this
+# user can write, not in one that others can (as a service's user in its own).
+mkdir -m 755 "$W/stdio"
+mkdir -m 777 "$W/stdio/svc"
+ln -s svc/real "$W/stdio/link"
+ln -s ../target "$W/stdio/svc/planted"
+for f in link svc/planted; do
+    cat > "$U/stdio-${f#*/}.service" <<EOF
+[Service]
+Type=oneshot
+StandardOutput=append:$W/stdio/$f
+ExecStart=/bin/echo written
+EOF
+done
+
 # SystemCallFilter=: a deny list, fwupd's allow list (fwupd checks that
 # mlock fails) and a '+' command, which is not filtered.
 cat > "$U/scf-deny.service" <<EOF

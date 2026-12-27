@@ -1,5 +1,9 @@
 //! StandardInput=/StandardOutput=/StandardError=: the journal stream, files and ttys.
 
+use std::os::fd::IntoRawFd;
+
+use uinitconverter_base::owndir;
+
 use super::*;
 
 impl Runner {
@@ -121,13 +125,10 @@ impl Runner {
         };
 
         let open = |path: &str, flags: i32| -> Result<i32, String> {
-            let c = cstr(path);
-            let fd = unsafe { libc::open(c.as_ptr(), flags | libc::O_CLOEXEC, 0o644) };
-            if fd < 0 {
-                Err(format!("open {path}: {}", errno()))
-            } else {
-                Ok(fd)
-            }
+            // As root, and the path may lead through the user's directories.
+            owndir::open_file(Path::new(path), flags)
+                .map(IntoRawFd::into_raw_fd)
+                .map_err(|e| format!("open {path}: {e}"))
         };
         let place = |fd: i32, target: i32| unsafe {
             if fd != target {

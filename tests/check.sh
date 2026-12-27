@@ -188,6 +188,15 @@ expect_eq "off: MEMORY_PRESSURE_WATCH=/dev/null" "$(cat "$R/psi-off.out" 2>/dev/
 expect_state psi-auto.service inactive/dead
 expect_eq "auto without a cgroup: unset" "$(cat "$R/psi-auto.out" 2>/dev/null)" "unset"
 
+section "StandardOutput= through a symlink"
+call StartUnit ss stdio-link.service replace
+call StartUnit ss stdio-planted.service replace
+expect_state stdio-link.service inactive/dead
+expect_eq "followed in the user's own directory" "$(cat "$W/stdio/svc/real" 2>/dev/null)" "written"
+expect_state stdio-planted.service failed/failed
+[ -e "$W/stdio/target" ] && bad "a planted symlink was followed" || ok "a planted symlink isn't followed"
+call ResetFailedUnit s stdio-planted.service
+
 section "SystemCallFilter="
 call StartUnit ss scf-deny.service replace
 call StartUnit ss scf-allow.service replace

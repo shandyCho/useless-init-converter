@@ -1,24 +1,64 @@
-//! Directories that root makes below a path a service's user may own
-//! (StateDirectory=passim passim/data: the first is the user's, the second
-//! is made inside it). Opened one component at a time, so a symlink the
-//! user put there doesn't lead root elsewhere.
+//! Directories that root makes, and files that root opens, below a path a
+//! service's user may own (StateDirectory=passim passim/data: the first is
+//! the user's, the second is made inside it; StandardOutput=append: into the
+//! service's LogsDirectory=). Opened one component at a time, so a symlink
+//! the user put there doesn't lead root elsewhere.
 
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 
-use rustix::fs::{fstat, mkdirat, open, openat, Mode, OFlags};
+use rustix::fs::{
+    fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType, Mode,
+    OFlags, ResolveFlags, StatxFlags,
+};
 use rustix::io::Errno;
 
 const DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC);
 
+/// A place to look names up from; a symlink is opened itself.
+const WALK: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+
+/// statfs(2)'s flag of a mount with the option nosymfollow.
+const ST_NOSYMFOLLOW: u64 = 0x2000;
+
+/// Root or this process's user.
+fn our_uid(uid: u32) -> bool {
+    uid == 0 || uid == rustix::process::geteuid().as_raw()
+}
+
 /// Only root or this process's user can change what `dir` contains.
 fn ours(dir: impl AsFd) -> bool {
-    fstat(dir).is_ok_and(|st| {
-        (st.st_uid == 0 || st.st_uid == rustix::process::geteuid().as_raw())
-            && st.st_mode & 0o022 == 0
-    })
+    fstat(dir).is_ok_and(|st| our_uid(st.st_uid) && st.st_mode & 0o022 == 0)
+}
+
+/// `dir` is on a FUSE filesystem that a user mounted (fusermount): its daemon
+/// is that user's and reports any owner and mode it likes.
+fn users_fuse(dir: impl AsFd) -> bool {
+    if fstatfs(&dir).is_ok_and(|fs| fs.f_type != libc::FUSE_SUPER_MAGIC) {
+        return false;
+    }
+    let mounts = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    !statx(dir, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)
+        .is_ok_and(|st| mounted_by_root(&String::from_utf8_lossy(&mounts), st.stx_mnt_id))
+}
+
+/// Whether `mountinfo` has the mount `id`, without a user_id= (the user who
+/// mounted a FUSE filesystem) other than root's. virtiofs shows none.
+fn mounted_by_root(mountinfo: &str, id: u64) -> bool {
+    let id = id.to_string();
+    mountinfo
+        .lines()
+        .find(|l| l.split(' ').next() == Some(&id))
+        .and_then(|l| l.rsplit(' ').next())
+        .is_some_and(|options| {
+            options
+                .split(',')
+                .all(|o| !o.starts_with("user_id=") || o == "user_id=0")
+        })
 }
 
 /// Make `rel` below `base` (0755) and open it. A symlink is followed where
@@ -57,11 +97,87 @@ pub fn make(base: &Path, rel: &Path) -> Result<OwnedFd, String> {
     Ok(dir)
 }
 
+/// open(2) with `flags` (not O_NOFOLLOW; a new file is 0644), but a symlink
+/// is followed only where only root or this process's user could have put it:
+/// its directory is theirs, and so is the symlink. A directory that was a
+/// user's can have become root's (LogsDirectory= of a unit with User=root)
+/// with the user's symlinks still in it. The kernel opens the path, with
+/// every symlink in it replaced by its target here and told to follow no
+/// other, so all the rest (a "/" at the end, "..", the errors) is as open(2)
+/// has it.
+pub fn open_file(path: &Path, flags: i32) -> io::Result<OwnedFd> {
+    let flags = OFlags::from_bits_retain(flags as u32) | OFlags::CLOEXEC;
+    let mode = Mode::from_raw_mode(if flags.contains(OFlags::CREATE) {
+        0o644
+    } else {
+        0
+    });
+    // What is left of the path, from `dir`.
+    let mut rest = path.as_os_str().as_bytes().to_vec();
+    let root = || open("/", WALK, Mode::empty());
+    let mut dir = if rest.starts_with(b"/") {
+        root()?
+    } else {
+        open(".", WALK, Mode::empty())?
+    };
+    // At most 40 symlinks, as the kernel.
+    for _ in 0..=40 {
+        match openat2(&dir, &rest[..], flags, mode, ResolveFlags::NO_SYMLINKS) {
+            Err(Errno::LOOP) => {}
+            r => return Ok(r?),
+        }
+        // The first symlink: `name` in `dir`, with `after` behind it.
+        let (name, link, owner, after) = loop {
+            // None left: the path has changed since the open.
+            let start = rest.iter().position(|&b| b != b'/').ok_or(Errno::LOOP)?;
+            let len = rest[start..].iter().position(|&b| b == b'/');
+            let end = len.map_or(rest.len(), |n| start + n);
+            let (name, after) = (rest[start..end].to_vec(), rest[end..].to_vec());
+            let next = openat(&dir, &name[..], WALK, Mode::empty())?;
+            let st = fstat(&next)?;
+            if FileType::from_raw_mode(st.st_mode) == FileType::Symlink {
+                break (name, next, st.st_uid, after);
+            }
+            (dir, rest) = (next, after);
+        };
+        if !ours(&dir) || !our_uid(owner) || users_fuse(&dir) {
+            return Err(io::Error::other(format!(
+                "{} is a symlink that isn't root's, or in a directory that isn't",
+                String::from_utf8_lossy(&name)
+            )));
+        }
+        // An error is a FUSE daemon's (root's) without statfs.
+        let fs = fstatfs(&dir);
+        if fs.is_ok_and(|fs| fs.f_type == libc::PROC_SUPER_MAGIC) {
+            // /dev/stdout ends at /proc/self/fd/1, whose target (a pipe) has
+            // no path: the kernel has to follow it.
+            if after.is_empty() {
+                return Ok(openat(&dir, &name[..], flags, mode)?);
+            }
+            let to = OFlags::PATH | OFlags::CLOEXEC;
+            dir = openat(&dir, &name[..], to, Mode::empty())?;
+            rest = b".".to_vec();
+        } else if fs.is_ok_and(|fs| fs.f_flags as u64 & ST_NOSYMFOLLOW != 0) {
+            return Err(Errno::LOOP.into());
+        } else {
+            rest = readlinkat(&link, c"", Vec::new())?.into_bytes();
+            if rest.starts_with(b"/") {
+                dir = root()?;
+            }
+        }
+        rest.extend(after);
+    }
+    Err(Errno::LOOP.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
     use std::fs;
-    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::fs::{lchown, symlink, MetadataExt, PermissionsExt};
+    use std::path::PathBuf;
 
     #[test]
     fn follows_only_symlinks_in_our_own_directories() {
@@ -90,5 +206,185 @@ mod tests {
 
         assert!(make(&base, Path::new("../target")).is_err());
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    const FLAGS: [i32; 4] = [
+        libc::O_RDONLY,
+        libc::O_WRONLY | libc::O_CREAT,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+    ];
+
+    /// `NAME`/{file, dir/inner}, all of them only ours to change.
+    fn tree(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("uinitconverter-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dir")).unwrap();
+        for p in [&d, &d.join("dir")] {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(d.join("file"), "file\n").unwrap();
+        fs::write(d.join("dir/inner"), "inner\n").unwrap();
+        d
+    }
+
+    #[test]
+    fn opens_as_open2_in_our_own_directories() {
+        let d = tree("open-file");
+        for (link, target) in [
+            ("lfile", "file"),
+            ("labs", d.join("file").to_str().unwrap()),
+            ("lslash", "file/"),
+            ("ldir", "dir"),
+            ("lup", "dir/../file"),
+            ("ltwo", "ldir/../lfile"),
+            ("lmissing", "missing"),
+            ("loop", "loop"),
+            ("dir/up", "../file"),
+        ] {
+            symlink(target, d.join(link)).unwrap();
+        }
+        // Chains of 40 and of 41 symlinks.
+        symlink("file", d.join("n1")).unwrap();
+        for i in 2..=41 {
+            symlink(format!("n{}", i - 1), d.join(format!("n{i}"))).unwrap();
+        }
+        let mut paths: Vec<String> = [
+            "file file/ file/. file/x missing missing/ missing/x dir dir/ dir//inner",
+            "dir/../file dir/new lfile lfile/ lfile/. labs labs/ lslash lup ltwo",
+            "ldir ldir/ ldir/. ldir/inner ldir/inner/ ldir/up ldir/up/ ldir/../lfile",
+            "ldir/new ldir/new/ lmissing lmissing/ loop loop/x n40 n41",
+        ]
+        .iter()
+        .flat_map(|line| line.split(' '))
+        .map(|p| format!("{}/{p}", d.display()))
+        .collect();
+        // As /dev/stdout: a pipe, and a directory, by their descriptors.
+        let (r, w) = io::pipe().unwrap();
+        let dir = fs::File::open(d.join("dir")).unwrap();
+        for (fd, ends) in [
+            (r.as_raw_fd(), &["", "/", "/x"][..]),
+            (w.as_raw_fd(), &["", "/", "/x"]),
+            (dir.as_raw_fd(), &["", "/", "/.", "/inner", "/up", "/new"]),
+        ] {
+            paths.extend(ends.iter().map(|end| format!("/dev/fd/{fd}{end}")));
+        }
+        paths.push("/dev/null".into());
+        paths.push(String::new());
+
+        // What was opened or the error, and what that did to the files.
+        let outcome = |fd: io::Result<OwnedFd>| {
+            let opened = fd
+                .map(|fd| {
+                    let fl = |cmd| unsafe { libc::fcntl(fd.as_raw_fd(), cmd) };
+                    let to = fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+                    let mode = fstat(&fd).unwrap().st_mode;
+                    (to.unwrap(), mode, fl(libc::F_GETFL), fl(libc::F_GETFD))
+                })
+                .map_err(|e| e.raw_os_error());
+            let files = ["file", "dir/inner", "missing", "dir/new"]
+                .map(|p| fs::read_to_string(d.join(p)).ok());
+            for new in ["missing", "dir/new"] {
+                let _ = fs::remove_file(d.join(new));
+            }
+            fs::write(d.join("file"), "file\n").unwrap();
+            fs::write(d.join("dir/inner"), "inner\n").unwrap();
+            (opened, files)
+        };
+        let mut opened = 0;
+        for path in &paths {
+            for flags in FLAGS {
+                let c = CString::new(path.as_str()).unwrap();
+                let fd = unsafe { libc::open(c.as_ptr(), flags | libc::O_CLOEXEC, 0o644) };
+                let expected = outcome(if fd < 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                });
+                opened += usize::from(expected.0.is_ok());
+                let got = outcome(open_file(Path::new(path), flags));
+                assert_eq!(got, expected, "{path} {flags:#o}");
+            }
+        }
+        assert!(opened > 50, "{opened}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn opens_no_file_through_a_symlink_of_someone_elses() {
+        let d = tree("open-file-planted");
+        // Others can write it (as one of another user's).
+        fs::create_dir(d.join("svc")).unwrap();
+        fs::set_permissions(d.join("svc"), fs::Permissions::from_mode(0o777)).unwrap();
+        for (link, target) in [
+            ("svc/log", "../file"),
+            ("svc/abs", d.join("file").to_str().unwrap()),
+            ("svc/new", "../new"),
+            ("svc/dir", "../dir"),
+            ("svc/self", "real"),
+            ("ours", "svc/log"),
+            ("moved", "svc"),
+        ] {
+            symlink(target, d.join(link)).unwrap();
+        }
+        for flags in FLAGS {
+            for p in "svc/log svc/log/ svc/abs svc/new svc/dir svc/dir/ svc/dir/inner svc/dir/new \
+                      svc/dir/../file svc/self ours moved/log dir/../svc/log"
+                .split(' ')
+            {
+                assert!(open_file(&d.join(p), flags).is_err(), "{p} {flags:#o}");
+            }
+        }
+        let read = |p: &str| fs::read_to_string(d.join(p)).ok();
+        assert_eq!(read("file").unwrap(), "file\n");
+        assert_eq!(read("dir/inner").unwrap(), "inner\n");
+        for new in ["new", "dir/new", "svc/real"] {
+            assert_eq!(read(new), None);
+        }
+
+        // The service's log file itself, also by our own symlink to its
+        // directory.
+        for p in ["svc/real", "moved/real"] {
+            let fd = open_file(&d.join(p), FLAGS[2]).unwrap();
+            io::Write::write_all(&mut fs::File::from(fd), b"x").unwrap();
+        }
+        assert_eq!(read("svc/real").unwrap(), "xx");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Needs root: unshare --map-root-user --map-auto cargo test what_a_user_left
+    #[test]
+    fn opens_no_file_through_what_a_user_left_in_a_directory() {
+        let d = tree("open-file-left");
+        fs::create_dir(d.join("sub")).unwrap();
+        symlink("../file", d.join("sub/ours")).unwrap();
+        symlink("file", d.join("planted")).unwrap();
+        symlink("file", d.join("ours")).unwrap();
+        if lchown(d.join("planted"), Some(1), Some(1)).is_ok() {
+            lchown(d.join("sub"), Some(1), Some(1)).unwrap();
+            for flags in FLAGS {
+                assert!(open_file(&d.join("planted"), flags).is_err());
+                assert!(open_file(&d.join("sub/ours"), flags).is_err());
+            }
+            assert_eq!(fs::read_to_string(d.join("file")).unwrap(), "file\n");
+            assert!(open_file(&d.join("ours"), FLAGS[2]).is_ok());
+        } else {
+            eprintln!("not root, skipping");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn knows_who_mounted_a_fuse_filesystem() {
+        let info = "\
+            30 1 0:26 / / rw,relatime shared:1 - virtiofs root rw\n\
+            31 30 0:27 / /srv rw shared:2 master:3 - fuse.mergerfs a:b rw,user_id=0,group_id=0,allow_other\n\
+            310 30 0:28 / /var/log/foo rw - fuse.x user_id=0\\040- rw,user_id=981,group_id=981,allow_other\n";
+        assert!(mounted_by_root(info, 30));
+        assert!(mounted_by_root(info, 31));
+        assert!(!mounted_by_root(info, 310));
+        // Not there: unknown.
+        assert!(!mounted_by_root(info, 3));
+        assert!(!mounted_by_root("", 30));
     }
 }
