@@ -1,20 +1,58 @@
 //! Processes: a cgroup's, a process's children, command line and cgroup.
 
 use super::*;
+use std::ffi::OsString;
+
+/// Walk a cgroup and those below it: `before` gets each one before the ones
+/// in it, `after` gets it after them.
+///
+/// The user of a delegated cgroup chooses how deep the tree below it is, so
+/// each directory is read to its end and closed before the next one: no
+/// recursion, and never more than one descriptor. There is no limit on depth
+/// or number (only PATH_MAX ends a branch): callers signal the processes they
+/// find and wait until there are none, so a limit would be a place to hide.
+pub fn walk_cgroup(top: &Path, mut before: impl FnMut(&Path), mut after: impl FnMut(&Path)) {
+    let mut dir = top.to_path_buf();
+    before(&dir);
+    // What is left to visit in each cgroup from `top` down to `dir`. Names,
+    // not paths: a deep cgroup's path is long, and it can have many children.
+    let mut todo = vec![child_cgroups(&dir)];
+    while let Some(names) = todo.last_mut() {
+        if let Some(name) = names.pop() {
+            dir.push(name);
+            before(&dir);
+            todo.push(child_cgroups(&dir));
+        } else {
+            after(&dir);
+            dir.pop();
+            todo.pop();
+        }
+    }
+}
+
+/// The names of the cgroups directly in a cgroup, the last one first.
+fn child_cgroups(dir: &Path) -> Vec<OsString> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<OsString> = rd
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .map(|e| e.file_name())
+        .collect();
+    names.reverse();
+    names
+}
 
 /// Return the PIDs listed in a cgroup (recursively).
 pub fn cgroup_pids(cgroup_dir: &Path) -> Vec<u32> {
     let mut out = Vec::new();
-    if let Ok(s) = fs::read_to_string(cgroup_dir.join("cgroup.procs")) {
-        out.extend(s.lines().filter_map(|l| l.trim().parse::<u32>().ok()));
-    }
-    if let Ok(rd) = fs::read_dir(cgroup_dir) {
-        for e in rd.flatten() {
-            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                out.extend(cgroup_pids(&e.path()));
-            }
+    let read = |dir: &Path| {
+        if let Ok(s) = fs::read_to_string(dir.join("cgroup.procs")) {
+            out.extend(s.lines().filter_map(|l| l.trim().parse::<u32>().ok()));
         }
-    }
+    };
+    walk_cgroup(cgroup_dir, read, |_| {});
     out
 }
 

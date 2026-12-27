@@ -52,7 +52,7 @@ impl Daemon {
             "TasksCurrent".into(),
             Value::from(if exists {
                 cgroup::read_u64(&dir, "pids.current")
-                    .unwrap_or(util::cgroup_pids(&dir).len() as u64)
+                    .unwrap_or_else(|| util::cgroup_pids(&dir).len() as u64)
             } else {
                 u64::MAX
             }),

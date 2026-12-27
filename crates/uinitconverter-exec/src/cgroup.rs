@@ -276,15 +276,12 @@ pub fn kill_all(dir: &Path, sig: i32, except: u32) -> usize {
     n
 }
 
+/// Remove a cgroup and those below it, the deepest first.
 pub fn remove(dir: &Path) {
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.flatten() {
-            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                remove(&e.path());
-            }
-        }
-    }
-    let _ = fs::remove_dir(dir);
+    let rmdir = |d: &Path| {
+        let _ = fs::remove_dir(d);
+    };
+    crate::util::walk_cgroup(dir, |_| {}, rmdir);
 }
 
 pub fn read_u64(dir: &Path, file: &str) -> Option<u64> {
@@ -311,6 +308,58 @@ mod tests {
             slice_path("system-getty.slice"),
             PathBuf::from("system.slice/system-getty.slice")
         );
+    }
+
+    /// A tree with more levels than the daemon may open files, and with
+    /// siblings above, beside and below the deep part.
+    #[test]
+    fn deep_tree() {
+        const LEVELS: u32 = 1100;
+        // The daemon's soft limit, also where the tests run with a higher one.
+        let mut files = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `files` is a valid rlimit in both calls.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut files), 0);
+            files.rlim_cur = files.rlim_max.min(1024);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &files), 0);
+        }
+        let root = std::env::temp_dir().join(format!("uinitconverter-deep-{}", std::process::id()));
+        let mut procs = Vec::new();
+        let mut cgroup = |dir: &Path, pid: u32| {
+            fs::create_dir(dir).unwrap();
+            procs.push(dir.join("cgroup.procs"));
+            fs::write(dir.join("cgroup.procs"), format!("{pid}\n")).unwrap();
+        };
+        cgroup(&root, 1);
+        cgroup(&root.join("a"), 2001);
+        cgroup(&root.join("a/d"), 2002);
+        cgroup(&root.join("z"), 2003);
+        let mut dir = root.clone();
+        for pid in 2..=LEVELS {
+            dir.push("d");
+            cgroup(&dir, pid);
+        }
+        cgroup(&dir.join("a"), 2004);
+        cgroup(&dir.join("a/d"), 2005);
+        cgroup(&dir.join("z"), 2006);
+
+        let (deep, mut rest): (Vec<u32>, Vec<u32>) = crate::util::cgroup_pids(&root)
+            .into_iter()
+            .partition(|p| *p <= LEVELS);
+        // Parents before their children, whatever the siblings' order.
+        assert_eq!(deep, (1..=LEVELS).collect::<Vec<u32>>());
+        rest.sort_unstable();
+        assert_eq!(rest, [2001, 2002, 2003, 2004, 2005, 2006]);
+
+        // Unlike a cgroup's, these files keep their directory from going.
+        for f in &procs {
+            fs::remove_file(f).unwrap();
+        }
+        remove(&root);
+        assert!(!root.exists());
     }
 
     #[test]
