@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use tokio::io::unix::AsyncFd;
 use tokio::io::Interest;
 use uinitconverter_base::inotify::{Events, Inotify, WatchFlags};
+use uinitconverter_base::owndir;
 
 use crate::config::Config;
 
@@ -164,9 +165,17 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             .get("Path", "DirectoryMode")
             .and_then(|m| u32::from_str_radix(&m, 8).ok())
             .unwrap_or(0o755);
-        for (_, p) in &specs {
-            if !p.contains(['*', '?', '[']) && fs::create_dir_all(p).is_ok() {
-                let _ = rustix::fs::chmod(p.as_str(), rustix::fs::Mode::from_raw_mode(mode));
+        let mut dirs: Vec<&Path> = specs
+            .iter()
+            .filter(|(_, p)| !p.contains(['*', '?', '[']))
+            .map(|(_, p)| Path::new(p))
+            .collect();
+        // A directory before one in it, which would make it without the mode.
+        dirs.sort();
+        for d in dirs {
+            // As root, and the path may lead through a service user's directory.
+            if let Err(e) = owndir::make_new(d, rustix::fs::Mode::from_raw_mode(mode)) {
+                eprintln!("uinitconverter[{name}]: making {}: {e}", d.display());
             }
         }
     }

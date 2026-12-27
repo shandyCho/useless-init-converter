@@ -1220,12 +1220,21 @@ cat > "$U/chg.service" <<EOF
 Type=oneshot
 ExecStart=/bin/sh -c 'echo changed >> $R/chg.out'
 EOF
+# MakeDirectory= in a directory that others can write (as a service's user in
+# its own), also through a symlink there.
+mkdir -m 777 "$R/mkdir"
+mkdir -m 700 "$R/mkdir-target"
+ln -s ../mkdir-target "$R/mkdir/planted"
 cat > "$U/chg.path" <<EOF
 [Unit]
 Description=Edge-triggered path unit
 [Path]
 PathChanged=$R/chgdir
+PathChanged=$R/mkdir/new/dir
+PathChanged=$R/mkdir/planted
+PathChanged=$R/mkdir/planted/sub
 MakeDirectory=yes
+DirectoryMode=0770
 [Install]
 WantedBy=multi-user.target
 EOF

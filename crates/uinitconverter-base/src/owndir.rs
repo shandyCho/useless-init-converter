@@ -4,14 +4,15 @@
 //! service's LogsDirectory=). Opened one component at a time, so a symlink
 //! the user put there doesn't lead root elsewhere.
 
+use std::ffi::OsStr;
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
-    fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType, Mode,
-    OFlags, ResolveFlags, StatxFlags,
+    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType,
+    Mode, OFlags, ResolveFlags, StatxFlags,
 };
 use rustix::io::Errno;
 
@@ -21,6 +22,10 @@ const DIR: OFlags = OFlags::RDONLY
 
 /// A place to look names up from; a symlink is opened itself.
 const WALK: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+
+/// What make_new() makes a directory with, before its own mode: the sticky
+/// bit and no permissions, which no other directory has. No umask changes it.
+const NEW: Mode = Mode::SVTX;
 
 /// statfs(2)'s flag of a mount with the option nosymfollow.
 const ST_NOSYMFOLLOW: u64 = 0x2000;
@@ -95,6 +100,62 @@ pub fn make(base: &Path, rel: &Path) -> Result<OwnedFd, String> {
         dir = next.map_err(|e| fail(&path, e))?;
     }
     Ok(dir)
+}
+
+/// Make the directory `path` with `mode`, whatever the umask, and what is
+/// missing above it as mkdir -p does. What is there already stays as it is,
+/// also behind a symlink, and nothing is made below a symlink that
+/// open_file() doesn't follow. The result is the directory (O_PATH, for its
+/// label) if it was made here.
+pub fn make_new(path: &Path, mode: Mode) -> io::Result<Option<OwnedFd>> {
+    let path = Path::new(".").join(path);
+    // The path without each a/.. whose a is missing too (so not a symlink).
+    let mut end = PathBuf::new();
+    for c in path.components() {
+        if c == Component::ParentDir && !end.exists() {
+            end.pop();
+        } else {
+            end.push(c);
+        }
+    }
+    let new = make_missing(&end, Some(mode))?;
+    make_missing(&path, None)?;
+    Ok(new)
+}
+
+/// make_new() of a path without such a `..`; without a mode, `path` is made
+/// as what is above it.
+fn make_missing(path: &Path, mode: Option<Mode>) -> io::Result<Option<OwnedFd>> {
+    let (false, Some(parent)) = (path.exists(), path.parent()) else {
+        return Ok(None);
+    };
+    make_missing(parent, None)?;
+    let Some(name) = path.file_name() else {
+        return Ok(None); // `..`, there by now
+    };
+    let dir = open_file(parent, libc::O_PATH | libc::O_DIRECTORY)?;
+    match mkdirat(&dir, name, mode.map_or(Mode::from(0o777), |_| NEW)) {
+        // Someone else has just made it.
+        Err(Errno::EXIST) if path.exists() => return Ok(None),
+        r => r?,
+    }
+    mode.map(|m| set_mode_of_new(&dir, name, m)).transpose()
+}
+
+/// Give `name` in `dir`, just made as NEW, its `mode`. The owner of `dir` may
+/// have put something else there meanwhile: that stays as it is.
+fn set_mode_of_new(dir: &OwnedFd, name: &OsStr, mode: Mode) -> io::Result<OwnedFd> {
+    let new = openat(dir, name, WALK, Mode::empty())?;
+    let is = fstat(&new)?.st_mode;
+    // mkdir takes the setgid bit from `dir`.
+    if FileType::from_raw_mode(is) != FileType::Directory || Mode::from(is) - Mode::SGID != NEW {
+        return Err(io::Error::other(
+            "not as mkdir was asked to make it, so its mode stays",
+        ));
+    }
+    // An O_PATH descriptor takes no fchmod(); its /proc link does.
+    chmod(format!("/proc/self/fd/{}", new.as_raw_fd()), mode)?;
+    Ok(new)
 }
 
 /// open(2) with `flags` (not O_NOFOLLOW; a new file is 0644), but a symlink
@@ -177,7 +238,6 @@ mod tests {
     use std::fs;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::fs::{lchown, symlink, MetadataExt, PermissionsExt};
-    use std::path::PathBuf;
 
     #[test]
     fn follows_only_symlinks_in_our_own_directories() {
@@ -349,6 +409,100 @@ mod tests {
             io::Write::write_all(&mut fs::File::from(fd), b"x").unwrap();
         }
         assert_eq!(read("svc/real").unwrap(), "xx");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn mode(p: &Path) -> u32 {
+        fs::symlink_metadata(p).unwrap().mode() & 0o7777
+    }
+
+    fn set_mode(p: &Path, mode: u32) {
+        fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_new_directory_gets_its_mode() {
+        let d = tree("make-new");
+        // What mkdir -p gives the directories above.
+        fs::create_dir(d.join("above")).unwrap();
+        let above = mode(&d.join("above"));
+        for parent in [0o755, 0o777, 0o2777] {
+            set_mode(&d.join("dir"), parent);
+            for m in [0o700, 0o755, 0o777, 0o1777, 0o2770] {
+                // The path, the directory it is in the end, another new one.
+                for (path, end, other) in [
+                    ("a", "a", None),
+                    ("a/b/c/", "a/b/c", Some("a/b")),
+                    ("a/b/../c", "a/c", Some("a/b")),
+                    ("a/b/..", "a", Some("a/b")),
+                    ("a/b/c/../..", "a", Some("a/b/c")),
+                    ("a/../a", "a", None),
+                    ("a/b/../../../dir/a/./c", "a/c", Some("a/b")),
+                ] {
+                    let p = d.join("dir").join(path);
+                    let new = make_new(&p, Mode::from(m)).unwrap().unwrap();
+                    assert_eq!(fstat(&new).unwrap().st_ino, fs::metadata(&p).unwrap().ino());
+                    assert_eq!(mode(&d.join("dir").join(end)), m, "{path} in {parent:o}");
+                    if let Some(o) = other {
+                        assert_eq!(mode(&d.join("dir").join(o)) & 0o777, above, "{path}: {o}");
+                    }
+                    fs::remove_dir_all(d.join("dir/a")).unwrap();
+                }
+            }
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What is there already doesn't change, nor what others' symlinks lead to.
+    #[test]
+    fn make_new_changes_only_what_it_makes() {
+        let d = tree("make-new-planted");
+        let svc = d.join("svc");
+        fs::create_dir_all(svc.join("old")).unwrap();
+        for (p, m) in [("dir", 0o700), ("svc/old", 0o2700), ("file", 0o600)] {
+            set_mode(&d.join(p), m);
+        }
+        for (link, target) in [
+            ("queue", "../dir"),
+            ("shadow", "../file"),
+            ("new", "../dir/new"),
+        ] {
+            symlink(target, svc.join(link)).unwrap();
+        }
+        let make = |p: &str| make_new(&d.join(p), Mode::from(0o2777));
+        // As the admin's directory, then as the service's user's.
+        for parent in [0o755, 0o777] {
+            set_mode(&svc, parent);
+            for p in ["svc/old", "svc/queue", "svc/shadow", "file", "svc/old/.."] {
+                assert!(make(p).unwrap().is_none(), "{p}");
+            }
+            for p in ["svc/new", "svc/new/x", "file/x"] {
+                assert!(make(p).is_err(), "{p}");
+            }
+            // Only the last of these isn't there, and it isn't the path's end.
+            assert!(make("svc/old/x/..").unwrap().is_none());
+            fs::remove_dir(svc.join("old/x")).unwrap();
+            assert_eq!(mode(&svc), parent);
+        }
+        for p in ["svc/queue/x", "svc/queue/x/y", "svc/queue/../x"] {
+            assert!(make(p).is_err(), "{p}");
+        }
+
+        // Not what was put in the new one's place either.
+        let dir = open(&svc, WALK, Mode::empty()).unwrap();
+        for name in ["old", "queue", "shadow"] {
+            assert!(set_mode_of_new(&dir, OsStr::new(name), Mode::from(0o777)).is_err());
+        }
+        assert_eq!(mode(&svc.join("old")), 0o2700);
+        assert_eq!(mode(&d.join("dir")), 0o700);
+        assert_eq!(mode(&d.join("file")), 0o600);
+        assert_eq!(fs::read_dir(d.join("dir")).unwrap().count(), 1);
+        assert!(!d.join("x").exists());
+
+        // The admin's symlink is followed.
+        set_mode(&svc, 0o755);
+        make_new(&svc.join("queue/x"), Mode::from(0o750)).unwrap();
+        assert_eq!(mode(&d.join("dir/x")), 0o750);
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -568,6 +568,8 @@ touch "$R/chgdir/file1"
 sleep 3
 [ -s "$R/chg.out" ] && ok "PathChanged= started the unit" || bad "PathChanged= did nothing"
 expect_eq "path Triggers" "$(prop chg.path Unit Triggers)" "1 chg.service"
+expect_eq "MakeDirectory= with DirectoryMode=" "$(stat -c %a "$R/chgdir" "$R/mkdir/new/dir" | tr '\n' ' ')" "770 770 "
+expect_eq "nothing changes behind a planted symlink" "$(stat -c %a "$R/mkdir-target")$(ls "$R/mkdir-target")" "700"
 
 section "systemd-run"
 SR=""
