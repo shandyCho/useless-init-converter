@@ -14495,3 +14495,40 @@ As in part 292.
 ### Next steps
 
 1. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-27, part 294: a second security review, and 18 fixes
+
+A scan of the whole repository at f0c5bdd (380 files), then a fix for each of its high and medium findings, each reviewed by two independent reviewers; only what passed both is in main. The report, the notes to every finding and the fixes that did not pass are local, in the git-ignored `CLAUDE-SECURITY-20261225-172824/`; the details follow after the next release, as in part 293. Not pushed.
+
+**Commits**, one per fix, on top of f0c5bdd:
+
+- 5e242c3 mkinitramfs: a new private work directory for each build
+- d711dfa transient units' modes in octal; 9a76e10, 3e10acb private directories for memtest-check.sh and all.sh
+- 5d15e44 fd stores: a thread per request, a lock and a limit of 16 requests per key, 5 s client limits (protocol conformance tests on both sides)
+- 9647eff specifiers expanded after a line is split into words; d6039bd `!!`
+- 70a9783 a socket's directory through owndir; 9832e23 `BindToDevice=`
+- 5302a8f AttachProcessesToUnit's work limited; bc5c339 the cgroup walk without recursion
+- e86d79f chdir to the new root right after chroot(), `WorkingDirectory=` as the user
+- dc3d2fd `PrivateTmp=` on the host's /tmp and /var/tmp; cad96d0 linkwatch; b76c682 build directories
+- 118a606 `NotifyAccess=`; 2e68869 gnome-vm.sh fetch; 152c194 initconvertd's fd store requests with a limit
+- 229c670 tests/check.sh: `slow-stop`'s stop needs `s6-rc -b`, or it fails when the lock is taken; b0d30be memtest-check.sh's stand-in was still named `uinitconverter`, so the check called the real `initconvert reload --no-update`
+
+**Decisions**
+- **`notify_sender_ok` no longer goes by the uid (the owner, 2026-12-27).** It replaces the rule of the fourth review's fixes ("Not changed: notify_sender_ok's uid rule"): only the current main process may send, unless the unit has `NotifyAccess=all`.
+- **`BindToDevice=`:** no Fedora unit here sets it. It is in because the setting was ignored without a word, so a socket meant for one interface listened on all; its caller is an administrator's own socket unit. For the owner to confirm: the other way is to refuse such a unit.
+- **`PrivateTmp=` and SELinux:** init_t may delete only the `systemd_private_tmp_type` files and a few others, so what most services leave in /tmp stays until the next boot. The stock systemd boot left the same directories in the same test, and systemd-tmpfiles removes them at boot. The policy module is not widened for it.
+- 152c194 and 9832e23 differ from what the reviewers saw: both were adapted by hand to 5d15e44 and to each other (an owed removal is sent first and waited for; the held sockets' check follows the start's deadline). Tested, not reviewed.
+- The fd store's removals that found no room are in `RUN_DIR/fdstore-drop`; see "Contracts between the tools".
+
+**Tests** (this tree without the last two commits): unit and the four standalone projects 0 failed; sandbox 513/0, `SANDBOX_JOURNAL=no` 527/0, `SANDBOX_FDSTORE=no` 501/0. With them: memtest-check.sh 24/0, sandbox 513/0. VM, RPMs of the same tree (0.5.2-1.20261227163104.g61585f1 and the standalone ones), SELinux enforcing, 0 failed: `default` 92, `stuck` 125, `rollback` 110, `update` 124, `upgrade` from 0.5.1 63, `old-config` 42, vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7. By hand in the VM: linkwatch-check.sh as root, all ok; `PrivateTmp=` directories root-only, not on /run, gone after a reboot. tests/confine-vm.sh as real root 119/0. Not run: this build on the real machine.
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 291's core RPMs and 0.5.2's standalone ones, so none of this part. The changes since 0.5.2 are under `Unreleased` in the changelog pair.
+
+### Next steps
+
+1. Owner: push; decide on `BindToDevice=` (above).
+2. This build on the real machine, then the next release (core, fdstore and linkwatch).
+3. The findings still open: the local report's notes.
+4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).

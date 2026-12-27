@@ -20,6 +20,32 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   unit came up all the same. The stop now ends the start, as with systemd; the
   rest of the boot goes on, without the units that require the stopped one.
 
+### Security
+- **Fixes from a second security review** (the core, the standalone tools, the
+  build and test scripts). Details follow after the next release.
+- What changes with them:
+  - **`NotifyAccess=` is followed.** Only a service's main process may send its
+    status messages, unless the unit sets `NotifyAccess=all`.
+  - **`PrivateTmp=` directories are on the host's `/tmp` and `/var/tmp`**, as with
+    systemd, and no longer on `/run`. Under SELinux some files stay there until
+    the next boot, as on the systemd boot.
+  - **`BindToDevice=` works.** It was ignored. The start waits for a missing
+    interface (up to 90 s) and then fails; before, the socket listened on every
+    interface. The report now lists the `[Socket]` settings that are not used.
+  - **`!!` in `Exec*=`** runs the command as the unit's `User=`.
+  - **`WorkingDirectory=`** is entered with the rights of the service's user.
+  - **Specifiers** (`%i`, ...) are expanded after a line is split into words: one
+    that expands to nothing gives an empty argument unless it is part of a word.
+  - **A socket's directory** is not made through another user's symlink.
+  - **`busctl`/D-Bus:** `AttachProcessesToUnit` with a very long list needs admin
+    rights.
+  - **The fd store** answers each request by itself, and each wait for it ends
+    after 5 s at most. The standalone one keeps running its old program until the
+    next reboot.
+  - **Package builds** refuse directories that others can write, such as those
+    below `/tmp`. `tests/all.sh` and `tests/memtest-check.sh` delete their
+    directory at the end unless you name one.
+
 ## 0.5.2 (2026-12-26)
 
 Changes since 0.5.1: security fixes, a shutdown that no longer waits, starts and
