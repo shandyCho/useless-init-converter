@@ -13,6 +13,9 @@ pub const DEFAULT_CONFIG: &str = "/etc/uinitconverter/uinitconverter.conf";
 /// prepares the directory for a later JOURNAL=no falls back to this.
 pub const DEFAULT_LOG_DIR: &str = "/var/log/uinitconverter";
 
+/// LOG_USER's default, which dist/sysusers.conf creates.
+pub const DEFAULT_LOG_USER: &str = "uinitconverter-log";
+
 /// RUN_DIR's default.
 pub const DEFAULT_RUN_DIR: &str = "/run/uinitconverter";
 
@@ -80,6 +83,8 @@ pub struct Config {
     pub log_dir: Option<PathBuf>,
     /// LOG_DIR as it is set, also with JOURNAL=yes.
     pub log_dir_set: Option<PathBuf>,
+    /// The user the s6-log processes run as (None: ours). See logger_user().
+    pub log_user: Option<String>,
     /// Unit name globs that are never translated.
     pub exclude: Vec<String>,
     /// Globs that are translated even if they match EXCLUDE.
@@ -177,6 +182,7 @@ pub const KEYS: &[&str] = &[
     "LIVE_DIR",
     "RUN_DIR",
     "LOG_DIR",
+    "LOG_USER",
     "EXCLUDE",
     "USER_MANAGER",
     "USER_EXCLUDE",
@@ -320,6 +326,7 @@ impl Config {
             run_dir: PathBuf::from(DEFAULT_RUN_DIR),
             log_dir: Some(PathBuf::from(DEFAULT_LOG_DIR)),
             log_dir_set: None,
+            log_user: Some(DEFAULT_LOG_USER.into()),
             exclude: [
                 "systemd-*",
                 "initrd-*",
@@ -442,6 +449,7 @@ impl Config {
                 "LIVE_DIR" => cfg.live_dir = PathBuf::from(&v),
                 "RUN_DIR" => cfg.run_dir = PathBuf::from(&v),
                 "LOG_DIR" => cfg.log_dir = opt(&v),
+                "LOG_USER" => cfg.log_user = (!v.is_empty() && v != "root").then_some(v),
                 "EXCLUDE" => cfg.exclude = v.split_whitespace().map(String::from).collect(),
                 // Removed with the s6 user manager: user@ runs systemd --user.
                 "USER_MANAGER" | "USER_EXCLUDE" | "USER_FALLBACK_ON" => {}
@@ -511,6 +519,18 @@ impl Config {
             ));
         }
         Ok(cfg.finish())
+    }
+
+    /// LOG_USER, if there is such a user. A logger that can't start holds up
+    /// its service, so without the user it runs as root, as before.
+    pub fn logger_user(&self) -> Option<&str> {
+        let name = self.log_user.as_deref()?;
+        // s6-setuidgid takes a name only; lookup_user() takes a number too.
+        if crate::util::lookup_user(name).is_none_or(|u| u.name != name) {
+            eprintln!("uinitconverter: LOG_USER={name}: no such user, the loggers run as root");
+            return None;
+        }
+        Some(name)
     }
 
     fn finish(mut self) -> Config {
@@ -677,6 +697,28 @@ mod tests {
         assert!(Config::load(Some(&f))
             .unwrap_err()
             .contains("SYSLOG=metalog"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_user_must_exist() {
+        let dir = std::env::temp_dir().join(format!("uinitconverter-lu-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("c.conf");
+        let load = |text: &str| {
+            std::fs::write(&f, text).unwrap();
+            Config::load(Some(&f)).unwrap()
+        };
+        assert_eq!(load("").log_user.as_deref(), Some(DEFAULT_LOG_USER));
+        assert_eq!(load("LOG_USER=nobody\n").logger_user(), Some("nobody"));
+        for none in [
+            "LOG_USER=\n",
+            "LOG_USER=root\n",
+            "LOG_USER=no-such-user\n",
+            "LOG_USER=65534\n",
+        ] {
+            assert_eq!(load(none).logger_user(), None, "{none}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

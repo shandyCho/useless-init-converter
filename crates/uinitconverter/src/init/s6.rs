@@ -39,11 +39,17 @@ pub(super) fn setup_s6_linux_init(ctx: &Ctx) {
     // it s6-linux-init's umount fails (credential mounts under it) and a
     // second tmpfs hides the udev database, /run/log/journal, utab, utmp.
     #[rustfmt::skip]
-    ctx.run(&[
+    let mut argv = vec![
         "s6-linux-init-maker", "-n", "-c", S6LI_BASE, "-f", &skel,
         "-p", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
-        "-1", "-t", "2", "-D", "default", "-G", "/usr/sbin/agetty tty9 linux", &current,
-    ]);
+        "-1", "-t", "2", "-D", "default", "-G", "/usr/sbin/agetty tty9 linux",
+    ];
+    // The catch-all logger's user.
+    if let Some(user) = ctx.cfg.logger_user() {
+        argv.extend(["-u", user]);
+    }
+    argv.push(&current);
+    ctx.run(&argv);
     if exists(S6LI_BASE) {
         let dest = format!("{}{S6LI_BASE}", ctx.backup);
         ctx.run(&["mkdir", "-p", &format!("{}/etc/s6-linux-init", ctx.backup)]);

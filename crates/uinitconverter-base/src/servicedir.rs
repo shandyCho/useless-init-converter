@@ -80,13 +80,29 @@ fn ms(usec: u64) -> u64 {
 /// A logger's run script: s6-log into LOG_DIR/ID (`notify`: readiness on fd
 /// 3, s6-rc's loggers). A missing LOG_DIR is made closed to other users
 /// (s6-log's files are readable by all), as `initconvert init` makes it.
-pub fn logger_run(log_dir: &Path, id: &str, notify: bool) -> String {
+///
+/// `user` (Config::logger_user): s6-log runs as that user, who owns ID's
+/// directory, also one that an older version's logger filled as root. The user
+/// can't enter LOG_DIR, so s6-log starts in the directory and logs to `.`.
+pub fn logger_run(log_dir: &Path, user: Option<&str>, id: &str, notify: bool) -> String {
     let logdir = util::el_quote(&log_dir.join(id).display().to_string());
     let top = util::el_quote(&log_dir.display().to_string());
     let s6log = util::el_quote(&tools::path("s6-log"));
     let d3 = if notify { " -d3" } else { "" };
+    let (switch, target) = match user {
+        Some(user) => {
+            let user = util::el_quote(user);
+            let setuidgid = util::el_quote(&tools::path("s6-setuidgid"));
+            // `execline cd`: the cd in PATH is bash's, which runs no program.
+            let switch = format!(
+                "if {{ chown -hR {user} {logdir} }}\nexecline cd {logdir}\n{setuidgid} {user}\n"
+            );
+            (switch, ".")
+        }
+        None => (String::new(), logdir.as_str()),
+    };
     format!(
-        "{}if {{ mkdir -p -m 0750 {top} }}\nif {{ mkdir -p {logdir} }}\n{s6log}{d3} n10 s1000000 T {logdir}\n",
+        "{}if {{ mkdir -p -m 0750 {top} }}\nif {{ mkdir -p {logdir} }}\n{switch}{s6log}{d3} n10 s1000000 T {target}\n",
         util::EXECLINE
     )
 }
@@ -201,6 +217,25 @@ pub fn longrun_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_logger_runs_as_its_user() {
+        let run = |user| logger_run(Path::new("/var/log/x"), user, "a b.service", true);
+        assert_eq!(
+            run(None),
+            "#!/usr/bin/execlineb -P\nif { mkdir -p -m 0750 /var/log/x }\n\
+             if { mkdir -p \"/var/log/x/a b.service\" }\n\
+             s6-log -d3 n10 s1000000 T \"/var/log/x/a b.service\"\n"
+        );
+        assert_eq!(
+            run(Some("log")),
+            "#!/usr/bin/execlineb -P\nif { mkdir -p -m 0750 /var/log/x }\n\
+             if { mkdir -p \"/var/log/x/a b.service\" }\n\
+             if { chown -hR log \"/var/log/x/a b.service\" }\n\
+             execline cd \"/var/log/x/a b.service\"\ns6-setuidgid log\n\
+             s6-log -d3 n10 s1000000 T .\n"
+        );
+    }
 
     /// The generated scripts are execline; only a `$` in a word of a script
     /// that passes its arguments on makes it a shell script.

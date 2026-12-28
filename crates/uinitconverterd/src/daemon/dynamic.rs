@@ -160,7 +160,7 @@ impl Daemon {
             fs::create_dir_all(&ldir).map_err(e)?;
             write(
                 ldir.join("run"),
-                &crate::servicedir::logger_run(log_dir, id, false),
+                &crate::servicedir::logger_run(log_dir, self.cfg.logger_user(), id, false),
                 true,
             )
             .map_err(e)?;

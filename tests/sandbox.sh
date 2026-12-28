@@ -107,6 +107,7 @@ REPO_DIR=$W/repo
 LIVE_DIR=$R/live
 RUN_DIR=$R/run
 LOG_DIR=$W/logs
+LOG_USER=
 BOOTED_FLAG=
 PRIVATE_SOCKET=$R/private
 BUS_ADDRESS=unix:path=$R/bus

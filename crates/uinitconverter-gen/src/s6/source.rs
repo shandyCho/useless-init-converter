@@ -13,6 +13,7 @@ fn write_file(path: &Path, content: &str, exec: bool) -> std::io::Result<()> {
 pub fn write_source(cfg: &Config, plan: &Plan, dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let ld = Loader::new(cfg);
+    let log_user = cfg.log_dir.as_ref().and_then(|_| cfg.logger_user());
     for p in plan.units.values() {
         let sdir = dir.join(&p.id);
         fs::create_dir_all(&sdir)?;
@@ -78,7 +79,11 @@ pub fn write_source(cfg: &Config, plan: &Plan, dir: &Path) -> std::io::Result<()
                     if plan.boot.contains(log) {
                         fs::write(ldir.join("flag-recommended"), "")?;
                     }
-                    write_file(&ldir.join("run"), &logger_run(log_dir, &p.id, true), true)?;
+                    write_file(
+                        &ldir.join("run"),
+                        &logger_run(log_dir, log_user, &p.id, true),
+                        true,
+                    )?;
                 }
             }
         }

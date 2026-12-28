@@ -106,6 +106,7 @@ install -d %{buildroot}%{_datadir}/uinitconverter/s6-linux-init
 cp -a dist/s6-linux-init/skel %{buildroot}%{_datadir}/uinitconverter/s6-linux-init/skel
 install -Dm0644 dist/rsyslog.conf %{buildroot}%{_datadir}/uinitconverter/rsyslog.conf
 install -Dm0644 dist/syslog-ng.conf %{buildroot}%{_datadir}/uinitconverter/syslog-ng.conf
+install -Dm0644 dist/sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconverter.conf
 install -Dm0644 dist/s6.conf %{buildroot}%{_datadir}/uinitconverter/s6.conf
 cp -a dist/initramfs/root %{buildroot}%{_datadir}/uinitconverter/initramfs
 # PID 1 before s6-linux-init: initconvert by argv0 (rule 6).
@@ -183,6 +184,7 @@ fi
 %{_libexecdir}/uinitconverter/mkinitramfs
 %{_sbindir}/init-selinux
 %{_datadir}/uinitconverter/
+%{_prefix}/lib/sysusers.d/uinitconverter.conf
 %dir %{_sysconfdir}/uinitconverter
 %config(noreplace) %{_sysconfdir}/uinitconverter/uinitconverter.conf
 %config(noreplace) %{_sysconfdir}/uinitconverter/s6/
