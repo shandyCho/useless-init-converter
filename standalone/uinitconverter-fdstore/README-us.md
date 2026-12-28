@@ -35,13 +35,16 @@ directory that only you and root can write to, parent directories included (not 
 ## Run
 
 ```sh
-initconvert-fdstore [--socket PATH] [--ready-fd N]
+initconvert-fdstore [--socket PATH] [--ready-fd N] [--user NAME]
 ```
 
 - `--socket PATH`: where to listen (default `/run/uinitconverter/fdstore`).
 - `--ready-fd N`: write a newline to fd N once listening (s6 readiness).
+- `--user NAME`: when it is started as root, the user it runs as once the socket is bound
+  (`root`: stay root). The default is `uinitconverter-fdstore`, which the RPM creates
+  (`sysusers.conf`); if that user doesn't exist, the store says so and stays root.
 
-Only root and the user running the server may use it, and under SELinux only
+Only root may use it (and, when it isn't started as root, the user running it), and under SELinux only
 peers in the server's own domain (with uinitconverter: `init_t`, the domain of
 initconvertd and the runner, its only clients; many confined root daemons may
 connect to `init_t`'s sockets). With uinitconverter, the

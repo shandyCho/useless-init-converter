@@ -33,13 +33,16 @@ RPM: `./build-rpm.sh [OUTDIR]`가 `uinitconverter-fdstore.spec`을 `~/rpmbuild-u
 ## 실행
 
 ```sh
-initconvert-fdstore [--socket PATH] [--ready-fd N]
+initconvert-fdstore [--socket PATH] [--ready-fd N] [--user NAME]
 ```
 
 - `--socket PATH`: 수신 대기할 소켓(기본값 `/run/uinitconverter/fdstore`).
 - `--ready-fd N`: 소켓을 연 뒤 fd N에 줄바꿈을 씁니다(s6의 준비 완료 알림).
+- `--user NAME`: root로 시작했을 때, 소켓을 바인드한 뒤 실행할 사용자(`root`이면 그대로 root).
+  기본값은 RPM이 만드는(`sysusers.conf`) `uinitconverter-fdstore`이고, 그 사용자가 없으면 그렇다고
+  알리고 root로 계속 실행합니다.
 
-root와, 서버를 실행한 사용자만 사용할 수 있고, SELinux에서는 서버와 같은 도메인의
+root만(root로 시작하지 않았으면 서버를 실행한 사용자도) 사용할 수 있고, SELinux에서는 서버와 같은 도메인의
 상대만 사용할 수 있습니다(uinitconverter에서는 유일한 클라이언트인 initconvertd와 러너의 도메인
 `init_t`. 제한된 root 데몬 상당수가 `init_t`의 소켓에 연결할 수 있기 때문입니다).
 uinitconverter와 함께 쓸 때는

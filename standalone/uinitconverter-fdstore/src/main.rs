@@ -3,20 +3,26 @@
 //! they survive a restart of the service and of the service manager.
 //!
 //! Standalone: reads no configuration and no unit files. The client says
-//! how many fds a key may hold. Only root and the store's own user may use
-//! it.
+//! how many fds a key may hold. Only root may use it, or, when it isn't
+//! started as root, the user that runs it.
 
 use std::os::fd::RawFd;
 use std::path::PathBuf;
 use std::process::exit;
 
 mod store;
+mod user;
+
+/// Who the store runs as when it is started as root (sysusers.conf).
+const USER: &str = "uinitconverter-fdstore";
 
 const USAGE: &str = "\
-usage: initconvert-fdstore [--socket PATH] [--ready-fd N]
+usage: initconvert-fdstore [--socket PATH] [--ready-fd N] [--user NAME]
 
   --socket PATH   where to listen (default /run/uinitconverter/fdstore)
   --ready-fd N    write a newline to fd N once listening (s6 readiness)
+  --user NAME     started as root: the user to run as once the socket is
+                  bound (default uinitconverter-fdstore, if it exists)
 ";
 
 /// Every stored fd is one of ours: journald's streams alone can be more than
@@ -41,6 +47,7 @@ fn die(msg: &str) -> ! {
 fn main() {
     let mut socket = PathBuf::from("/run/uinitconverter/fdstore");
     let mut ready_fd: Option<RawFd> = None;
+    let mut name = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut val = || {
@@ -49,6 +56,7 @@ fn main() {
         };
         match a.as_str() {
             "--socket" => socket = PathBuf::from(val()),
+            "--user" => name = Some(val()),
             "--ready-fd" => {
                 ready_fd = Some(
                     val()
@@ -64,7 +72,8 @@ fn main() {
         }
     }
     raise_fd_limit();
-    let st = store::Store::default();
+    let user = user::target(name.as_deref(), USER).unwrap_or_else(|e| die(&e));
+    let st = store::Store::run_as(user);
     if let Err(e) = st.serve(&socket, |key| store::key_limit(key).unwrap_or(0)) {
         die(&e);
     }

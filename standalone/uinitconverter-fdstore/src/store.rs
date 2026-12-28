@@ -260,9 +260,18 @@ struct Inner {
 #[derive(Clone, Default)]
 pub struct Store {
     inner: Arc<Mutex<Inner>>,
+    /// Whom to become (uid, gid) once the socket is bound.
+    user: Option<(u32, u32)>,
 }
 
 impl Store {
+    pub fn run_as(user: Option<(u32, u32)>) -> Store {
+        Store {
+            user,
+            ..Store::default()
+        }
+    }
+
     /// Serve requests, each in its own thread. `limit(key)` returns the maximum
     /// number of fds for a key (FileDescriptorStoreMax=); 0 rejects.
     pub fn serve(
@@ -292,6 +301,11 @@ impl Store {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         let me = rustix::process::geteuid().as_raw();
         let own = own_label();
+        // The descriptors that services send are received as that user. `me`
+        // stays root then: no process of that user is a client.
+        if let Some(ids) = self.user {
+            crate::user::become_user(ids).map_err(|e| format!("giving up root: {e}"))?;
+        }
         let store = self.clone();
         let limit = Arc::new(limit);
         std::thread::spawn(move || loop {
@@ -300,7 +314,7 @@ impl Store {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 continue;
             };
-            // Only root (or the daemon's own user, in tests) may use the store.
+            // Only root (or who started the store, in tests) may use it.
             if !matches!(peer_uid(conn.as_fd()), Some(uid) if uid == 0 || uid == me) {
                 continue;
             }
