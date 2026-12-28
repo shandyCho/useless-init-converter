@@ -360,10 +360,7 @@ impl Daemon {
                 .get("Service", "StandardError")
                 .unwrap_or_else(|| "inherit".into())),
         );
-        p.insert(
-            "PrivateTmp".into(),
-            Value::from(unit.get_bool("Service", "PrivateTmp", false)),
-        );
+        p.insert("PrivateTmp".into(), Value::from(unit.private_tmp()));
         p.insert(
             "ProtectSystem".into(),
             s(unit

@@ -67,6 +67,28 @@ impl UnitFile {
         }
     }
 
+    /// What DynamicUser=yes implies in systemd, as assignments of its own at
+    /// the end, so every reader finds it and nothing weaker wins. Fedora's
+    /// wsdd.service and fwupd-refresh.service rely on it. Once all of a unit's
+    /// files are read; a second call adds nothing.
+    pub fn imply_dynamic_user(&mut self) {
+        if self.get_bool("Service", "DynamicUser") != Some(true) {
+            return;
+        }
+        for (key, want) in DYNAMIC_USER {
+            let had = self.get("Service", key).unwrap_or("no");
+            let stricter = match *key {
+                "ProtectHome" => parse_bool(had) != Some(false),
+                "PrivateTmp" => had == "disconnected",
+                _ => false,
+            };
+            if had != *want && !stricter {
+                self.entries
+                    .push(("Service".into(), key.to_string(), want.to_string()));
+            }
+        }
+    }
+
     /// Last assignment of a scalar setting. An empty assignment resets to default.
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
         self.entries
@@ -125,6 +147,15 @@ impl UnitFile {
         out
     }
 }
+
+/// What DynamicUser=yes implies in systemd and the runner applies.
+pub const DYNAMIC_USER: &[(&str, &str)] = &[
+    ("NoNewPrivileges", "yes"),
+    ("PrivateTmp", "yes"),
+    ("ProtectHome", "read-only"),
+    ("ProtectSystem", "strict"),
+    ("RestrictSUIDSGID", "yes"),
+];
 
 /// The name systemd documents for a setting it still accepts by its old one.
 /// Here, so that every reader of a unit knows only one name and the last
@@ -301,6 +332,36 @@ pub fn parse_timeout_usec(v: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// All readers see what DynamicUser=yes implies; a stricter value stays.
+    #[test]
+    fn dynamic_user_implies() {
+        let implied = |text: &str| {
+            let mut u = UnitFile::default();
+            u.parse_str(&format!("[Service]\n{text}"));
+            u.imply_dynamic_user();
+            let n = u.entries.len();
+            u.imply_dynamic_user();
+            assert_eq!(n, u.entries.len());
+            DYNAMIC_USER
+                .iter()
+                .map(|(k, _)| u.get("Service", k).unwrap_or("-").to_string())
+                .collect::<Vec<_>>()
+        };
+        let all = ["yes", "yes", "read-only", "strict", "yes"];
+        assert_eq!(implied("DynamicUser=yes\n"), all);
+        let weaker = "NoNewPrivileges=no\nPrivateTmp=no\nProtectHome=no\n\
+            ProtectSystem=full\nRestrictSUIDSGID=no\n";
+        assert_eq!(implied(&format!("DynamicUser=yes\n{weaker}")), all);
+        for home in ["yes", "true", "tmpfs"] {
+            let own = format!("DynamicUser=1\nProtectHome={home}\nPrivateTmp=disconnected\n");
+            assert_eq!(
+                implied(&own),
+                ["yes", "disconnected", home, "strict", "yes"]
+            );
+        }
+        assert_eq!(implied("DynamicUser=no\n"), ["-"; 5]);
+    }
 
     #[test]
     fn parse_and_reset() {

@@ -184,15 +184,6 @@ pub(super) fn limit(name: &str, v: &Value<'_>) -> Option<bool> {
     (*v != Value::U64(u64::MAX)).then_some(list == 0 && base == name)
 }
 
-/// What DynamicUser=yes implies in systemd and the runner applies.
-const DYNAMIC_USER: &[(&str, &str)] = &[
-    ("NoNewPrivileges", "yes"),
-    ("PrivateTmp", "yes"),
-    ("ProtectHome", "read-only"),
-    ("ProtectSystem", "strict"),
-    ("RestrictSUIDSGID", "yes"),
-];
-
 /// The words the runner knows for these settings; it ignores any other.
 const WORDS: &[(&str, &str)] = &[
     ("DevicePolicy", "auto closed strict"),
@@ -526,19 +517,6 @@ pub fn unit_file(name: &str, props: &[(String, Value<'_>)]) -> Result<String, St
         for l in lines {
             text.push_str(&l);
             text.push('\n');
-        }
-    }
-    // At the end: the last line of a setting counts.
-    let mut file = crate::unit::UnitFile::default();
-    file.parse_str(&text);
-    if file.get_bool("Service", "DynamicUser") == Some(true) {
-        text.push_str("[Service]\n");
-        for (key, want) in DYNAMIC_USER {
-            let had = file.get("Service", key).unwrap_or("no");
-            // ProtectHome=yes and tmpfs are stricter.
-            if had != *want && (*key != "ProtectHome" || parse_bool(had) == Some(false)) {
-                text.push_str(&format!("{key}={want}\n"));
-            }
         }
     }
     Ok(text)
@@ -969,6 +947,8 @@ mod tests {
     fn unit(props: &[(String, Value<'_>)]) -> crate::loader::Unit {
         let mut file = crate::unit::UnitFile::default();
         file.parse_str(&unit_file("a.service", props).unwrap());
+        // As the loader does.
+        file.imply_dynamic_user();
         crate::loader::Unit {
             id: "a.service".into(),
             names: vec!["a.service".into()],
@@ -1014,7 +994,7 @@ mod tests {
             let mut props = vec![dynamic()];
             props.extend(more.iter().map(|(k, v)| prop(k, v.try_clone().unwrap())));
             let u = unit(&props);
-            DYNAMIC_USER
+            crate::unit::DYNAMIC_USER
                 .iter()
                 .map(|(k, _)| u.get("Service", k).unwrap_or_default())
                 .collect::<Vec<_>>()

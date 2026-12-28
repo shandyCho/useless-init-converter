@@ -235,6 +235,7 @@ impl<'a> Loader<'a> {
                 eprintln!("uinitconverter: {}: {e}", d.display());
             }
         }
+        unit.file.imply_dynamic_user();
         unit.load_state = LoadState::Loaded;
         unit
     }
@@ -468,6 +469,13 @@ impl Unit {
 
     pub fn get_bool(&self, section: &str, key: &str, default: bool) -> bool {
         self.file.get_bool(section, key).unwrap_or(default)
+    }
+
+    /// PrivateTmp=: a boolean, or "disconnected", which systemd puts on a tmpfs
+    /// of its own; here it gets the directories of "yes".
+    pub fn private_tmp(&self) -> bool {
+        self.get("Service", "PrivateTmp")
+            .is_some_and(|v| v == "disconnected" || crate::unit::parse_bool(&v) == Some(true))
     }
 
     pub fn description(&self) -> String {

@@ -115,6 +115,46 @@ pub(super) fn bind_rw(path: &str) -> Result<(), String> {
     set_readonly(path, false)
 }
 
+/// Which of the host's mounts are read-only of their own.
+pub(super) struct HostFlags(Vec<(PathBuf, bool)>);
+
+impl HostFlags {
+    pub(super) fn now() -> HostFlags {
+        HostFlags(crate::mountunit::mounts_read_only())
+    }
+
+    /// After bind_rw(): what is writable there is what was writable on the
+    /// host. As in systemd, where ReadWritePaths= lifts only the unit's own
+    /// read-only settings.
+    pub(super) fn restore(&self, path: &str) {
+        let Ok(real) = fs::canonicalize(path) else {
+            return;
+        };
+        // The mount `real` is on, as the last of the deepest ones.
+        let on = self
+            .0
+            .iter()
+            .filter(|(m, _)| real.starts_with(m))
+            .max_by_key(|(m, _)| m.components().count())
+            .filter(|(_, ro)| *ro)
+            .map(|_| &real);
+        let below = self
+            .0
+            .iter()
+            .filter(|(m, ro)| *ro && *m != real && m.starts_with(&real))
+            .map(|(m, _)| m);
+        for m in on.into_iter().chain(below) {
+            // One that another mount covers, or a user's FUSE mount that root
+            // can't enter, is no way in either.
+            if m.exists() {
+                if let Err(e) = set_mount_attr(m, true, 0, 0) {
+                    eprintln!("uinitconverter: {} stays writable: {e}", m.display());
+                }
+            }
+        }
+    }
+}
+
 /// A detached copy of the mounts at and below `path`, with the flags they have now.
 fn copy_mounts(path: &Path) -> Result<OwnedFd, String> {
     let p = cstr(path);
@@ -240,6 +280,75 @@ mod tests {
                 if unsafe { libc::unshare(libc::CLONE_NEWUSER) } < 0 {
                     eprintln!("nested user namespace: {}", errno());
                     return 5;
+                }
+                0
+            })();
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        unsafe { libc::waitpid(pid, &mut status, 0) };
+        let _ = fs::remove_dir_all(&dir);
+        match libc::WEXITSTATUS(status) {
+            77 => eprintln!("no user namespaces, skipping"),
+            code => assert_eq!(code, 0),
+        }
+    }
+
+    /// ProtectHome=read-only holds for /run/user below the writable /run, and a
+    /// mount that is read-only on the host stays so below a writable path.
+    #[test]
+    fn a_writable_path_opens_only_what_was_writable() {
+        let dir = std::env::temp_dir().join(format!(
+            "uinitconverter-sandbox-host-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a/ro/rw")).unwrap();
+        fs::create_dir_all(dir.join("a/ro/in")).unwrap();
+        let t = dir.display().to_string();
+        let unit = test_unit(&format!(
+            "[Service]\nProtectSystem=strict\nProtectHome=read-only\nReadWritePaths={t}/a {t}/a/ro/in\n"
+        ));
+        let sandbox = Sandbox::from_unit(&unit, &dir, Vec::new());
+        sandbox.prepare().unwrap();
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let code = (|| {
+                if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) } < 0
+                    || fs::write("/proc/self/setgroups", "deny").is_err()
+                    || fs::write("/proc/self/uid_map", format!("0 {uid} 1")).is_err()
+                    || fs::write("/proc/self/gid_map", format!("0 {gid} 1")).is_err()
+                {
+                    return 77;
+                }
+                // The host's: a/ro read-only, a/ro/rw on it writable.
+                if bind_ro(format!("{t}/a/ro")).is_err()
+                    || bind_rw(&format!("{t}/a/ro/rw")).is_err()
+                {
+                    return 3;
+                }
+                if let Err(e) = sandbox.apply() {
+                    eprintln!("apply: {e}");
+                    return 2;
+                }
+                for (p, want) in [
+                    ("/run/user".to_string(), true),
+                    ("/run".into(), false),
+                    ("/home".into(), true),
+                    (format!("{t}/a"), false),
+                    (format!("{t}/a/ro"), true),
+                    (format!("{t}/a/ro/in"), true),
+                    (format!("{t}/a/ro/rw"), false),
+                ] {
+                    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+                    if unsafe { libc::statvfs(cstr(&p).as_ptr(), &mut st) } < 0 {
+                        continue;
+                    }
+                    if (st.f_flag & libc::ST_RDONLY != 0) != want {
+                        eprintln!("{p}: read-only {}, expected {want}", !want);
+                        return 4;
+                    }
                 }
                 0
             })();

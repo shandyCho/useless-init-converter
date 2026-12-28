@@ -653,9 +653,9 @@ if [ -n "$SR" ]; then
         /bin/sh -c 'echo ran > '"$R"'/sro.out' >/dev/null 2>&1
     expect_eq "transient service with settings that are left out" "$(cat "$R/sro.out" 2>/dev/null)" "ran"
     run_sr --unit=sr-dyn --wait -p DynamicUser=yes -p User="$(id -un)" -p ProtectSystem=full -p ProtectHome=tmpfs \
-        /bin/true >/dev/null 2>&1
-    expect_eq "DynamicUser= brings what it implies" "$(sed -n '/^Pr.*=/p;/^NoNew/p;/^Restrict/p' "$R/transient/sr-dyn.service" | tr '\n' ' ')" \
-        "ProtectSystem=full ProtectHome=tmpfs NoNewPrivileges=yes PrivateTmp=yes ProtectSystem=strict RestrictSUIDSGID=yes "
+        /bin/sh -c 'grep NoNewPrivs /proc/self/status > '"$R"'/sr-dyn.out' >/dev/null 2>&1
+    expect_eq "DynamicUser= brings what it implies" "$(tr -d '\t' < "$R/sr-dyn.out" 2>/dev/null)" \
+        "NoNewPrivs:1"
     run_sr --unit=sr-timer --on-active=1 /bin/sh -c 'echo fired > '"$R"'/srt.out' >/dev/null 2>&1 \
         && ok "systemd-run --on-active created a timer" || bad "systemd-run --on-active"
     sleep 4

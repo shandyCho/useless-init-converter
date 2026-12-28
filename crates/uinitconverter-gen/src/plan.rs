@@ -142,7 +142,7 @@ fn raw_dependencies(ld: &Loader, unit: &Unit) -> Raw {
 
 /// PrivateTmp=yes: the runner makes directories on /tmp and /var/tmp.
 fn private_tmp(unit: &Unit) -> bool {
-    unit.utype() == "service" && unit.get_bool("Service", "PrivateTmp", false)
+    unit.utype() == "service" && unit.private_tmp()
 }
 
 /// Ordering: After= plus reversed Before= of other units.

@@ -55,7 +55,12 @@ pub fn last_cap() -> u32 {
 }
 
 fn cap_number(name: &str) -> Option<u32> {
-    let n = name.trim().trim_start_matches("CAP_").to_ascii_uppercase();
+    // As systemd: in any case, or as a number.
+    let n = name.trim().to_ascii_uppercase();
+    if let Ok(c) = n.parse() {
+        return (c <= last_cap().min(63)).then_some(c);
+    }
+    let n = n.strip_prefix("CAP_").unwrap_or(&n);
     CAP_NAMES.iter().position(|c| *c == n).map(|p| p as u32)
 }
 
@@ -165,7 +170,6 @@ pub fn no_new_privileges(unit: &Unit, runs_as_root: bool) -> bool {
         "MemoryDenyWriteExecute",
         "PrivateDevices",
         "ProtectClock",
-        "ProtectHostname",
         "ProtectKernelTunables",
         "ProtectKernelModules",
         "ProtectKernelLogs",
@@ -174,6 +178,7 @@ pub fn no_new_privileges(unit: &Unit, runs_as_root: bool) -> bool {
     ]
     .iter()
     .any(|k| on(k))
+        || protect_hostname(unit) == ProtectHostname::Yes
         || !unit.get_all("Service", "SystemCallFilter").is_empty()
         || !unit
             .get_all("Service", "SystemCallArchitectures")
@@ -290,5 +295,18 @@ mod tests {
         let reset = "[Service]\nCapabilityBoundingSet=CAP_SYS_ADMIN\nCapabilityBoundingSet=\nCapabilityBoundingSet=CAP_NET_ADMIN\n";
         assert_eq!(bounding_set(&test_unit(reset)), Some(net));
         assert_eq!(bounding_set(&test_unit("[Service]\nUser=x\n")), None);
+    }
+
+    /// systemd takes a name in any case, and a number.
+    #[test]
+    fn capability_names() {
+        for n in ["CAP_NET_ADMIN", "cap_net_admin", "Cap_Net_Admin", "12"] {
+            assert_eq!(cap_number(n), Some(12), "{n}");
+            let u = test_unit(&format!("[Service]\nCapabilityBoundingSet=~{n}\n"));
+            assert_eq!(bounding_set(&u).unwrap() & 1 << 12, 0, "{n}");
+        }
+        for n in ["CAP_NONE", "64", "-1", ""] {
+            assert_eq!(cap_number(n), None, "{n}");
+        }
     }
 }

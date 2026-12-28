@@ -43,6 +43,21 @@ fn points(mountinfo: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every mount point, in the kernel's order, and whether that mount itself is
+/// read-only (not its file system).
+pub fn mounts_read_only() -> Vec<(std::path::PathBuf, bool)> {
+    let info = fs::read("/proc/self/mountinfo").unwrap_or_default();
+    String::from_utf8_lossy(&info)
+        .split('\n')
+        .filter_map(|l| {
+            let mut f = l.split(' ').skip(4);
+            let (at, options) = (f.next()?, f.next()?);
+            let ro = options.split(',').any(|o| o == "ro");
+            Some((decode_octal(at).into(), ro))
+        })
+        .collect()
+}
+
 fn decode_octal(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::new();

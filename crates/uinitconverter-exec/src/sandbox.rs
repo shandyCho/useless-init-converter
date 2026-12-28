@@ -54,6 +54,31 @@ fn path_entries(unit: &Unit, key: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtectHostname {
+    No,
+    /// A namespace of its own, and the name can't be changed.
+    Yes,
+    /// Only the namespace (systemd 256).
+    Private,
+}
+
+/// ProtectHostname=, without the name that may follow after a colon.
+pub fn protect_hostname(unit: &Unit) -> ProtectHostname {
+    let v = unit.get("Service", "ProtectHostname").unwrap_or_default();
+    match v.split(':').next().unwrap_or_default() {
+        "private" => ProtectHostname::Private,
+        m if crate::unit::parse_bool(m) == Some(true) => ProtectHostname::Yes,
+        _ => ProtectHostname::No,
+    }
+}
+
+fn hostname(unit: &Unit) -> Option<String> {
+    let v = unit.get("Service", "ProtectHostname")?;
+    let (_, name) = v.split_once(':')?;
+    (!name.is_empty() && protect_hostname(unit) != ProtectHostname::No).then(|| name.to_string())
+}
+
 pub struct Sandbox {
     /// The unit's name, for the names of its PrivateTmp= directories.
     unit: String,
@@ -66,6 +91,8 @@ pub struct Sandbox {
     pub private_ipc: bool,
     pub private_mounts: bool,
     pub protect_hostname: bool,
+    /// The name ProtectHostname=yes:NAME gives the namespace.
+    hostname: Option<String>,
     pub protect_kernel_tunables: bool,
     pub protect_kernel_modules: bool,
     pub protect_kernel_logs: bool,
@@ -88,7 +115,7 @@ pub struct Sandbox {
 
 impl Sandbox {
     pub fn from_unit(unit: &Unit, run_dir: &Path, writable_dirs: Vec<String>) -> Sandbox {
-        let private_tmp = unit.get_bool("Service", "PrivateTmp", false).then(|| {
+        let private_tmp = unit.private_tmp().then(|| {
             let base = run_dir.join("private");
             (base.join("tmp"), base.join("var-tmp"))
         });
@@ -100,8 +127,6 @@ impl Sandbox {
             None => v,
         };
         let on = |key: &str| unit.get_bool("Service", key, false);
-        // "private" (systemd 256): own namespace, hostname may change in it.
-        let hostname = unit.get("Service", "ProtectHostname").unwrap_or_default();
         // "private"/"strict" also want a cgroup namespace; read-only is the
         // part both share with "yes".
         let cgroups = unit
@@ -120,7 +145,8 @@ impl Sandbox {
             private_ipc: on("PrivateIPC"),
             // As systemd: PrivateNetwork= implies it unless it is turned off.
             private_mounts: unit.get_bool("Service", "PrivateMounts", private_network),
-            protect_hostname: crate::unit::parse_bool(&hostname).unwrap_or(hostname == "private"),
+            protect_hostname: protect_hostname(unit) != ProtectHostname::No,
+            hostname: hostname(unit),
             protect_kernel_tunables: on("ProtectKernelTunables"),
             protect_kernel_modules: on("ProtectKernelModules"),
             protect_kernel_logs: on("ProtectKernelLogs"),
@@ -226,6 +252,11 @@ impl Sandbox {
                 errno()
             ));
         }
+        if let Some(h) = &self.hostname {
+            if unsafe { libc::sethostname(h.as_ptr() as *const libc::c_char, h.len()) } < 0 {
+                return Err(format!("ProtectHostname=: hostname {h}: {}", errno()));
+            }
+        }
         if self.private_network {
             loopback_up()?;
         }
@@ -244,6 +275,8 @@ impl Sandbox {
             }
         }
 
+        // Before anything is made read-only here.
+        let host = HostFlags::now();
         let mut rw: BTreeSet<String> = BTreeSet::new();
         match self.protect_system.as_str() {
             "" => {}
@@ -277,6 +310,7 @@ impl Sandbox {
         }
 
         let mut hidden_home = Vec::new();
+        let mut read_only_home = Vec::new();
         match self.protect_home.as_str() {
             "" => {}
             mode @ ("yes" | "read-only" | "tmpfs") => {
@@ -286,6 +320,7 @@ impl Sandbox {
                     }
                     if mode == "read-only" {
                         bind_ro(d)?;
+                        read_only_home.push(d);
                     } else {
                         let opts = if mode == "yes" {
                             "mode=0000"
@@ -321,8 +356,16 @@ impl Sandbox {
                 rw.insert(d.clone());
             }
         }
+        // Sorted: a path comes before the ones below it.
         for p in &rw {
             bind_rw(p)?;
+            host.restore(p);
+            // /run is writable under ProtectSystem=strict, /run/user is not.
+            for d in &read_only_home {
+                if d != p && Path::new(d).starts_with(p) {
+                    set_readonly(d, true)?;
+                }
+            }
         }
         // Read-only as systemd's. Only now: labelling needs them writable, and
         // the recursive bind of /run above cleared the flag on /run/user.
@@ -504,6 +547,35 @@ mod tests {
         }
         assert!(!dir.join("private").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn values_beside_yes_and_no() {
+        let dir = Path::new("/nonexistent");
+        let sandbox = |text: &str| Sandbox::from_unit(&test_unit(text), dir, Vec::new());
+        for (v, on) in [
+            ("disconnected", true),
+            ("yes", true),
+            ("no", false),
+            ("x", false),
+        ] {
+            let sb = sandbox(&format!("[Service]\nPrivateTmp={v}\n"));
+            assert_eq!(sb.private_tmp.is_some(), on, "{v}");
+        }
+        use ProtectHostname::*;
+        for (v, mode, name) in [
+            ("yes:box", Yes, Some("box")),
+            ("private:box", Private, Some("box")),
+            ("on", Yes, None),
+            ("private", Private, None),
+            ("yes:", Yes, None),
+            ("no", No, None),
+            ("", No, None),
+        ] {
+            let u = test_unit(&format!("[Service]\nProtectHostname={v}\n"));
+            assert_eq!(protect_hostname(&u), mode, "{v}");
+            assert_eq!(hostname(&u).as_deref(), name, "{v}");
+        }
     }
 
     #[test]
