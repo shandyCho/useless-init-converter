@@ -73,8 +73,7 @@ pub(super) fn repo_sync(cfg: &Config) -> Result<(), String> {
     // s6-rc-repo-init makes it 0666; whoever can open it can hold up every
     // s6-rc-set-* command.
     let lock = cfg.repo_dir.join("lock");
-    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("{}: {e}", lock.display()))?;
+    close_lock(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     if !cfg.repo_dir.join("sources").join(&cfg.set_name).is_dir() {
         run(Command::new(tools::path("s6-rc-set-new"))
             .arg("-r")
@@ -82,6 +81,15 @@ pub(super) fn repo_sync(cfg: &Config) -> Result<(), String> {
             .arg(&cfg.set_name))?;
     }
     Ok(())
+}
+
+/// A lock file for its owner only. One that others could open is replaced,
+/// as they may have done so.
+fn close_lock(lock: &Path) -> std::io::Result<()> {
+    if fs::metadata(lock)?.permissions().mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    util::write_atomic_mode(lock, b"", 0o600)
 }
 
 /// The early services are `always`: those with flag-essential, and the

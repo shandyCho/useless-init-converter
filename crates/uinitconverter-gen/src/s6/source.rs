@@ -63,8 +63,7 @@ pub fn write_source(cfg: &Config, plan: &Plan, dir: &Path) -> std::io::Result<()
                 }
                 if let Some(u) = plan.loaded.get(&p.id) {
                     let snap = Snapshot::take(&ld, u.clone());
-                    fs::create_dir_all(sdir.join("data"))?;
-                    write_file(&sdir.join(snapshot::SERVICE_FILE), &snap.render(), false)?;
+                    snap.write(&sdir.join(snapshot::SERVICE_FILE))?;
                 }
                 if let Some(stop) = &p.stop_atom {
                     write_stop_atom(cfg, plan, p, &dir.join(stop))?;
@@ -144,7 +143,7 @@ fn write_holder(plan: &Plan, ld: &Loader, hdir: &Path, idx: &Index) -> std::io::
         let own = plan.units.get(id).is_some_and(|p| p.kind == Kind::Longrun);
         if !own {
             let snap = Snapshot::take(ld, u.clone());
-            write_file(&hdir.join(snapshot::holder_file(id)), &snap.render(), false)?;
+            snap.write(&hdir.join(snapshot::holder_file(id)))?;
         }
     }
     Ok(())

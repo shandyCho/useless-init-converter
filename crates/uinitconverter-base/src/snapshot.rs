@@ -238,11 +238,14 @@ pub fn runtime_file(cfg: &Config, id: &str) -> PathBuf {
 
 /// The daemon's side of runtime_file().
 pub fn write_runtime(cfg: &Config, snap: &Snapshot) -> std::io::Result<()> {
-    let p = runtime_file(cfg, &snap.unit.id);
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+    snap.write(&runtime_file(cfg, &snap.unit.id))
+}
+
+impl Snapshot {
+    /// For root only: a unit file or drop-in may be, and this has its text.
+    pub fn write(&self, p: &Path) -> std::io::Result<()> {
+        crate::util::write_atomic_mode(p, self.render().as_bytes(), 0o600)
     }
-    crate::util::write_atomic(&p, snap.render().as_bytes())
 }
 
 /// The units the tools run: the live database's (each longrun's
