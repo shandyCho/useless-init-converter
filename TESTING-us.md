@@ -539,20 +539,22 @@ snapshots; its log is `/var/lib/uinitconverter-memtest/log`. It runs copies of
 the scripts: run `install` again after updating them.
 `tests/memtest-check.sh` checks the script itself, unprivileged.
 
-**Or run the benchmark in the VM.** It needs no reboot of your machine: three
-VMs at a time (3 GiB each, `VM_MEM=`) boot the stock systemd, the s6 boot and the
-s6 boot with Fedora's journal, resolver and bus, and are measured at the idle GNOME
-desktop, 420 s after boot:
+**Or run the benchmark in the VM.** It needs no reboot of your machine: the stock
+systemd boot, the s6 boot, the s6 boot with Fedora's journal, resolver and
+bus, and the s6 boot with Fedora's initramfs are booted in VMs, and their memory and
+the time of a boot and a shutdown are measured:
 
 ```sh
-tests/vm-memory-bench.sh ~/uinitconverter-vm prepare   # the three disk images, ~4 min
-tests/vm-memory-bench.sh ~/uinitconverter-vm run 6     # 6 rounds, ~45 min; prints the report
-tests/vm-memory-bench.sh ~/uinitconverter-vm report    # the report again
+tests/vm-bench.sh ~/uinitconverter-vm prepare    # the four disk images, ~6 min
+tests/vm-bench.sh ~/uinitconverter-vm memory 6   # 6 boots of each, three VMs at a time (3 GiB each), ~60 min
+tests/vm-bench.sh ~/uinitconverter-vm boot 10    # 10 boots and shutdowns of each, one VM, ~20 min
+tests/vm-bench.sh ~/uinitconverter-vm report     # the results again
 ```
 
 It uses the VM of `tests/gnome-vm.sh` and the same RPM directories as
-`tests/vm-s6-boot.sh`. The images and results are in `DIR/bench`. The last
-results are in ["Memory benchmark"](docs/etc-us.md#memory-benchmark).
+`tests/vm-s6-boot.sh`. The images and results are in `DIR/bench`. Prepare all
+the images you compare at the same time: what GNOME Software downloaded then
+stays in them. The last results are in ["Benchmark"](docs/etc-us.md#benchmark).
 
 **Optional: compare service hardening.** Whether the sandboxing of the
 systemd units (`NoNewPrivileges=`, `ProtectSystem=`,

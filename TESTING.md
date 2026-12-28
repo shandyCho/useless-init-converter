@@ -486,19 +486,20 @@ uninstall`은 서비스를 제거합니다(스냅샷은 남습니다). 서비스
 복사한 스크립트를 실행하므로, 스크립트를 업데이트한 뒤에는 `install`을 다시 실행하세요.
 `tests/memtest-check.sh`는 스크립트 자체를 root 없이 검사합니다.
 
-**또는 VM에서 벤치마크를 실행하세요.** 이 컴퓨터를 재부팅할 필요가 없습니다. VM 세 대를
-동시에(각각 3 GiB, `VM_MEM=`) 순정 systemd, s6, 그리고 Fedora의 저널·DNS 리졸버·버스를 쓰는
-s6로 부팅하고, 아무것도 열지 않은 GNOME 데스크톱을 부팅 420초 뒤에 잽니다.
+**또는 VM에서 벤치마크를 실행하세요.** 이 컴퓨터를 재부팅할 필요가 없습니다. 순정 systemd,
+s6, Fedora의 저널·DNS 리졸버·버스를 쓰는 s6, Fedora의 initramfs를 쓰는 s6를 VM에서 부팅해
+메모리와, 부팅과 종료에 걸리는 시간을 잽니다.
 
 ```sh
-tests/vm-memory-bench.sh ~/uinitconverter-vm prepare   # 디스크 이미지 세 개, 약 4분
-tests/vm-memory-bench.sh ~/uinitconverter-vm run 6     # 6회, 약 45분. 끝나면 보고서 출력
-tests/vm-memory-bench.sh ~/uinitconverter-vm report    # 보고서를 다시
+tests/vm-bench.sh ~/uinitconverter-vm prepare    # 디스크 이미지 네 개, 약 6분
+tests/vm-bench.sh ~/uinitconverter-vm memory 6   # 각각 6번 부팅, VM 세 대씩(각 3 GiB), 약 60분
+tests/vm-bench.sh ~/uinitconverter-vm boot 10    # 각각 10번 부팅과 종료, VM 한 대, 약 20분
+tests/vm-bench.sh ~/uinitconverter-vm report     # 결과를 다시
 ```
 
 `tests/gnome-vm.sh`의 VM과 `tests/vm-s6-boot.sh`와 같은 RPM 디렉터리를 씁니다. 이미지와
-결과는 `DIR/bench`에 있습니다. 최근 결과는 ["메모리 벤치마크"](docs/etc.md#메모리-벤치마크)에
-있습니다.
+결과는 `DIR/bench`에 있습니다. 비교할 이미지는 모두 같은 때에 준비하세요. 그때 GNOME 소프트웨어
+센터가 내려받은 것이 이미지에 남습니다. 최근 결과는 ["벤치마크"](docs/etc.md#벤치마크)에 있습니다.
 
 **선택: 서비스 강화 설정 비교.** systemd 유닛의 샌드박스 설정
 (`NoNewPrivileges=`, `ProtectSystem=`, `CapabilityBoundingSet=`,

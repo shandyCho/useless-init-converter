@@ -83,10 +83,10 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
 
 ## systemd 부팅과 비교
 
-**systemd로 부팅할 때보다 측정할 수 있는 이점은 거의 없습니다. 주된 이점은 제어권입니다.**
-s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수 있습니다. s6를 특별히
-원하는 경우가 아니라면 systemd를 그대로 쓰는 편이 낫습니다. 아래 수치와 문제는 2026-11-02
-기준이며, Fedora 45 Workstation 머신 한 대에서 측정한 결과입니다. systemd 수치는 2026-10-31까지의 부팅에서 나왔습니다.
+**주된 이점은 제어권입니다.** s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
+있습니다. 부팅은 몇 초 빠르고, 종료는 몇 초 느리며, 메모리 사용량은 거의 같습니다. s6를 특별히
+원하는 경우가 아니라면 systemd를 그대로 쓰는 편이 낫습니다. 아래 수치는 2026-12-28에 릴리스
+0.5.3으로 잰 것이고, 대부분 VM에서 쟀습니다([벤치마크](#벤치마크) 참고).
 
 **실제 이점**
 
@@ -95,6 +95,10 @@ s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
 - **부팅이 예측 가능합니다.** 컴파일된 s6-rc 데이터베이스를 그대로 실행하고, 부팅 때 아무것도
   다시 생성하지 않습니다. 변경이 잘못되면 `uinitconverter.db=previous`로 마지막 설치 이전의
   데이터베이스로 부팅합니다.
+- **부팅이 더 빠릅니다.** VM에서 커널이 시작한 뒤 GNOME이 준비될 때까지 4.4초로, systemd의 8.7초보다
+  짧습니다. 줄어든 4초 중 약 3초는 uinitconverter 자체의 initramfs 덕분이며, Fedora의
+  initramfs를 쓰면 7.5초입니다. 실제 컴퓨터에서는 어느 init으로도 줄일 수 없는 시간(펌웨어, 디스크 암호
+  입력, 느린 장치)이 더해집니다.
 - **systemd를 더 많이 대체할 수 있습니다.** 루트를 부팅할 수 있으면 uinitconverter 자체의 initramfs가(`--boot-only-s6=auto`, 기본값) initramfs에서 systemd를
   없애고, journald는 rsyslog와 s6-log의 일반 텍스트 로그로 대체되며(기본값, `--journal=yes`이면 journald 실행),
   DNS는 NetworkManager가 혼자 처리합니다(기본값, `--resolved=yes`이면 systemd-resolved를 실행합니다). 시스템 버스는 기본값인 `--bus=daemon`이면
@@ -106,9 +110,8 @@ s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
 
 | 항목 | systemd와 비교한 s6의 결과 |
 |---|---|
-| 메모리 | 거의 같습니다. VM에서 잰 중앙값(total - available)이 1222 대 1226 MiB입니다(각각 6번 부팅). s6 부팅은 자체 프로세스 때문에 약 80 MiB를 더 쓰고, systemd 부팅은 initramfs 약 94 MiB가 메모리에 남습니다. [메모리 벤치마크](#메모리-벤치마크)를 참고하세요. |
-| 부팅 속도 | 더 빠를 수도 있지만 통제된 시험으로 확인하지는 않았습니다. 커널 시작부터 로그인 화면의 세션이 열릴 때까지 로그상 중앙값은 약 19초 대 28초입니다(s6 23번과 systemd 11번 부팅, 펌웨어와 부트 로더 제외). 이 부팅들은 날짜, 빌드, initramfs가 서로 다르고, 세션은 로그인 화면이 나타나기 전에 열립니다. |
-| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스 약 37개가 root로 실행되고, 최근 28개 서비스의 강화 설정 비교에서 s6가 더 약한 설정은 없습니다(다른 설정은 98개). bolt의 seccomp 필터 수(9 대 11)는 계속 표시되는데, systemd는 ABI마다 필터를 하나씩 올리고 여기서는 필터 하나가 세 ABI를 모두 다루기 때문입니다. |
+| 메모리 | 거의 같습니다. 아무것도 열지 않은 GNOME 데스크톱에서 1222 대 1226 MiB를 씁니다. s6 부팅은 자체 프로세스 때문에 약 80 MiB를 더 쓰고, systemd 부팅은 initramfs 약 94 MiB가 메모리에 남습니다. |
+| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스 약 40개가 root로 실행됩니다. 두 부팅에서 모두 실행되는 서비스 26개를 비교하면 s6가 더 약한 설정이 하나 있습니다. `uresourced`가 `/run`에 쓸 수 있습니다(systemd에서는 읽기 전용). 다른 77개는 다르지만 더 약하지는 않으며, 그중 25개는 부팅 때 남은 메모리에 따라 정해지는 프로세스 수 한도입니다. |
 | systemd 줄이기 | 일부만 줄어듭니다. udevd, logind, `systemd --user`는 계속 실행되고(GNOME에 logind와 사용자 매니저가 필요합니다), `systemd` 패키지도 설치된 채로 남습니다. uinitconverter는 `systemd --user`를 대체하지 않습니다([범위](#범위) 참고). |
 
 **systemd와 비교한 비용**
@@ -116,54 +119,75 @@ s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
 - **빠진 기능:** generator, 실제 autofs(automount는 부팅 시 즉시 마운트됩니다),
   watchdog, credential, initramfs가 열지 않는 `/etc/crypttab`의 암호화 볼륨.
   자세한 내용은 [아직 구현되지 않은 기능](#아직-구현되지-않은-기능)에 있습니다.
-- **제한된 검증:** 실제 부팅은 머신 한 대에서만 확인했습니다.
-- **알려진 문제:** s6 부팅의 종료 28번 중 4번에서 gnome-shell이 종료 도중 충돌했습니다(systemd
-  저널의 종료 요청 34번에서는 0번). 2026-10-31에 종료 순서를 바꾼 뒤로는 최소 14번의 종료에서
-  충돌이 없었지만, 고쳐졌다고 하기에는 적은 수입니다. 그 종료 중 한 번은 gnome-shell이 5초 동안
-  멈춰 강제 종료되었고(systemd에서는 61번 중 0번) 원인은 모릅니다. 서비스를 추가하는 재적재 중에
+- **느린 종료:** VM에서 `systemctl poweroff`부터 끝날 때까지 5.3초로, systemd의 2.5초보다 깁니다.
+- **제한된 검증:** 릴리스마다 Fedora 45 VM에서 확인하지만, 실제 컴퓨터의 부팅은 한 대에서만
+  확인했습니다.
+- **알려진 문제:** 2026-10-31에 종료 순서를 바꾸기 전에는 s6 부팅의 종료 28번 중 4번에서
+  gnome-shell이 종료 도중 충돌했습니다(systemd에서는 34번 중 0번). 그 뒤로 이런 충돌은
+  보이지 않았지만, 세션이 끝날 때 gnome-shell이 멈춰 5초 뒤 강제 종료된 일이 두 번 있었습니다(2026-11-01,
+  2026-11-20. systemd에서는 61번 중 0번). 원인은 모릅니다. 두 번째는 개발 머신에서 2026-11-20부터
+  2026-12-28까지 끝난 세션 30번 중 유일한 경우입니다. 벤치마크에서 s6로 VM을 종료한 33번에서는 어느
+  쪽도 코어 파일을 남기지 않았습니다.
+  서비스를 추가하는 재적재 중에
   `s6-ftrigrd`가 충돌할 수 있는데, 업스트림의 동작입니다. 재적재는 다시 시도해 복구하고(새 서비스의 로거 파이프 포함) 코어 파일이 남습니다. `JOURNAL=no`일 때
   `/var/log/uinitconverter`의 서비스 로그는 root와 `wheel` 그룹이 읽을 수 있습니다.
-- **유지 보수 부담:** Rust 코드가 약 29,000줄이고 그중 상당 부분이 root로 실행되며, skarnet
+- **유지 보수 부담:** Rust 코드가 약 50,000줄이고(테스트 포함) 그중 상당 부분이 root로 실행되며, skarnet
   패키지는 직접 빌드해야 합니다.
 
-### 메모리 벤치마크
+### 벤치마크
 
 릴리스 0.5.3과 순정 Fedora Workstation 45(systemd 262, 커널 7.2.11)를 2026-12-28에
-메모리 3 GiB, CPU 4개의 VM에서 비교했습니다. 아무것도 열지 않은 GNOME 데스크톱을 부팅
-420초 뒤에 쟀고, 같은 기본 이미지에서 셋을 동시에 각각 6번 부팅했습니다. 단위는 MiB이고,
-중앙값 뒤의 괄호는 최솟값과 최댓값입니다.
+메모리 3 GiB, CPU 4개의 VM에서 비교했습니다. 모두 같은 기본 이미지에서 만들었습니다. 중앙값
+뒤의 괄호는 최솟값과 최댓값입니다.
 
-| | systemd | s6 기본 설정 | s6, Fedora의 데몬 |
-|---|---|---|---|
-| **사용 중인 메모리**(total - available) | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) |
-| 캐시를 모두 뺀 사용량(total - free - cache) | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) |
-| 해제되지 않고 남은 initramfs | 95 | 2 | 2 |
-| init과 감독(PSS) | 12 | 69 | 54 |
-| 로그(PSS) | 13 | 11 | 15 |
-| 커널: 회수할 수 없는 slab, 스택, 페이지 테이블 | 119 | 162 | 143 |
-| 프로세스 수 | 114 | 483 | 314 |
+| | systemd | s6 기본 설정 | s6, Fedora의 데몬 | s6, Fedora의 initramfs |
+|---|---|---|---|---|
+| **부팅:** 커널 시작부터 GNOME Shell 준비까지, 초 | **8.7** (8.2-8.8) | **4.4** (4.3-4.8) | **4.2** (4.0-4.4) | **7.5** (7.3-7.7) |
+| 커널 시작부터 GDM 시작까지, 초 | 7.3 (7.0-7.5) | 2.4 (2.3-2.4) | 2.2 (2.0-2.3) | 5.5 (5.3-5.7) |
+| **종료:** `systemctl poweroff`부터 VM이 꺼질 때까지, 초 | **2.5** (2.1-2.8) | **5.3** (4.8-6.3) | **5.3** (4.5-5.5) | **5.0** (4.7-6.1) |
+| **사용 중인 메모리**(total - available), MiB | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) | 아래 참고 |
+| 캐시를 모두 뺀 사용량(total - free - cache), MiB | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) | |
+| 해제되지 않고 남은 initramfs, MiB | 95 | 2 | 2 | 97 |
+| init과 감독(PSS), MiB | 12 | 69 | 54 | 69 |
+| 로그(PSS), MiB | 13 | 11 | 15 | 11 |
+| 커널: 회수할 수 없는 slab, 스택, 페이지 테이블, MiB | 119 | 162 | 143 | 163 |
+| 프로세스 수 | 114 | 483 | 314 | 482 |
 
-"Fedora의 데몬"은 `--journal=yes --resolved=yes --bus=broker`입니다.
+"Fedora의 데몬"은 `--journal=yes --resolved=yes --bus=broker`, "Fedora의 initramfs"는
+`--boot-only-s6=no`입니다. 시간은 VM을 한 대씩만 켜고 네 구성을 번갈아 각각 10번 부팅하고 종료해
+쟀으며, 펌웨어와 부트 로더는 뺀 값입니다. 메모리는 아무것도 열지 않은 GNOME 데스크톱을 부팅 420초
+뒤에 쟀고, VM을 세 대씩 동시에 켜서 각각 6번 부팅했습니다.
+
+**시간**
+
+- **빨라진 부팅의 대부분은 initramfs 덕분입니다.** systemd와 udev를 먼저 실행하는 Fedora의
+  initramfs를 쓰면 s6 부팅은 systemd보다 4초가 아니라 약 1초 빠릅니다.
+- 이 VM에는 디스크 암호가 없고 하드웨어도 적습니다. 개발 머신의 수치는 날짜와 빌드가 서로 다른 옛
+  로그(2026년 11월까지)뿐이며, 로그인 화면의 세션이 열릴 때까지 s6가 약 19초, systemd가 약
+  28초였습니다.
+- **종료는 s6가 약 3초 더 걸립니다.** 어디에서 시간이 걸리는지는 조사하지 않았습니다.
+
+**메모리**
 
 - **uinitconverter가 systemd보다 가볍지는 않습니다.** 서비스와 로거마다 하나씩 있는
   `s6-supervise`, 서비스마다 있는 러너, `initconvertd`가 systemd의 PID 1보다 57 MiB를 더
   쓰고(기본 설정), 늘어난 프로세스 때문에 커널도 43 MiB를 더 씁니다. 캐시를 빼면 s6 부팅이
   78 MiB를 더 씁니다.
-- **전체가 같은 것은 initramfs 때문입니다.** systemd 부팅에서는 약 94 MiB가 해제할 수 없는
-  상태로 메모리에 남습니다. Fedora의 initramfs를 풀었을 때의 크기(94.7 MiB)와 같고, 캐시를
-  비워도 줄지 않습니다. 왜 남는지는 조사하지 않았습니다. uinitconverter 자체의
-  initramfs(38 MiB)는 해제됩니다. Fedora의 initramfs를 쓰는 s6 부팅(`--boot-only-s6=no`)은
-  재지 않았고, systemd 쪽 initramfs가 작으면 이 차이도 줄어듭니다.
+- **전체가 같은 것은 initramfs 때문입니다.** Fedora의 initramfs는 풀었을 때의 크기(94.7 MiB)만큼
+  해제할 수 없는 상태로 메모리에 남고, 캐시를 비워도 줄지 않습니다. 왜 남는지는 조사하지
+  않았습니다. uinitconverter 자체의 initramfs(풀었을 때 38 MiB)는 해제됩니다.
+- **그래서 Fedora의 initramfs를 쓰는 s6 부팅은 systemd보다 더 씁니다.** 셋을 동시에 각각 4번 따로
+  부팅해 재면 1327 MiB이고, uinitconverter의 initramfs를 쓰면 1234, systemd는 1235 MiB입니다. 표 마지막
+  열의 메모리 수치도 이 부팅들의 것입니다.
 - **Fedora의 데몬을 쓰면 기본 설정보다 적게 씁니다**(여기서는 33 MiB). journald를 쓰면
   서비스마다 `s6-log`와 그것을 감독하는 `s6-supervise`가 필요 없기 때문입니다.
 - **s6 부팅은 실행하는 것이 조금 적습니다.** systemd-oomd, -homed, -machined, -userdbd와
   여기서는 gssproxy가 실행되지 않으며, 모두 합해 약 9 MiB입니다.
-- 앞의 두 구성의 차이는 같은 구성을 두 번 부팅했을 때의 차이(최대 32 MiB)보다 작습니다.
+- systemd와 s6 기본 설정의 차이는 둘 중 한 구성을 두 번 부팅했을 때의 차이(최대 32 MiB)보다 작습니다.
   절대 수치는 이 VM의 것이라 실제 하드웨어와 사용하는 앱에 따라 다릅니다. 이전에 개발
   머신에서 잰 값(2026년 11월, 옛 빌드, 로그인 화면)은 s6 1154, systemd 1176이었습니다.
 
-다시 실행하려면 `tests/vm-memory-bench.sh`를 쓰세요. [TESTING.md](../TESTING.md)에
-설명이 있습니다.
+다시 실행하려면 `tests/vm-bench.sh`를 쓰세요. [TESTING.md](../TESTING.md)에 설명이 있습니다.
 
 ## 구성 요소
 
@@ -200,7 +224,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | 프로젝트 | 역할 | 없으면 |
 |---|---|---|
 | `initconvert-fdstore` | `FDSTORE=` fd와 리스닝 소켓을 별도 프로세스에서 보관합니다. 설정 파일과 유닛 파일을 읽지 않습니다. | initconvertd의 자식 프로세스(`initconvertd-st`)가 보관합니다. initconvertd를 다시 시작하면 사라집니다. |
-| `initconvert-journal-relay` | `JOURNAL=no`일 때 journald의 클라이언트 소켓(`/run/systemd/journal/socket`과 `stdout`)을 열고 받은 내용을 rsyslog로 전달합니다. `systemd --user`의 세션 버스인 dbus-broker는 이 소켓이 없으면 시작하지 않습니다. | `JOURNAL=no`에는 꼭 필요합니다. `JOURNAL=yes`(기본값)에서는 영향이 없습니다. |
+| `initconvert-journal-relay` | `JOURNAL=no`일 때 journald의 클라이언트 소켓(`/run/systemd/journal/socket`과 `stdout`)을 열고 받은 내용을 rsyslog로 전달합니다. `systemd --user`의 세션 버스인 dbus-broker는 이 소켓이 없으면 시작하지 않습니다. | `JOURNAL=no`(기본값)에는 꼭 필요합니다. `JOURNAL=yes`에서는 영향이 없습니다. |
 | `initconvert-linkwatch` | 새 감독자(supervisor)의 시작 이벤트가 수신 대기 전에 발생해 끝나지 않는 daemon-reload(`s6-rc-update`)나 `s6-svlink`의 대기를 해제합니다(s6의 경쟁 조건입니다. 이 대기는 끝나지 않으며 s6-rc의 잠금을 계속 보유합니다). `s6-svc -u`가 감독자에 닿지 못한 시작도 처리합니다(업데이트 뒤 s6-svscan이 감독자를 바꾸는 중이었을 때). 그 `s6-rc change`는 유닛의 시작 타임아웃까지 잠금을 잡은 채 서비스를 기다리게 되는데, linkwatch가 `s6-svc -u`를 다시 보냅니다. 2초마다 `/proc`를 확인해 10초를 넘긴 대기를 처리합니다. reload 자체도 모든 live 서비스 디렉터리에 감독자가 생길 때까지 기다린 뒤 끝나므로, reload 뒤에 줄 서 있던 시작에는 이 틈이 없습니다. | 해당 reload가 멈추고, 멈춘 `s6-rc-update`를 강제 종료할 때까지 이후의 모든 s6-rc 명령도 멈춥니다. 멈춘 시작은 타임아웃까지 s6-rc의 잠금을 잡고 있습니다. |
 | `initconvert-notify` | `systemd-notify` 대체입니다. `$NOTIFY_SOCKET`을 설정하는 어떤 서비스 관리자 아래에서도 동작합니다. | 계속 설치되어 있는 `systemd-notify`를 쓰면 됩니다. |
 
@@ -279,7 +303,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - `OnFailure=`, `OnSuccess=`, `SuccessAction=`, `FailureAction=`(reboot/poweroff/halt).
 - `FDSTORE=1` / `FileDescriptorStoreMax=`: 저장된 fd를 보관했다가 재시작 후 돌려줍니다(journald와 logind가 사용). 리스닝 소켓도 같은 방식으로 보관하므로 서비스를 재시작해도 열린 채로 유지됩니다. 저장소는 독립 도구 `initconvert-fdstore`를 실행하는 별도의 s6 서비스이므로 initconvertd를 다시 시작해도 fd가 남습니다. 이 도구를 설치하지 않았으면 데몬의 자식 프로세스가 보관합니다. `FileDescriptorStoreMax=`가 있는 서비스는 이 서비스 다음에 시작됩니다. 저장된 fd 때문에 저장소가 응답하지 못할 수 있지만(`close()`가 막히는 경우) initconvertd는 멈추지 않습니다. 중지는 유닛의 fd가 버려지기를 최대 5초(저장소가 요청 하나에 응답하지 않은 뒤로는 0.2초) 기다리고, 그 안에 버려지지 않은 fd는 저장소가 다시 동작할 때, 유닛의 다음 시작이 fd를 받기 전에 버려집니다. 저장소가 필요한 시작은 `TimeoutStartSec=`이 지나면 실패합니다.
 - `TimeoutStartSec=`는 러너가 직접 적용합니다. 제한 시간을 넘기면 시작이 실패하고 서비스는 종료됩니다. 서비스가 시간을 계속 늘리면(`EXTEND_TIMEOUT_USEC=`) 시작은 이어질 수 있지만, s6-rc는 `TimeoutStartSec=`보다 10분 넘게 기다리지 않습니다. 그 뒤에는 시작과 별개로 변경이 계속됩니다.
-- 출력은 stdout 스트림 프로토콜을 통해 **systemd-journald**로 보냅니다(PID 1이 하는 방식 그대로). journald가 cgroup으로 유닛을 식별하므로 `journalctl -u UNIT`과 `systemctl status`의 로그 줄이 동작합니다. `JOURNAL=no`이면 서비스마다 s6-log 디렉터리를 씁니다.
+- 출력은 서비스마다 있는 s6-log 디렉터리로 보냅니다(기본값인 `JOURNAL=no`. `initconvert log UNIT`으로 봅니다). `JOURNAL=yes`이면 stdout 스트림 프로토콜을 통해 **systemd-journald**로 보냅니다(PID 1이 하는 방식 그대로). 이때는 journald가 cgroup으로 유닛을 식별하므로 `journalctl -u UNIT`과 `systemctl status`의 로그 줄이 동작합니다.
 - 조건과 단언: 경로, 커널 명령줄, 가상화, 보안 등에 대한 `Condition*=`/`Assert*=`.
 - systemd와 같은 경로(`system.slice/<unit>`)의 cgroup v2, `KillMode=`, `MemoryMax/High`, `CPUQuota/Weight`, `TasksMax`, `IOWeight`. `MemoryPressureWatch=`/`MemoryPressureThresholdSec=`에 따라 systemd처럼 서비스에 `MEMORY_PRESSURE_WATCH`/`MEMORY_PRESSURE_WRITE`를 줍니다(cgroup의 `memory.pressure`, `off`이면 `/dev/null`). 이 변수가 없으면 sd-event를 쓰는 데몬이 /proc/pressure를 찾는데, 일부(systemd-hostnamed)는 SELinux가 이를 거부합니다.
 - 샌드박스: `PrivateTmp`, `ProtectSystem`, `ProtectHome`, `Read{Write,Only}Paths`, `InaccessiblePaths`, `NoNewPrivileges`, `CapabilityBoundingSet`, `AmbientCapabilities`, `PrivateDevices`, `PrivateNetwork`, `PrivateIPC`, `PrivateMounts`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `ProtectProc`, `ProcSubset`, `PrivateUsers`(`self`, `identity`, `full`. `managed`는 systemd-nsresourced가 필요하므로 `self` 매핑을 씁니다. 네임스페이스를 만들 수 없으면 유닛이 시작되지 않으며, 사용자 네임스페이스가 없는 커널만 예외입니다). 마운트, capability 제거, 시스템 콜 필터, 암묵적인 `NoNewPrivileges=`는 systemd와 같습니다. `PrivateNetwork=`는 꺼 두지 않는 한 `PrivateMounts=`도 함께 적용하고, 새 네트워크 네임스페이스에 맞춰 `/sys`를 다시 마운트하며 그 아래의 마운트는 유지합니다. 다시 마운트하지 못해도 서비스는 시작하고 그 사실을 로그에 남깁니다. 차이점: 유닛의 각 프로세스(`ExecStartPre=`, 주 프로세스, `ExecStop=`)가 네트워크/IPC/UTS 네임스페이스를 따로 받습니다(systemd는 유닛마다 하나를 공유). `ProtectControlGroups=private|strict`는 cgroup 트리를 읽기 전용으로만 만듭니다(cgroup 네임스페이스 없음). 나머지 지시어는 보고서에 "ignored"로 표시됩니다.
@@ -295,7 +319,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - 서비스가 실행하는 유닛은 그 s6-rc 데이터베이스를 만들 때 쓴 유닛입니다. systemd가 `daemon-reload` 전까지 읽어 둔 유닛을 실행하는 것과 같습니다. gen이 각 유닛을 데이터베이스에 쓰고(longrun은 자기 `data/unit`, 나머지 유닛과 인덱스는 세트에서 `usable`이고 실행되지 않는 `uinitconverter-units` 서비스의 `data/`), 러너, 타이머, initconvertd가 라이브 데이터베이스에서 읽습니다. `systemctl daemon-reload` 없이 고친 유닛 파일은 다음 시작에도, `systemctl show`가 보여 주는 것에도 영향을 주지 않으며, `systemctl status`는 유닛 파일이 디스크에서 바뀌었다고 경고합니다(`NeedDaemonReload`, 읽은 파일의 경로와 수정 시각으로 판단). 데이터베이스에 없는 유닛은 systemd가 아무 유닛이나 읽듯 필요할 때 디스크에서 읽고, 다음 reload까지 유지합니다. 되돌린 부팅(`uinitconverter.db=previous`)은 이전 데이터베이스의 유닛을 실행하고 그 인덱스를 읽습니다. 데몬이 데이터베이스 밖에서 시작하는 유닛(`user@UID.service` 같은 템플릿 인스턴스, `systemd-run` 유닛, 손으로 시작한 소켓)은 시작할 때 `RUN_DIR/units/ID/snapshot`에 쓰고, reload할 때마다 다시 읽습니다. 손으로 쓴 s6 서비스(`dist/s6`)의 `confine` 명령은 데이터베이스에 없는 유닛이라 유닛 파일을 읽습니다. 라이브 데이터베이스가 없거나 옛 버전이 만든 것이면 전처럼 유닛 파일을 읽습니다.
 - 패키지 설치와 업데이트: systemd RPM의 파일 트리거가 `systemctl daemon-reload`를 실행하고, 이것이 s6 데이터베이스를 재생성하므로 새로 설치된 유닛은 바로 s6 서비스가 됩니다(dnf, GNOME 소프트웨어, PackageKit 모두 같습니다). 새 서비스는 systemd의 preset이 정한 대로 s6 세트에서 활성 또는 비활성으로 시작합니다. 업데이트 때는 패키지 스크립틀릿이 유닛에 `Markers=+needs-restart`/`+needs-reload`를 표시하고(`SetUnitProperties`. 유닛을 제한하는 설정은 적용하지 않으므로 거부하고, 나머지는 무시합니다), 이어서 `systemctl enqueue-marked`(`EnqueueMarkedJobs`)가 실행 중인 유닛을 systemd처럼 재시작하거나 다시 읽게 합니다. 이때 그 유닛들 사이의 `After=`/`Before=` 순서를 따릅니다(tuned-ppd는 tuned 다음). 서비스의 러너가 바인딩하는 소켓(cups.socket, cockpit.socket)이 표시되면 그 서비스를 재시작하며, 서비스도 표시되어 있어도 한 번만 재시작합니다. 사용자 유닛의 경우 파일 트리거가 `user@*.service`를 reload하고(사용자 매니저가 `ReloadSignal=`을 받아 다시 실행됩니다. 모든 `Type=notify-reload`와 마찬가지로 reload는 `RELOADING=1`/`READY=1`을 기다립니다), 각 사용자 매니저에서 `systemctl --user -M UID@ enqueue-marked`를 실행합니다. 이것은 `systemd-run --pipe`(표준 입출력을 파일 디스크립터로 전달)와 `systemd-stdio-bridge`를 거칩니다.
 - 임시(transient) 유닛: `.scope`와 `.slice` 유닛에 대한 `StartTransientUnit`(`PIDs` 또는 `PIDFDs`; logind, podman, flatpak이 사용). `AttachProcessesToUnit`, `Scope.Abandon`, 참조 카운트 호출(수락만 함)도 지원합니다. scope와 slice는 `/run/uinitconverter/units`에 기록되므로 다시 시작한 데몬이 인계받습니다(세션 scope가 계속 동작합니다). scope나 slice를 제한하는 설정(`DevicePolicy=`, `DeviceAllow=`, `IPAddressDeny=`, `MemoryMax=`, `TasksMax=` 등)은 적용하지 않습니다. machined, libvirt, 컨테이너 도구가 이런 설정을 보내고 성공을 기대하므로 설정 없이 시작하고, initconvertd가 어떤 설정인지 로그에 남깁니다(`... not applied to a scope: ...`).
-- **`systemd-run`**: 보조 유닛을 포함한 임시 `.service`, `.timer`, `.path` 유닛(`--on-calendar`/`--on-active`는 타이머와 서비스를 함께 보냅니다). 속성은 `/run/systemd/transient/`의 유닛 파일이 됩니다. 서비스를 제한하는 설정인데 적용되지 않을 것이 있으면 호출이 실패하고 아무것도 시작하지 않습니다: `SystemCallFilter=`, `RestrictAddressFamilies=`, `RestrictNamespaces=`, `IPAddressDeny=`, `DeviceAllow=`, `PrivateTmp=disconnected`, `PrivateUsers=self` 등(적용되는 유닛 파일을 쓰세요), `--root-directory=`와 `--same-root-dir`(`-p RootDirectory=`를 쓰세요), `RootDirectory=`와 함께 쓴 `+` 경로, 옛 이름인 `InaccessibleDirectories=`, `ReadOnlyDirectories=`, `ReadWriteDirectories=`, 러너가 전혀 적용하지 않는 설정(`PrivatePIDs=`, `KeyringMode=private`, `TemporaryFileSystem=`, `BindReadOnlyPaths=`, `RootImage=`, `SELinuxContext=` 등). 그 밖의 지원하지 않는 설정은 빼고 시작합니다: `MemoryMax=`, `MemoryHigh=`, `TasksMax=`, `CPUQuota=` 이외의 자원 제한(메모리나 태스크를 백분율로 준 것도), `MountFlags=`, `BindPaths=`, `MountImages=`, 읽기 전용(`:ro`) `StateDirectory=` 등. `CapabilityBoundingSet=`과 `AmbientCapabilities=`는 무엇을 적든 서비스에 그 capability를 하나도 남기지 않습니다. `InaccessiblePaths=`, `ReadOnlyPaths=`, `ReadWritePaths=`는 절대 경로를 글자 그대로 받습니다(지정자 없음). `DynamicUser=yes`는 `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`도 함께 켭니다. 유닛 파일에서는 사용자만 만듭니다. `RootDirectory=`를 쓰면 `Protect*=` 설정과 `PrivateTmp=`는 새 루트 안이 아니라 호스트의 디렉터리에 적용됩니다. `systemd-run --wait`는 `PropertiesChanged`와 종료 상태를 받습니다. 끝난 임시 유닛은 언로드됩니다.
+- **`systemd-run`**: 보조 유닛을 포함한 임시 `.service`, `.timer`, `.path` 유닛(`--on-calendar`/`--on-active`는 타이머와 서비스를 함께 보냅니다). 속성은 `/run/systemd/transient/`의 유닛 파일이 됩니다. 서비스를 제한하는 설정인데 적용되지 않을 것이 있으면 호출이 실패하고 아무것도 시작하지 않습니다: `SystemCallFilter=`, `RestrictAddressFamilies=`, `RestrictNamespaces=`, `IPAddressDeny=`, `DeviceAllow=`, `PrivateTmp=disconnected`, `PrivateUsers=self` 등(적용되는 유닛 파일을 쓰세요), `--root-directory=`와 `--same-root-dir`(`-p RootDirectory=`를 쓰세요), `RootDirectory=`와 함께 쓴 `+` 경로, 옛 이름인 `InaccessibleDirectories=`, `ReadOnlyDirectories=`, `ReadWriteDirectories=`, 러너가 전혀 적용하지 않는 설정(`PrivatePIDs=`, `KeyringMode=private`, `TemporaryFileSystem=`, `BindReadOnlyPaths=`, `RootImage=`, `SELinuxContext=` 등). 그 밖의 지원하지 않는 설정은 빼고 시작합니다: `MemoryMax=`, `MemoryHigh=`, `TasksMax=`, `CPUQuota=` 이외의 자원 제한(메모리나 태스크를 백분율로 준 것도), `MountFlags=`, `BindPaths=`, `MountImages=`, 읽기 전용(`:ro`) `StateDirectory=` 등. `CapabilityBoundingSet=`과 `AmbientCapabilities=`는 무엇을 적든 서비스에 그 capability를 하나도 남기지 않습니다. `InaccessiblePaths=`, `ReadOnlyPaths=`, `ReadWritePaths=`는 절대 경로를 글자 그대로 받습니다(지정자 없음). `DynamicUser=yes`는 `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=yes`도 함께 켭니다. 유닛 파일에서도 같습니다. `RootDirectory=`를 쓰면 `Protect*=` 설정과 `PrivateTmp=`는 새 루트 안이 아니라 호스트의 디렉터리에 적용됩니다. `systemd-run --wait`는 `PropertiesChanged`와 종료 상태를 받습니다. 끝난 임시 유닛은 언로드됩니다.
 - 템플릿 인스턴스는 데이터베이스를 다시 컴파일하지 않고 필요할 때 만들어집니다(예: `user@1000.service`, `user-runtime-dir@1000.service`). 의존성이 먼저 시작되고, 멈춘 유닛을 필요로 하는 유닛은 함께 멈춥니다. 종료할 때 활성 상태인 oneshot 인스턴스를 멈춰 `ExecStop=`이 실행됩니다(systemd-backlight@가 밝기를 저장합니다). 이 인스턴스는 `/run/uinitconverter/dyn-oneshot`에 기록되므로 데몬을 다시 시작한 뒤에도 마찬가지입니다. 다시 시작한 데몬은 실행 중인 인스턴스(`/run/uinitconverter/dyn`의 서비스 디렉터리)도 인계받아 이전처럼 상태를 보고하고 멈춥니다. 서비스가 자체적으로 종료된(`Restart=`에 의한 재시작도 끝난) 인스턴스는 10초 뒤 `s6-supervise`와 로거를 정리합니다. 결과(`inactive`/`failed`)는 그대로 보이고, 그 인스턴스를 필요로 하는 유닛은 systemd처럼 계속 실행되며, 다음 시작 때 다시 만들어집니다.
 - 오래 실행되는 서비스의 `ExecStop=`은 s6-rc가 서비스를 직접 멈출 때도 실행됩니다: 종료 시, `s6 live stop`, `s6 live reset`, 패키지 업데이트로 서비스가 없어질 때. 이런 서비스마다 그 서비스에 의존하는 s6-rc oneshot `UNIT.stop`이 생기고(그래서 s6-rc가 이것을 먼저 중지합니다), 그 `down`이 `TimeoutStopSec=` 안에서 `$MAINPID`와 함께 `ExecStop=`을 실행합니다. 데몬은 s6-rc가 서비스를 시작해 두었으면 `UNIT.stop`도 시작하고, `systemctl stop`은 `ExecStop=`을 이것에 맡깁니다(한 번만 실행). `RemainAfterExit=yes`인 oneshot은 원래부터 자신의 `down`에서 실행했습니다. 차이점: 그 서비스에 의존하는 유닛은 `ExecStop=`보다 먼저가 아니라 동시에 멈춥니다(`UNIT.stop`에는 아무것도 의존하지 않습니다. 그렇게 하면 업그레이드 때 s6-rc-update가 새 서비스에 대한 의존성이 생긴 유닛을 모두 다시 시작합니다). 또 `s6 process restart`/`s6-svc`는 프로세스에만 작용하므로 그때는 `ExecStop=`이 실행되지 않습니다. `ExecStop=`이 있는 요청 시 인스턴스(longrun 포함)는 종료할 때 데몬이 멈춥니다.
 - `poweroff.target`, `reboot.target`, `halt.target`을 시작하면(logind가 전원을 끄는 방식) 설정된 종료 명령을 실행합니다.
@@ -307,7 +331,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - 장치가 요청하는 유닛(udev의 `SYSTEMD_WANTS`, 예: 블루투스 어댑터의 `bluetooth.target`,
   `sound.target`, `bolt.service`)은 장치가 나타나면 시작됩니다. `initconvert-devices`(별도의 s6 서비스)가
   udevd의 이벤트와, 시작할 때는 udev 데이터베이스를 읽고 데몬에 시작을 요청합니다. 그중 제외된 유닛(`systemd-backlight@`,
-  `systemd-rfkill`)은 건너뜁니다.
+  `systemd-rfkill`, `systemd-vconsole-setup`)은 건너뜁니다.
 
 ## 아직 구현되지 않은 기능
 
@@ -315,6 +339,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 - 리스너가 둘 이상이거나 `ListenStream=`이 아닌(또는 `vsock:`인) `Accept=yes`, 그리고 템플릿이 `Type=notify`, `forking`, `dbus`인 경우: 소켓을 건너뛰며 이유는 `initconvert plan`에 나옵니다. 인스턴스는 연결이 끝나면 실패했어도 사라집니다. systemd는 실패한 인스턴스를 `systemctl reset-failed`까지 남겨 두지만 여기서는 `systemctl --failed`에 들어가지 않습니다(결과는 소켓의 로그와 `ExecStopPost=`에 남습니다). 실행 중인 연결의 재시작이나 다시 읽기는 실패합니다. 템플릿의 `Wants=`와 `Requires=`는 연결마다가 아니라 소켓과 함께 시작됩니다.
 - `Accept=no`: 실행 중에 `.socket`을 시작하면 여전히 그 서비스가 바로 시작되고, 요청 시 서비스가 요구하는 유닛 중 요청 시 서비스가 아닌 것은 부팅 때 시작됩니다(s6-rc 의존성).
 - autofs: `.automount` 유닛은 바로 마운트됩니다.
+- `INCLUDE`에 없는 systemd 자체의 서비스는 실행되지 않으며, 시작하면 "excluded by uinitconverter configuration" 오류로 실패합니다. systemd-homed(`homectl`), systemd-machined(`machinectl`), systemd-userdbd, systemd-networkd, systemd-timesyncd, systemd-oomd 등입니다. 뒤의 셋은 NetworkManager, chrony, earlyoom이 대신합니다. `userdbctl`은 `/etc/passwd`에 있는 사용자는 그대로 보여 줍니다.
 - systemd generator: 시스템의 generator는 s6 부팅에서 하나도 실행되지 않습니다(사용자 generator는 `systemd --user`가 실행합니다). `/etc/fstab`은 s6 서비스 `mount-fs`가 마운트하고, zram 스왑은 `zram` 서비스가 만듭니다. 다른 generator가 만들 유닛(예: `systemd-gpt-auto-generator`, `rc-local`)은 s6 부팅에 없습니다.
 - `AccuracySec=`(타이머를 묶지 않고 정시에 실행), `WakeSystem=`, `OnClockChange=`, `OnTimezoneChange=`. 이 타이머 키들은 허용되지만 효과가 없으며, 보고서에 무시됨(ignored)으로 나오지 않습니다.
 - `.mount` 유닛의 `ReadWriteOnly=`. 허용되지만 효과가 없으며, 보고서에 무시됨(ignored)으로 나오지 않습니다. 읽기·쓰기로 마운트할 수 없으면 util-linux `mount`의 기본 동작대로 읽기 전용으로 마운트합니다(systemd의 `ReadWriteOnly=no`). 이 키를 쓰는 Fedora 유닛은 없습니다.
@@ -347,8 +372,10 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | skalibs, execline, s6, s6-rc, s6-linux-init | PID 1, 서비스 감독, 서비스 데이터베이스. Fedora에 패키지가 없고 uinitconverter 릴리스에도 들어 있지 않으므로 `dist/rpm/build-skarnet-rpms.sh`로 빌드합니다 |
 | s6-frontend (권장) | `s6` 명령([`s6` 명령](#s6-명령-s6-frontend) 참고). 나머지와 함께 빌드됩니다 |
 | mdevd (권장) | s6 initramfs(`--boot-only-s6=yes`)에서 드라이버를 로드합니다. 나머지와 함께 빌드됩니다 |
+| s6-networking, s6-dns (권장) | IP 포트를 여는 `Accept=yes` 소켓(`sshd.socket`)의 `s6-tcpserverd`. 나머지와 함께 빌드됩니다 |
 | systemd | 패키지 의존성은 아니지만(Fedora 기본 시스템에 있습니다) 설치된 채로 두어야 합니다: systemctl, udevd, journald, logind, `systemd --user`, tmpfiles, sysusers, libsystemd |
 | dbus-daemon | 시스템 버스(`--systemd-activation`), `--bus=broker`이면 dbus-broker. 사용자 버스는 dbus-broker가 계속 맡습니다 |
+| dbus-tools | 종료 과정의 `dbus-send`, `/etc/machine-id`가 없을 때의 `dbus-uuidgen` |
 | util-linux | 마운트 유닛과 초기 부팅의 `mount`, `swapon`, `mountpoint`, 무선 상태의 `rfkill` |
 | shadow-utils | `DynamicUser=` 대신 쓰는 시스템 사용자를 만드는 `useradd` |
 | policycoreutils, policycoreutils-python-utils | SELinux 모듈용 `restorecon`, `semodule`. `initconvert init`용 `semanage` |
@@ -363,8 +390,8 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | `libselinux.so.1` (libselinux) | `RuntimeDirectory=` 등, 소켓 파일, 소켓 유닛의 소켓에 레이블을 붙이지 않습니다. 서비스가 잘못된 레이블을 받을 수 있습니다. D-Bus 호출자에 대한 SELinux 접근 검사를 하지 않습니다 |
 | `libseccomp.so.2` (libseccomp) | systemd가 seccomp 없이 빌드됐을 때처럼 `SystemCallFilter=`를 메시지와 함께 건너뜁니다. fwupd는 시작을 거부합니다 |
 
-**권장 패키지:** earlyoom(systemd-oomd 대신), chrony, NetworkManager,
-rsyslog 또는 syslog-ng(`JOURNAL=no`일 때만).
+**권장 패키지:** earlyoom(systemd-oomd 대신), kbd(콘솔 키맵과 글꼴), chrony,
+NetworkManager, rsyslog 또는 syslog-ng(기본값인 `JOURNAL=no`일 때만).
 
 **빌드:** cargo와 rust. 본체는 zbus, tokio, futures-util, libc, rustix, jiff, serde를, 독립 도구는 libc와 rustix를 씁니다(`initconvert-linkwatch`는 rustix만)
 (`Cargo.toml`).
@@ -383,7 +410,7 @@ skarnet RPM을 빌드하세요. [README](../README.md#설치) 참고). root로 �
 ```sh
 cargo build                           # 본체. 독립 도구는 sandbox.sh가 빌드합니다
 tests/sandbox.sh ~/sdc-sandbox        # 별도의 s6-svscan, s6-rc, D-Bus 버스
-tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 310개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
+tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 660개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
 tests/systemctl.sh status hello.service   # 네임스페이스 안에서 실제 systemctl 실행
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop
@@ -469,7 +496,9 @@ kernel-install 플러그인이 새 커널마다 s6 항목을 추가합니다. `-
 `ro`/`rw`, `init=`, `rd.luks.uuid=`, `rd.luks.name=`, `rd.luks=0`을 읽고, 명령줄에 지정된 LUKS 볼륨이 있으면 콘솔에서 암호를 요청하고(3회,
 `/etc/crypttab`의 `discard`를 따릅니다), 루트를 `/sysroot`에 마운트한 뒤 s6-svscan을 멈춥니다.
 그러면 s6-svscan의 `.s6-svscan/finish`가 `/dev`, `/proc`, `/sys`, `/run`을 옮기고 `init=`
-(`/usr/sbin/init-selinux`)로 `switch_root`합니다. 실패하면 복구 셸을 열고, 셸을 나가면 다시
+(`/usr/sbin/init-selinux`)로 `switch_root`합니다. `rootfs` 서비스와 finish의 일은
+`initconvert initramfs root|switch`가 합니다. 이미지에 `initconvert`가 들어 있고, bash는 복구
+셸에만 쓰입니다. 실패하면 복구 셸을 열고, 셸을 나가면 다시
 시도합니다. `rd.break`는 전환 직전에 셸을 열고, `uinitconverter.initrd.timeout=초`는 디스크를 기다리는
 시간(기본 30초)을 정합니다. dracut은 이미지를 만들 때 도구로만 쓰이며(`dracut-install`이
 프로그램을 라이브러리와 함께, 모듈을 의존 모듈과 함께 복사합니다) 부팅 때는 아무것도 실행되지
@@ -534,7 +563,7 @@ s6-rc가 서비스를 멈춥니다(이 첫 단계에는 따로 2분 제한이 �
 s6-rc가 시작하고 3분이 지나도
 멈추지 않은 서비스는 강제로 종료되므로, 정지가 끝나지 않아 머신의 전원이 꺼지지 않는 일은 없습니다.
 
-skarnet 버전과 타르볼의 SHA-256 값(각 고정 시점의 릴리스 기준, 마지막 변경 2026-10-25)은 RPM 빌드 스크립트가 읽는
+skarnet 버전과 타르볼의 SHA-256 값(각 고정 시점의 릴리스 기준, 마지막 변경은 s6-dns와 s6-networking을 추가한 2026-11-02)은 RPM 빌드 스크립트가 읽는
 파일 하나, `dist/skarnet.versions`에 고정되어 있습니다. 새 릴리스로 옮길 때는 그 파일만 수정하면
 됩니다. execline은 multicall 바이너리 하나(`/usr/bin/execline`)로 빌드하므로 SELinux 모듈에
 명령 목록이 없습니다.
@@ -584,11 +613,13 @@ systemctl set-default graphical.target
 **상태:** 이 흐름의 D-Bus 쪽(`BindsTo=`가 있는 요청 시 인스턴스, 충돌, `Service=` 소켓,
 종료 타깃)은 샌드박스 테스트로 확인했습니다. root가 필요한 부분(cgroup 위임, PAM 세션,
 cgroup을 만드는 `StartTransientUnit`, 실제 logind와 `systemd --user`)은 샌드박스 테스트에
-없습니다. 대신 Fedora 45 Workstation 머신 한 대에서 SELinux enforcing으로 실제 부팅해
-확인했습니다: GDM 로그인, 사용자 매니저가 있는 GNOME 세션, GNOME 메뉴에서 전원 끄기. 다른
+없습니다. 대신 릴리스마다 `tests/vm-s6-boot.sh`와 `tests/vm-user-manager.sh`가 SELinux
+enforcing인 Fedora 45 Workstation VM에서 확인합니다: GDM 로그인, GNOME 세션과 그 사용자
+매니저, 로그아웃과 새 로그인, 사용자 전환, lingering, SELinux로 제한된 사용자, 재부팅. Fedora 45
+Workstation 머신 한 대에서도 GNOME 메뉴에서 전원 끄기까지 포함해 실제 부팅으로 쓰고 있습니다. 다른
 머신은 테스트하지 않았으니 먼저 VM에서 진행하세요. 로그인이 실패하면
-`journalctl -u systemd-logind`와 `journalctl -u user@1000.service`(또는 `JOURNAL=no`에서도
-동작하는 `initconvert log UNIT`)를 확인하세요.
+`initconvert log systemd-logind.service`와 `initconvert log user@1000.service`를
+확인하세요(`JOURNAL=yes`이면 `journalctl -u`와 같은 내용을 보여 줍니다).
 
 ### s6 사용자 매니저 (삭제됨)
 
@@ -709,7 +740,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 - `BUS`: s6 부팅의 시스템 버스, `daemon`(기본값) 또는 `broker`(`initconvert init --bus=`). `dbus` s6 서비스의 run 스크립트가 읽습니다.
 - `RESOLVED`: `yes`이면 systemd-resolved를 실행합니다. `no`(규칙 2에 따라 220부부터 기본값이며, 업데이트는 기존 설치에 `RESOLVED=yes`를 적어 resolved를 유지합니다)이면 그 유닛들을 `INCLUDE`에서 뺍니다(`initconvert init --resolved=no`처럼 `resolv` s6 서비스도 `uinitconverter-sysinit`에 넣어야 DNS가 동작합니다).
 - `INIT`: 유닛을 변환할 대상 init 시스템. 지금은 `s6`만 있고, 다른 값이면 모든 도구가 설정 오류로 멈춥니다.
-- `TOOLS`: uinitconverter 프로그램이 실행하는 다른 패키지의 프로그램을 이름별로 바꿉니다(`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`). 패키지를 다른 것으로 바꾸거나 다른 위치에 설치했을 때 다시 빌드하지 않아도 됩니다. 목록에 없는 이름은 지금처럼 `PATH`에서 찾습니다. 대상은 s6/s6-rc 도구, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, `initconvert init`이 실행하는 프로그램(`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl` 등), 생성된 로거의 `s6-log`입니다. 서비스 상태는 `s6-svstat`을 실행하지 않고 `supervise/status`(s6 2.15의 형식)에서 읽으므로, `s6-svstat=`은 그 파일의 형식이 다를 때만 쓰입니다. `dist/`의 셸 스크립트와 s6 서비스 정의는 아직 이름으로 실행합니다.
+- `TOOLS`: uinitconverter 프로그램이 실행하는 다른 패키지의 프로그램을 이름별로 바꿉니다(`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`). 패키지를 다른 것으로 바꾸거나 다른 위치에 설치했을 때 다시 빌드하지 않아도 됩니다. 목록에 없는 이름은 지금처럼 `PATH`에서 찾습니다. 대상은 s6/s6-rc 도구, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, `initconvert init`이 실행하는 프로그램(`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl` 등), 생성된 로거의 `s6-log`입니다. 서비스 상태는 `s6-svstat`을 실행하지 않고 `supervise/status`(s6 2.15의 형식)에서 읽으므로, `s6-svstat=`은 그 파일의 형식이 다를 때만 쓰입니다. `dist/`의 s6 서비스 정의는 아직 이름으로 실행합니다.
 - `ALLOW_UIDS`: 유닛을 관리할 수 있는 root 외 사용자.
 - `USER_MANAGER`, `USER_EXCLUDE`, `USER_FALLBACK_ON`: [s6 사용자 매니저](#s6-사용자-매니저-삭제됨)와 함께 삭제되었습니다. 아직 받아들이지만 무시합니다.
 - `UDEV_DIR`, `UDEV_MONITOR`: udev 데이터베이스 위치(`/run/udev`, 비우면 장치가 요청하는 유닛을 시작하지 않음)와 udevd 이벤트를 따를지 여부.
@@ -736,6 +767,8 @@ crates/                    본체 (Cargo 작업공간 하나)
                            열지 않는 소켓
     snapshot.rs            데이터베이스를 생성할 때의 유닛, 데이터베이스에 함께 담김
     servicedir.rs          유닛을 실행하는 s6 서비스 디렉터리의 파일(execline run/finish, 타임아웃)
+    owndir.rs              서비스의 사용자가 소유할 수 있는 경로 아래의 디렉터리와 파일
+    inotify.rs             작은 inotify 래퍼
     genout.rs              initconvert-gen이 출력하고 데몬이 읽는 줄(reload 결과, plan 보고서)
   uinitconverter-install/        enable/disable/mask/preset, 유닛 파일 상태
   uinitconverter-exec/           서비스 프로세스를 준비하는 부분:
@@ -758,7 +791,8 @@ crates/                    본체 (Cargo 작업공간 하나)
   uinitconverter-runner/         실행 환경, 준비 완료 신호, 재시작 정책 (도구 initconvert-runner)
     runner.rs              Runner 타입과 run 명령
     runner/                finish.rs, oneshot.rs(up, down), control.rs(정지, reload), exec.rs,
-                           environment.rs, stdio.rs, sockets.rs, forking.rs,
+                           environment.rs, stdio.rs, tty.rs(getty의 콘솔 설정),
+                           sockets.rs, forking.rs,
                            notify.rs(준비 완료 도우미), status.rs(종료 결과),
                            connection.rs(Accept=yes: accept와 connection)
     supervisor.rs          러너가 s6-supervise에 묻는 것
@@ -771,16 +805,24 @@ crates/                    본체 (Cargo 작업공간 하나)
     daemon/                dispatch.rs, manager.rs(Manager 메서드), jobs.rs,
                            s6.rs(s6 도구 호출), status.rs(유닛 상태), startstop.rs,
                            beside.rs(실행 중인 s6-rc change와 나란히 하는 시작),
+                           relations.rs(Conflicts=, PartOf=, StopWhenUnneeded=),
+                           held.rs(작업이 맡은 유닛), changes.rs(주기적인 작업이 기다리는
+                           변화),
                            stored.rs(fd 저장소에 보내는 요청),
                            props.rs와 props/: unit.rs, service.rs, types.rs,
+                           prop_order.rs(systemd의 순서), introspect.rs,
+                           private.rs(/run/systemd/private), received.rs(메시지와
+                           함께 온 디스크립터),
                            scopes.rs(StartTransientUnit), accept.rs(Accept=yes
-                           연결 인스턴스), caller.rs, errors.rs, ...
+                           연결 인스턴스), caller.rs, errors.rs
   uinitconverter/                알맞은 도구를 실행하는 initconvert 명령과 `initconvert init`.
                                  부팅 자체의 단계(규칙 6): early.rs(초기 부팅), svc.rs(직접 작성한
                                  s6 서비스의 시작), rc.rs(2단계, 종료, init-selinux),
                                  kinstall.rs(kernel-install 플러그인), initramfs.rs(s6 initramfs).
                                  early/: mounts.rs, devices.rs, settings.rs, zram.rs,
-                                 initramfs/: build.rs, image.rs(그 단계)
+                                 initramfs/: build.rs, image.rs(그 단계),
+                                 init.rs와 init/: options.rs, checks.rs, boot.rs(부팅 항목),
+                                 s6.rs, report.rs, 그리고 paths.rs
 standalone/                별도 프로젝트. 각각 README와 spec이 있습니다
   uinitconverter-fdstore/        파일 디스크립터 저장소 서버
   uinitconverter-journal-relay/  journald 클라이언트 소켓을 syslog로 전달(JOURNAL=no)
@@ -793,7 +835,8 @@ packages/                  본체 도구의 RPM spec(도구마다 하나), 빌�
 dist/rpm/                  dist/skarnet.versions에 있는 skarnet 패키지의 spec과 빌드 스크립트
 tests/                     비특권 샌드박스, 시나리오 검사, systemctl 래퍼,
                            root/QEMU 검사(bpf-root, linkwatch-check, initramfs, confine-vm),
-                           진단 수집, 메모리와 강화 설정 비교, 메모리 벤치마크(VM),
+                           GNOME VM(gnome-vm, vm-s6-boot, vm-user-manager, 메모리와 부팅
+                           시간을 재는 vm-bench), 진단 수집, 메모리와 강화 설정 비교,
                            update-syscall-groups
 ```
 

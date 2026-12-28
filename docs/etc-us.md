@@ -89,11 +89,11 @@ Both large systemd-shaped parts are frozen at what they do now (audit of
 
 ## Compared with booting systemd
 
-**There is little measurable benefit over booting with systemd. The main gain
-is control:** you get Fedora and GNOME with s6 as PID 1, managed with s6's
-tools. If you don't specifically want s6, plain systemd is the better choice.
-The numbers and problems below are as of 2026-11-02, from one Fedora 45
-Workstation machine. The systemd numbers are from boots up to 2026-10-31.
+**The main gain is control:** you get Fedora and GNOME with s6 as PID 1,
+managed with s6's tools. The boot is a few seconds faster, the shutdown a few
+seconds slower, and memory use is about the same. If you don't specifically want s6,
+plain systemd is the better choice. The numbers below are release 0.5.3's, from
+2026-12-28, and most are from a VM (see [Benchmark](#benchmark)).
 
 **Real benefits**
 
@@ -103,6 +103,10 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
 - **Predictable boot.** The boot runs a compiled s6-rc database, and nothing
   is regenerated at boot. If a change goes wrong, `uinitconverter.db=previous`
   boots the database from before the last install.
+- **The boot is faster.** In the VM GNOME is ready 4.4 s after the kernel starts,
+  against 8.7 s with systemd. About 3 of these 4 s are uinitconverter's own initramfs: with Fedora's it
+  is 7.5 s. A real machine adds what neither init can change (firmware, a disk
+  passphrase, slower devices).
 - **More of systemd can be replaced.** uinitconverter's own initramfs removes
   systemd from the initramfs wherever it can boot the root (`--boot-only-s6=auto`,
   the default), journald is replaced by rsyslog and s6-log's
@@ -116,9 +120,8 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
 
 | Area | Result on s6 compared with systemd |
 |---|---|
-| Memory | About the same: the median (total - available) is 1222 vs 1226 MiB in a VM (6 boots each). The s6 boot's own processes need about 80 MiB more; the systemd boot keeps about 94 MiB of its initramfs. See [Memory benchmark](#memory-benchmark). |
-| Boot speed | Perhaps faster, but not shown by a controlled test: from kernel start to the login screen's session opening, the median in the logs is about 19 vs 28 s (23 s6 and 11 systemd boots, excluding firmware and boot loader). Those boots ran on different days, with different builds and initramfs images, and the session opens before the login screen appears. |
-| Security | Not better overall. PID 1 is smaller, but `initconvertd` and about 37 helper processes run as root, and the latest hardening comparison of 28 services shows no setting weaker on s6 (98 differ). It still flags bolt's seccomp filter count (9 vs 11): one filter here covers the three ABIs where systemd loads one per ABI. |
+| Memory | About the same: 1222 vs 1226 MiB in use at the idle GNOME desktop. The s6 boot's own processes need about 80 MiB more; the systemd boot keeps about 94 MiB of its initramfs. |
+| Security | Not better overall. PID 1 is smaller, but `initconvertd` and about 40 helper processes run as root. In the comparison of the 26 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 77 others differ without being weaker, 25 of them a process limit that depends on the memory left at boot. |
 | Less systemd | Only partly. udevd, logind and `systemd --user` still run (GNOME needs logind and a user manager), and the `systemd` package stays installed. uinitconverter doesn't replace `systemd --user` (see [Scope](#scope)). |
 
 **Costs compared with systemd**
@@ -127,60 +130,81 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
   (automounts are mounted at boot instead), watchdog, credentials,
   and encrypted volumes in `/etc/crypttab` that the initramfs
   doesn't unlock. Details: [Not implemented (yet)](#not-implemented-yet).
-- **Limited testing:** real boots have only been checked on one machine.
-- **Known problems:** gnome-shell crashed during shutdown in 4 of 28 s6
-  shutdowns (none of the 34 shutdown requests in the systemd journal). None has
-  crashed since the shutdown order changed on 2026-10-31, in at least 14
-  shutdowns, which is too few to call it fixed. One of those shutdowns had
-  gnome-shell hang for 5 s until it was aborted (0 of 61 under systemd), cause
-  unknown. `s6-ftrigrd` can crash during a reload that adds services, which is
+- **A slower shutdown:** 5.3 s in the VM from `systemctl poweroff` to the end, against 2.5 s.
+- **Limited testing:** each release is checked in a Fedora 45 VM, and real boots on
+  one machine only.
+- **Known problems:** until the shutdown order changed on 2026-10-31, gnome-shell
+  crashed during 4 of 28 s6 shutdowns (with systemd, none of 34). No such crash has
+  been seen since, but gnome-shell hung twice while its session ended and was aborted after
+  5 s (2026-11-01 and 2026-11-20; with systemd, none of 61), cause unknown. The second is the
+  only one of the 30 sessions that ended on the development machine from 2026-11-20 to
+  2026-12-28. In the benchmark's 33 s6 shutdowns in the VM neither left a core dump. `s6-ftrigrd` can crash during a reload that adds services, which is
   upstream behaviour: the reload retries and recovers (the new services' logger
   pipes included), and a core file is left. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
   are readable by root and the `wheel` group.
-- **More to maintain:** about 29,000 lines of Rust, much of it running as
+- **More to maintain:** about 50,000 lines of Rust (tests included), much of it running as
   root, plus the skarnet packages you have to build yourself.
 
-### Memory benchmark
+### Benchmark
 
 Release 0.5.3 against the stock Fedora Workstation 45 (systemd 262, kernel
-7.2.11) in a VM with 3 GiB and 4 CPUs, on 2026-12-28: the idle GNOME desktop, 420 s
-after boot, 6 boots of each, all three at the same time, from the same base
-image. Medians in MiB, with the lowest and highest in parentheses:
+7.2.11) on 2026-12-28, in a VM with 3 GiB and 4 CPUs, all from the same base
+image. Medians, with the lowest and highest in parentheses:
 
-| | systemd | s6, the defaults | s6, Fedora's daemons |
-|---|---|---|---|
-| **Memory in use** (total - available) | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) |
-| In use without any cache (total - free - cache) | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) |
-| Left of the initramfs, never freed | 95 | 2 | 2 |
-| Init and supervision (PSS) | 12 | 69 | 54 |
-| Logging (PSS) | 13 | 11 | 15 |
-| Kernel: unreclaimable slab, stacks, page tables | 119 | 162 | 143 |
-| Processes | 114 | 483 | 314 |
+| | systemd | s6, the defaults | s6, Fedora's daemons | s6, Fedora's initramfs |
+|---|---|---|---|---|
+| **Boot:** kernel start to GNOME Shell ready, s | **8.7** (8.2-8.8) | **4.4** (4.3-4.8) | **4.2** (4.0-4.4) | **7.5** (7.3-7.7) |
+| Kernel start to GDM's start, s | 7.3 (7.0-7.5) | 2.4 (2.3-2.4) | 2.2 (2.0-2.3) | 5.5 (5.3-5.7) |
+| **Shutdown:** `systemctl poweroff` to the VM's exit, s | **2.5** (2.1-2.8) | **5.3** (4.8-6.3) | **5.3** (4.5-5.5) | **5.0** (4.7-6.1) |
+| **Memory in use** (total - available), MiB | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) | see below |
+| In use without any cache (total - free - cache), MiB | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) | |
+| Left of the initramfs, never freed, MiB | 95 | 2 | 2 | 97 |
+| Init and supervision (PSS), MiB | 12 | 69 | 54 | 69 |
+| Logging (PSS), MiB | 13 | 11 | 15 | 11 |
+| Kernel: unreclaimable slab, stacks, page tables, MiB | 119 | 162 | 143 | 163 |
+| Processes | 114 | 483 | 314 | 482 |
 
-"Fedora's daemons" is `--journal=yes --resolved=yes --bus=broker`.
+"Fedora's daemons" is `--journal=yes --resolved=yes --bus=broker`, "Fedora's
+initramfs" `--boot-only-s6=no`. Times: 10 boots and shutdowns of each, in
+turn, one VM at a time, without the firmware and the boot loader. Memory: the
+idle GNOME desktop 420 s after boot, 6 boots of each, three VMs at a time.
+
+**Times**
+
+- **Most of the faster boot is the initramfs.** With Fedora's, which runs systemd and
+  udev first, the s6 boot is about 1 s faster than systemd's, not 4.
+- The VM has no disk passphrase and little hardware. On the development machine
+  the only figures are older logs of different days and builds (up to
+  November 2026): about 19 s with s6 and 28 s with systemd until the login screen's session
+  opened.
+- **The shutdown takes about 3 s longer with s6.** Where the time goes wasn't
+  looked into.
+
+**Memory**
 
 - **uinitconverter is not lighter than systemd.** One `s6-supervise` per service
   and per logger, a runner per service and `initconvertd` take 57 MiB more than
   PID 1 of systemd (the defaults), and that many more processes cost the kernel
   another 43 MiB. Without the cache, the s6 boot uses 78 MiB more.
-- **The total is the same because of the initramfs.** On the systemd boot about 94 MiB
-  stay in memory that nothing can free, as much as Fedora's initramfs
-  takes unpacked (94.7 MiB), and dropping the caches doesn't help. Why it stays
-  wasn't looked into. uinitconverter's own initramfs (38 MiB) is freed.
-  An s6 boot with Fedora's initramfs (`--boot-only-s6=no`) wasn't measured,
-  and a smaller systemd initramfs would shrink this difference.
+- **The total is the same because of the initramfs.** Fedora's stays in memory where
+  nothing can free it, as much as it takes unpacked (94.7 MiB), and dropping
+  the caches doesn't help. Why it stays wasn't looked into. uinitconverter's own (38 MiB
+  unpacked) is freed.
+- **So an s6 boot with Fedora's initramfs uses more than systemd.** Four other boots
+  of each, all three at the same time: 1327 MiB, against 1234 with
+  uinitconverter's initramfs and 1235 with systemd. The memory rows of the
+  table's last column are from these boots.
 - **Fedora's daemons need less than the defaults** (33 MiB here): with journald there
   is no `s6-log` with its own `s6-supervise` for each service.
 - **The s6 boot runs a little less:** no systemd-oomd, -homed, -machined and
   -userdbd, and no gssproxy here, about 9 MiB together.
-- The first two differ by less than two boots of the same kind do (up to
+- systemd and the s6 defaults differ by less than two boots of either do (up to
   32 MiB). The absolute numbers are this VM's: on real
   hardware, with your apps, they differ. An earlier measurement on the
   development machine (November 2026, older builds, at the login screen)
   gave 1154 for s6 and 1176 for systemd.
 
-To run it again: `tests/vm-memory-bench.sh`, see
-[TESTING-us.md](../TESTING-us.md).
+To run it again: `tests/vm-bench.sh`, see [TESTING-us.md](../TESTING-us.md).
 
 ## Components
 
@@ -219,7 +243,7 @@ are not packaged. The packages and how to build them:
 | Project | Role | Without it |
 |---|---|---|
 | `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | A child process of initconvertd (`initconvertd-st`) holds them; they are lost when initconvertd restarts. |
-| `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | Needed for `JOURNAL=no`; nothing with `JOURNAL=yes` (the default). |
+| `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | `JOURNAL=no` (the default) needs it; with `JOURNAL=yes` nothing is missing. |
 | `initconvert-linkwatch` | Unblocks a daemon-reload (`s6-rc-update`) or an `s6-svlink` that waits for a new supervisor's start event which came before it listened (an s6 race; the wait has no end and holds s6-rc's lock). Also a start whose `s6-svc -u` reached no supervisor (s6-svscan was replacing it after an update): its `s6-rc change` would wait for the service until the unit's start timeout, holding the lock; linkwatch sends the `s6-svc -u` again. Looks at `/proc` every 2 s and acts on a wait older than 10 s. A reload itself waits until every live service directory has its supervisor before it returns, which closes that window for starts that queue behind it. | Such a reload hangs, and every s6-rc command after it, until the stuck `s6-rc-update` is killed; such a start holds s6-rc's lock until its timeout. |
 | `initconvert-notify` | `systemd-notify` replacement; works under any service manager that sets `$NOTIFY_SOCKET`. | Use `systemd-notify`, which stays installed. |
 
@@ -312,7 +336,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
   the store goes on, before the unit's next start gets any. A start that needs
   the store fails after `TimeoutStartSec=`.
 - `TimeoutStartSec=` is enforced by the runner: on timeout the start fails and the service is terminated. A service that keeps extending it (`EXTEND_TIMEOUT_USEC=`) may go on, but s6-rc waits no more than 10 minutes beyond `TimeoutStartSec=`: then the change goes on beside the start.
-- Output goes to **systemd-journald** through its stdout stream protocol (as PID 1 does). journald attributes it to the unit from the cgroup, so `journalctl -u UNIT` and the log lines in `systemctl status` work. With `JOURNAL=no`, each service gets an s6-log directory instead.
+- Output goes to an s6-log directory of the service's own (`JOURNAL=no`, the default; `initconvert log UNIT` shows it). With `JOURNAL=yes` it goes to **systemd-journald** through its stdout stream protocol (as PID 1 does): journald attributes it to the unit from the cgroup, so `journalctl -u UNIT` and the log lines in `systemctl status` work.
 - Conditions and asserts: `Condition*=`/`Assert*=` for paths, the kernel command line, virtualization, security and more.
 - cgroup v2 at systemd's paths (`system.slice/<unit>`), `KillMode=`, and `MemoryMax/High`, `CPUQuota/Weight`, `TasksMax`, `IOWeight`. `MemoryPressureWatch=`/`MemoryPressureThresholdSec=` give the services `MEMORY_PRESSURE_WATCH`/`MEMORY_PRESSURE_WRITE` as systemd does (the cgroup's `memory.pressure`, `/dev/null` for `off`); without them sd-event daemons search /proc/pressure, which SELinux denies for some (systemd-hostnamed).
 - Sandboxing: `PrivateTmp`, `ProtectSystem`, `ProtectHome`, `Read{Write,Only}Paths`, `InaccessiblePaths`, `NoNewPrivileges`, `CapabilityBoundingSet`, `AmbientCapabilities`, `PrivateDevices`, `PrivateNetwork`, `PrivateIPC`, `PrivateMounts`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `ProtectProc`, `ProcSubset`, `PrivateUsers` (`self`, `identity`, `full`; `managed` needs systemd-nsresourced, so it gets the `self` mapping; if the namespace can't be set up the unit doesn't start, except on a kernel without user namespaces), with the same mounts, capability drops, syscall filters and implied `NoNewPrivileges=` as systemd. `PrivateNetwork=` also implies `PrivateMounts=` unless that is turned off and remounts `/sys` for the new network namespace, keeping the mounts below it; if the remount fails, the service still starts and logs it. Differences: each process of a unit (`ExecStartPre=`, main, `ExecStop=`) gets its own network/IPC/UTS namespace, where systemd shares one per unit; `ProtectControlGroups=private|strict` only make the cgroup tree read-only (no cgroup namespace). Every other directive is listed as "ignored" in the report.
@@ -328,7 +352,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - The units a service runs are those its s6-rc database was generated from, as systemd runs the units it loaded until `daemon-reload`: gen writes each unit into the database (a longrun's `data/unit`; every other unit and the index in the `data/` of the `uinitconverter-units` service, which is `usable` in the set and never runs), and the runner, the timers and initconvertd read them from the live database. A unit file edited without `systemctl daemon-reload` doesn't change what the next start runs, nor what `systemctl show` reports, and `systemctl status` warns that the unit file changed on disk (`NeedDaemonReload`, from the loaded files' paths and mtimes); units the database doesn't carry are loaded from disk on demand, as systemd loads any unit, and kept until the next reload. A rollback boot (`uinitconverter.db=previous`) runs the older database's units and reads its index. Units the daemon starts outside the database (template instances such as `user@UID.service`, `systemd-run` units, a socket started by hand) are written when it starts them, to `RUN_DIR/units/ID/snapshot`, and loaded again at each reload. The `confine` command of the hand-written s6 services (`dist/s6`) reads its unit file, which isn't in the database. Without a live database, or with one generated by an older version, the unit files are read as before.
 - Package installs and updates: the systemd RPM's file triggers run `systemctl daemon-reload`, which regenerates the s6 database, so a newly installed unit gets its s6 service right away (with dnf, GNOME Software or PackageKit alike); the new service starts as enabled or disabled in the s6 set as systemd's preset made it. On an update, the package's scriptlets mark its units with `Markers=+needs-restart`/`+needs-reload` (`SetUnitProperties`, which refuses the settings that confine or limit a unit, since it wouldn't apply them, and ignores others), and `systemctl enqueue-marked` (`EnqueueMarkedJobs`) then restarts the running ones or reloads them, as with systemd, in their `After=`/`Before=` order among themselves (tuned-ppd after tuned). A marked socket that its service's runner binds (cups.socket, cockpit.socket) restarts that service, once even when the service is marked too. For user units, the file trigger reloads `user@*.service` (the user manager re-executes on `ReloadSignal=`; the reload waits for its `RELOADING=1`/`READY=1`, as with `Type=notify-reload` everywhere) and runs `systemctl --user -M UID@ enqueue-marked` in each user manager, which goes through `systemd-run --pipe` (stdio passed as file descriptors) and `systemd-stdio-bridge`.
 - Transient units: `StartTransientUnit` for `.scope` and `.slice` units, with `PIDs` or `PIDFDs` (used by logind, podman and flatpak). Also `AttachProcessesToUnit`, `Scope.Abandon`, and the reference-counting calls (accepted). Scopes and slices are recorded in `/run/uinitconverter/units`, so a restarted daemon takes them over (session scopes keep working). The settings that confine or limit a scope or slice (`DevicePolicy=`, `DeviceAllow=`, `IPAddressDeny=`, `MemoryMax=`, `TasksMax=`, ...) are not applied: it starts without them, because machined, libvirt and the container tools send them and expect success, and initconvertd logs which ones (`... not applied to a scope: ...`).
-- **`systemd-run`**: transient `.service`, `.timer` and `.path` units, including auxiliary units (`--on-calendar`/`--on-active` send a timer and its service). Properties become a unit file in `/run/systemd/transient/`. A setting that confines the service and that it wouldn't get fails the call, and nothing is started: `SystemCallFilter=`, `RestrictAddressFamilies=`, `RestrictNamespaces=`, `IPAddressDeny=`, `DeviceAllow=`, `PrivateTmp=disconnected` and `PrivateUsers=self` and the like (use a unit file, where they are applied), `--root-directory=` and `--same-root-dir` (use `-p RootDirectory=`), a `+` path together with `RootDirectory=`, the old `InaccessibleDirectories=`, `ReadOnlyDirectories=` and `ReadWriteDirectories=`, and what the runner doesn't apply at all (`PrivatePIDs=`, `KeyringMode=private`, `TemporaryFileSystem=`, `BindReadOnlyPaths=`, `RootImage=`, `SELinuxContext=`, ...). Other settings that are not supported are left out: resource limits other than `MemoryMax=`, `MemoryHigh=`, `TasksMax=` and `CPUQuota=` (a percentage of memory or tasks too), `MountFlags=`, `BindPaths=`, `MountImages=`, a read-only (`:ro`) `StateDirectory=` or the like. `CapabilityBoundingSet=` and `AmbientCapabilities=` leave the service none of these capabilities, whichever they list. `InaccessiblePaths=`, `ReadOnlyPaths=` and `ReadWritePaths=` take absolute paths, literally (no specifiers). `DynamicUser=yes` brings `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp=yes`; in a unit file it only makes the user. With `RootDirectory=`, the `Protect*=` settings and `PrivateTmp=` cover the host's directories, not those in the new root. `systemd-run --wait` gets `PropertiesChanged` and the exit status. Finished transient units are unloaded.
+- **`systemd-run`**: transient `.service`, `.timer` and `.path` units, including auxiliary units (`--on-calendar`/`--on-active` send a timer and its service). Properties become a unit file in `/run/systemd/transient/`. A setting that confines the service and that it wouldn't get fails the call, and nothing is started: `SystemCallFilter=`, `RestrictAddressFamilies=`, `RestrictNamespaces=`, `IPAddressDeny=`, `DeviceAllow=`, `PrivateTmp=disconnected` and `PrivateUsers=self` and the like (use a unit file, where they are applied), `--root-directory=` and `--same-root-dir` (use `-p RootDirectory=`), a `+` path together with `RootDirectory=`, the old `InaccessibleDirectories=`, `ReadOnlyDirectories=` and `ReadWriteDirectories=`, and what the runner doesn't apply at all (`PrivatePIDs=`, `KeyringMode=private`, `TemporaryFileSystem=`, `BindReadOnlyPaths=`, `RootImage=`, `SELinuxContext=`, ...). Other settings that are not supported are left out: resource limits other than `MemoryMax=`, `MemoryHigh=`, `TasksMax=` and `CPUQuota=` (a percentage of memory or tasks too), `MountFlags=`, `BindPaths=`, `MountImages=`, a read-only (`:ro`) `StateDirectory=` or the like. `CapabilityBoundingSet=` and `AmbientCapabilities=` leave the service none of these capabilities, whichever they list. `InaccessiblePaths=`, `ReadOnlyPaths=` and `ReadWritePaths=` take absolute paths, literally (no specifiers). `DynamicUser=yes` brings `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp=yes`, as in a unit file. With `RootDirectory=`, the `Protect*=` settings and `PrivateTmp=` cover the host's directories, not those in the new root. `systemd-run --wait` gets `PropertiesChanged` and the exit status. Finished transient units are unloaded.
 - Template instances are created on demand without recompiling the database, for example `user@1000.service` and `user-runtime-dir@1000.service`. Their dependencies start first, and units that require a stopped unit are stopped with it. At shutdown, the active oneshot instances are stopped, so their `ExecStop=` runs (systemd-backlight@ saves the brightness); they are recorded in `/run/uinitconverter/dyn-oneshot`, so this also holds after the daemon was restarted. A restarted daemon also takes over the running instances (their service directories in `/run/uinitconverter/dyn`), so it reports and stops them as before. An instance whose service ended on its own (`Restart=` done with it) loses its `s6-supervise` and logger after 10 s: its result (`inactive`/`failed`) still shows, units that require it keep running, as under systemd, and the next start creates it again.
 - `ExecStop=` of a long-running service also runs when s6-rc stops it directly: at shutdown, `s6 live stop`, `s6 live reset`, a package update removing it. Each such service gets an s6-rc oneshot `UNIT.stop` that depends on it (so s6-rc takes it down first) and runs the `ExecStop=` with `$MAINPID` in its `down`, within `TimeoutStopSec=`. The daemon brings `UNIT.stop` up whenever s6-rc has the service up, and `systemctl stop` lets it run the `ExecStop=` (once). Oneshots with `RemainAfterExit=yes` always ran theirs from their own `down`. Differences: units that depend on the service are stopped beside its `ExecStop=`, not before it (nothing depends on `UNIT.stop`: on an upgrade s6-rc-update would restart every unit that gained a dependency on a new service); and `s6 process restart`/`s6-svc` act on the process alone, so no `ExecStop=` runs then. On-demand instances that have an `ExecStop=` (longruns too) are stopped by the daemon at shutdown.
 - Starting `poweroff.target`, `reboot.target` or `halt.target` (which is how logind powers off) runs the configured shutdown command.
@@ -367,6 +391,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - `Accept=yes` with more than one listener, anything but `ListenStream=` (or `vsock:`), and with a `Type=notify`, `forking` or `dbus` template: the socket is skipped, and `initconvert plan` gives the reason. An instance disappears when its connection ends, also when it failed: systemd keeps failed ones until `systemctl reset-failed`, so here they don't count in `systemctl --failed` (their result is in the socket's log and `ExecStopPost=`). Restarting or reloading a running connection fails. The template's `Wants=` and `Requires=` are started with the socket rather than per connection.
 - `Accept=no`: starting a `.socket` at run time still starts its service at once, and an on-demand service's requirements that are not on demand themselves are started at boot (s6-rc dependencies).
 - autofs: `.automount` units mount eagerly.
+- systemd's own services that are not in `INCLUDE` don't run, and starting one fails with "excluded by uinitconverter configuration": systemd-homed (`homectl`), systemd-machined (`machinectl`), systemd-userdbd, systemd-networkd, systemd-timesyncd and systemd-oomd among them. NetworkManager, chrony and earlyoom take the place of the last three; `userdbctl` still answers for the users in `/etc/passwd`.
 - systemd generators: none of the system's runs on the s6 boot (the user ones run in `systemd --user`). `/etc/fstab` is mounted by the `mount-fs` s6 service and the zram swap set up by the `zram` one; units that other generators would make (e.g. `systemd-gpt-auto-generator`'s, `rc-local`) don't exist there.
 - `AccuracySec=` (timers fire on time instead of coalescing), `WakeSystem=`, `OnClockChange=`, `OnTimezoneChange=`. These timer keys are accepted without effect, so the report doesn't list them as ignored.
 - `ReadWriteOnly=` in `.mount` units: accepted without effect, so the report doesn't list it as ignored. A mount that can't be read-write falls back to read-only, util-linux `mount`'s default (systemd's `ReadWriteOnly=no`). No Fedora unit sets it.
@@ -402,8 +427,10 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 | skalibs, execline, s6, s6-rc, s6-linux-init | PID 1, supervision, the service database. Fedora doesn't package them, and uinitconverter's releases don't include them: build them with `dist/rpm/build-skarnet-rpms.sh` |
 | s6-frontend (recommended) | The `s6` command (see [The `s6` command](#the-s6-command-s6-frontend)); built with the others |
 | mdevd (recommended) | Loads the drivers in the s6 initramfs (`--boot-only-s6=yes`); built with the others |
+| s6-networking, with s6-dns (recommended) | `s6-tcpserverd` for `Accept=yes` sockets on an IP port (`sshd.socket`); built with the others |
 | systemd | Not a package dependency (Fedora's base system has it), but it must stay installed: systemctl, udevd, journald, logind, `systemd --user`, tmpfiles, sysusers, libsystemd |
 | dbus-daemon | The system bus (`--systemd-activation`), or dbus-broker with `--bus=broker`; dbus-broker stays for the user bus |
+| dbus-tools | `dbus-send` in the shutdown, `dbus-uuidgen` for a missing `/etc/machine-id` |
 | util-linux | `mount`, `swapon`, `mountpoint` for mount units and early boot; `rfkill` for the radio state |
 | shadow-utils | `useradd` for the system users that stand in for `DynamicUser=` |
 | policycoreutils, policycoreutils-python-utils | `restorecon` and `semodule` for the SELinux module; `semanage` for `initconvert init` |
@@ -418,8 +445,9 @@ none is needed to build. Without one, the matching feature is missing:
 | `libselinux.so.1` (libselinux) | No labelling of `RuntimeDirectory=` & co., socket files and socket-unit sockets; services may get wrong labels. No SELinux access checks on D-Bus callers |
 | `libseccomp.so.2` (libseccomp) | `SystemCallFilter=` is skipped with a message, as in systemd without seccomp. fwupd refuses to start |
 
-**Recommended packages:** earlyoom (replaces systemd-oomd), chrony,
-NetworkManager, rsyslog or syslog-ng (only with `JOURNAL=no`).
+**Recommended packages:** earlyoom (replaces systemd-oomd), kbd (the console's
+keymap and font), chrony, NetworkManager, rsyslog or syslog-ng (only with
+`JOURNAL=no`, the default).
 
 **Build:** cargo and rust. The core uses zbus, tokio, futures-util, libc,
 rustix, jiff and serde (`Cargo.toml`); the standalone tools libc and rustix
@@ -439,7 +467,7 @@ host's init system is never touched.
 ```sh
 cargo build                           # the core; sandbox.sh builds the standalone tools
 tests/sandbox.sh ~/sdc-sandbox        # private s6-svscan, s6-rc and D-Bus bus
-tests/check.sh ~/sdc-sandbox          # about 310 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
+tests/check.sh ~/sdc-sandbox          # about 660 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
 tests/systemctl.sh status hello.service   # the real systemctl, in a namespace
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop
@@ -619,7 +647,7 @@ Services still not down 3 minutes after s6-rc began are killed, so a stop that
 never finishes can't keep the machine up.
 
 The skarnet versions and the SHA-256 sums of their tarballs (taken from the
-releases when each was pinned, last changed 2026-10-25) are pinned in one file, `dist/skarnet.versions`,
+releases when each was pinned; last changed on 2026-11-02, when s6-dns and s6-networking were added) are pinned in one file, `dist/skarnet.versions`,
 which the RPM build script reads: to move to new releases, edit that file
 only. execline is built as one multicall binary, `/usr/bin/execline`, so the
 SELinux module does not list its commands.
@@ -673,12 +701,15 @@ systemctl set-default graphical.target
 conflicts, `Service=` sockets, shutdown targets) is covered by the sandbox
 tests. The parts that need root (cgroup delegation, PAM sessions,
 `StartTransientUnit` creating cgroups, the real logind and `systemd --user`)
-are not in the sandbox tests; they have been checked on real boots of one
-Fedora 45 Workstation machine with SELinux enforcing: GDM login, a GNOME
-session with its user manager, and power off from the GNOME menu. Other
-machines are untested, so try it in a VM first. If login fails, check `journalctl -u
-systemd-logind` and `journalctl -u user@1000.service` (or `uinitconverter
-log UNIT`, which also works with `JOURNAL=no`).
+are not in the sandbox tests. `tests/vm-s6-boot.sh` and
+`tests/vm-user-manager.sh` check them for each release in a Fedora 45 Workstation VM with
+SELinux enforcing: GDM's login, the GNOME session and its user manager,
+logout and a new login, a user switch, lingering and SELinux-confined users,
+and reboots. They also run on the real boots of one Fedora 45 Workstation machine,
+power off from the GNOME menu included. Other
+machines are untested, so try it in a VM first. If login fails, check
+`initconvert log systemd-logind.service` and `initconvert log user@1000.service`
+(with `JOURNAL=yes` they show what `journalctl -u` does).
 
 ### The s6 user manager (removed)
 
@@ -821,7 +852,7 @@ and defaults). The most important keys:
 - `BUS`: `daemon` (default) or `broker`, the system bus of the s6 boot (`initconvert init --bus=`); read by the `dbus` s6 service (`initconvert svc dbus`).
 - `RESOLVED`: `yes` runs systemd-resolved; `no` (the default since rule 2, part 220; an update keeps an existing install's resolved with `RESOLVED=yes`) leaves its units out of `INCLUDE` (put the `resolv` s6 service into `uinitconverter-sysinit` too, as `initconvert init --resolved=no` does, or DNS breaks).
 - `INIT`: the init system units are translated for. Only `s6` exists yet; any other value stops every tool with a configuration error.
-- `TOOLS`: replaces, by name, the programs from other packages that uinitconverter's programs run (`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`), so a package can be swapped or installed elsewhere without a rebuild. Names not listed are looked up in `PATH` as before. It covers the s6/s6-rc tools, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, the programs `initconvert init` runs (`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl`, …) and `s6-log` in generated loggers. A service's state is read from its `supervise/status` (s6 2.15's format) without starting `s6-svstat`, so `s6-svstat=` only applies when that file has another format. The shell scripts and s6 service definitions in `dist/` still run them by name.
+- `TOOLS`: replaces, by name, the programs from other packages that uinitconverter's programs run (`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`), so a package can be swapped or installed elsewhere without a rebuild. Names not listed are looked up in `PATH` as before. It covers the s6/s6-rc tools, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, the programs `initconvert init` runs (`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl`, …) and `s6-log` in generated loggers. A service's state is read from its `supervise/status` (s6 2.15's format) without starting `s6-svstat`, so `s6-svstat=` only applies when that file has another format. The s6 service definitions in `dist/` still run them by name.
 - `ALLOW_UIDS`: non-root users allowed to manage units.
 - `USER_MANAGER`, `USER_EXCLUDE`, `USER_FALLBACK_ON`: removed with [the s6 user manager](#the-s6-user-manager-removed); still accepted and ignored.
 - `UDEV_DIR`, `UDEV_MONITOR`: where udev's database is (`/run/udev`; empty turns device-wanted units off) and whether to follow udevd's events.
@@ -848,6 +879,8 @@ crates/                    the core (one Cargo workspace)
                            which sockets are not opened
     snapshot.rs            the units a database was generated from, carried in it
     servicedir.rs          the files of an s6 service directory that runs a unit (execline run/finish, timeouts)
+    owndir.rs              directories and files below a path that a service's user may own
+    inotify.rs             a small inotify wrapper
     genout.rs              the lines initconvert-gen prints and the daemon reads (reload's result, plan's report)
   uinitconverter-install/        enable/disable/mask/preset, unit file state
   uinitconverter-exec/           how a service process is set up:
@@ -870,7 +903,8 @@ crates/                    the core (one Cargo workspace)
   uinitconverter-runner/         exec environment, readiness, restart policy (tool initconvert-runner)
     runner.rs              the Runner type and the run command
     runner/                finish.rs, oneshot.rs (up, down), control.rs (stop, reload), exec.rs,
-                           environment.rs, stdio.rs, sockets.rs, forking.rs,
+                           environment.rs, stdio.rs, tty.rs (getty's console settings),
+                           sockets.rs, forking.rs,
                            notify.rs (readiness helpers), status.rs (exit results),
                            connection.rs (Accept=yes: accept and connection)
     supervisor.rs          what the runner asks of s6-supervise
@@ -883,16 +917,24 @@ crates/                    the core (one Cargo workspace)
     daemon/                dispatch.rs, manager.rs (Manager methods), jobs.rs,
                            s6.rs (s6's tools), status.rs (unit states), startstop.rs,
                            beside.rs (starts beside a running s6-rc change),
+                           relations.rs (Conflicts=, PartOf=, StopWhenUnneeded=),
+                           held.rs (the units a job has taken on), changes.rs (what the
+                           periodic tasks wait for),
                            stored.rs (requests to the fd store),
-                           props.rs with props/: unit.rs, service.rs, types.rs,
+                           props.rs with props/: unit.rs, service.rs, types.rs;
+                           prop_order.rs (systemd's order), introspect.rs,
+                           private.rs (/run/systemd/private), received.rs
+                           (descriptors sent with messages),
                            scopes.rs (StartTransientUnit), accept.rs (Accept=yes
-                           connection instances), caller.rs, errors.rs, ...
+                           connection instances), caller.rs, errors.rs
   uinitconverter/                the initconvert command, which runs the right tool, and `initconvert init`;
                                  the boot's own steps (rule 6): early.rs (early boot), svc.rs (the
                                  hand-written s6 services' start), rc.rs (stage 2, shutdown,
                                  init-selinux), kinstall.rs (the kernel-install plugin),
                                  initramfs.rs (the s6 initramfs); early/: mounts.rs, devices.rs,
-                                 settings.rs, zram.rs; initramfs/: build.rs, image.rs (its steps)
+                                 settings.rs, zram.rs; initramfs/: build.rs, image.rs (its steps);
+                                 init.rs with init/: options.rs, checks.rs, boot.rs (the boot
+                                 entry), s6.rs, report.rs; paths.rs
 standalone/                separate projects, each with its own README and spec
   uinitconverter-fdstore/        file descriptor store server
   uinitconverter-journal-relay/  journald's client sockets to syslog (JOURNAL=no)
@@ -905,7 +947,8 @@ packages/                  RPM specs for the core tools (one per tool), their bu
 dist/rpm/                  specs and build script for the skarnet packages in dist/skarnet.versions
 tests/                     unprivileged sandbox, scenario checks, systemctl wrapper,
                            root/QEMU checks (bpf-root, linkwatch-check, initramfs, confine-vm),
-                           diagnostics, memory and hardening comparison, memory benchmark (VM),
+                           the GNOME VM (gnome-vm, vm-s6-boot, vm-user-manager; vm-bench: memory
+                           and boot times), diagnostics, memory and hardening comparison,
                            update-syscall-groups
 ```
 
