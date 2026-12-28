@@ -72,6 +72,8 @@ pub struct Relay {
     syslog: PathBuf,
     out: UnixDatagram,
     limits: Mutex<Limits>,
+    /// Whom to become (uid, gid) once the sockets are bound.
+    user: Option<(u32, u32)>,
 }
 
 /// What each user but root sent in its interval, and what was lost.
@@ -393,6 +395,7 @@ impl Relay {
             syslog: syslog.to_path_buf(),
             out,
             limits: Mutex::default(),
+            user: None,
         })
     }
 
@@ -461,6 +464,11 @@ impl Relay {
         // The sender's pid for SYSLOG_PID-less entries.
         let _ = sockopt::set_socket_passcred(&dgram, true);
         let _ = sockopt::set_socket_recv_buffer_size(&dgram, 8 << 20);
+
+        // Before anything a client sent is read.
+        if let Some(ids) = self.user {
+            crate::user::become_user(ids).map_err(|e| format!("giving up root: {e}"))?;
+        }
 
         let relay = Arc::new(self);
         let r = relay.clone();
@@ -561,10 +569,35 @@ fn raise_fd_limit() {
     );
 }
 
-/// Serve until killed.
-pub fn serve_forever(dir: &Path, syslog: &Path, ready_fd: Option<RawFd>) -> i32 {
+/// One thread per stream: the limit doesn't count for root, but for `user`,
+/// and the default depends on the memory.
+fn raise_thread_limit() {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let enough = STREAMS_MAX as u64 + 64;
+    let now = getrlimit(Resource::Nproc);
+    let raised = |limit: Option<u64>| limit.map(|l| l.max(enough));
+    let _ = setrlimit(
+        Resource::Nproc,
+        Rlimit {
+            current: raised(now.current),
+            maximum: raised(now.maximum),
+        },
+    );
+}
+
+/// Serve until killed, as `user` if there is one.
+pub fn serve_forever(
+    dir: &Path,
+    syslog: &Path,
+    ready_fd: Option<RawFd>,
+    user: Option<(u32, u32)>,
+) -> i32 {
     raise_fd_limit();
-    if let Err(e) = Relay::new(dir, syslog).and_then(Relay::start) {
+    if user.is_some() {
+        raise_thread_limit();
+    }
+    let started = Relay::new(dir, syslog).and_then(|r| Relay { user, ..r }.start());
+    if let Err(e) = started {
         eprintln!("initconvert-journal-relay: {e}");
         return 1;
     }

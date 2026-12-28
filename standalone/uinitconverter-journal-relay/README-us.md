@@ -36,12 +36,15 @@ directory that only you and root can write to, parent directories included (not 
 ## Run
 
 ```sh
-initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N]
+initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N] [--user NAME]
 ```
 
 - `--dir DIR`: where to create journald's sockets (default `/run/systemd/journal`).
 - `--syslog PATH`: the syslog socket to forward to (default `/dev/log`).
 - `--ready-fd N`: write a newline to fd N once listening (s6 readiness).
+- `--user NAME`: when it is started as root, the user it runs as once the sockets are bound
+  (`root`: stay root). The default is `uinitconverter-relay`, which the RPM creates
+  (`sysusers.conf`); if that user doesn't exist, the relay says so and stays root.
 
 Don't run it where journald runs (they use the same sockets). With uinitconverter
 installed as `JOURNAL=no`, the `journal-relay` s6 service runs it, and then it

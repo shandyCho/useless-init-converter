@@ -34,12 +34,15 @@ RPM: `./build-rpm.sh [OUTDIR]`가 `uinitconverter-journal-relay.spec`을 `~/rpmb
 ## 실행
 
 ```sh
-initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N]
+initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N] [--user NAME]
 ```
 
 - `--dir DIR`: journald 소켓을 만들 곳(기본값 `/run/systemd/journal`).
 - `--syslog PATH`: 전달할 syslog 소켓(기본값 `/dev/log`).
 - `--ready-fd N`: 소켓을 연 뒤 fd N에 줄바꿈을 씁니다(s6의 준비 완료 알림).
+- `--user NAME`: root로 시작했을 때, 소켓을 바인드한 뒤 실행할 사용자(`root`이면 그대로 root).
+  기본값은 RPM이 만드는(`sysusers.conf`) `uinitconverter-relay`이고, 그 사용자가 없으면 그렇다고
+  알리고 root로 계속 실행합니다.
 
 journald가 실행 중인 시스템에서는 실행하지 마세요(같은 소켓을 씁니다). uinitconverter를
 `JOURNAL=no`로 설치하면 `journal-relay` s6 서비스가 이것을 실행하며, 이때는 꼭

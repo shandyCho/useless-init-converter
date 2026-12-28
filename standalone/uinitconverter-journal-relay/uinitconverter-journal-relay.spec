@@ -1,5 +1,5 @@
 # Build with ./build-rpm.sh, which makes the source tarball (Cargo.toml
-# Cargo.lock src vendor .cargo under uinitconverter-journal-relay-VERSION/, with .cargo/config.toml
+# Cargo.lock sysusers.conf src vendor .cargo under uinitconverter-journal-relay-VERSION/, with .cargo/config.toml
 # pointing [source.crates-io] at vendor/) and defines build_release from the
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
@@ -36,10 +36,12 @@ cargo test --release --offline
 
 %install
 install -Dm0755 target/release/initconvert-journal-relay %{buildroot}%{_libexecdir}/uinitconverter/initconvert-journal-relay
+install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconverter-journal-relay.conf
 
 %files
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-journal-relay
+%{_prefix}/lib/sysusers.d/uinitconverter-journal-relay.conf
 
 %changelog
 * Mon Dec 28 2026 uinitconverter developers - 0.2.2-1

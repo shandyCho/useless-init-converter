@@ -7,13 +7,19 @@ use std::process::exit;
 
 mod relay;
 mod scm;
+mod user;
+
+/// Who the relay runs as when it is started as root (sysusers.conf).
+const USER: &str = "uinitconverter-relay";
 
 const USAGE: &str = "\
-usage: initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N]
+usage: initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N] [--user NAME]
 
   --dir DIR       where to create journald's sockets (default /run/systemd/journal)
   --syslog PATH   the syslog socket to forward to (default /dev/log)
   --ready-fd N    write a newline to fd N once listening (s6 readiness)
+  --user NAME     started as root: the user to run as once the sockets are
+                  bound (default uinitconverter-relay, if it exists)
 ";
 
 fn die(msg: &str) -> ! {
@@ -25,6 +31,7 @@ fn main() {
     let mut dir = PathBuf::from("/run/systemd/journal");
     let mut syslog = PathBuf::from("/dev/log");
     let mut ready_fd = None;
+    let mut name = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut val = || {
@@ -34,6 +41,7 @@ fn main() {
         match a.as_str() {
             "--dir" => dir = PathBuf::from(val()),
             "--syslog" => syslog = PathBuf::from(val()),
+            "--user" => name = Some(val()),
             "--ready-fd" => {
                 ready_fd = Some(
                     val()
@@ -48,5 +56,6 @@ fn main() {
             o => die(&format!("unknown option {o}")),
         }
     }
-    exit(relay::serve_forever(&dir, &syslog, ready_fd))
+    let user = user::target(name.as_deref(), USER).unwrap_or_else(|e| die(&e));
+    exit(relay::serve_forever(&dir, &syslog, ready_fd, user))
 }

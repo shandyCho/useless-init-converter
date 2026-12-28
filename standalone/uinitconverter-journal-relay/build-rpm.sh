@@ -82,7 +82,7 @@ else
     RELEASE=1.$(date +%Y%m%d%H%M%S)
     if commit=$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null); then
         RELEASE+=.g$commit
-        [ -z "$(git -C "$HERE" status --porcelain -- Cargo.toml Cargo.lock src "$NAME.spec")" ] || RELEASE+=.dirty
+        [ -z "$(git -C "$HERE" status --porcelain -- Cargo.toml Cargo.lock sysusers.conf src "$NAME.spec")" ] || RELEASE+=.dirty
     fi
 fi
 
@@ -98,7 +98,7 @@ stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/$NAME-$VERSION
 mkdir -p "$src/.cargo"
-cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/src" "$src/"
+cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/sysusers.conf" "$HERE/src" "$src/"
 (cd "$src" && cargo vendor --quiet --locked vendor)
 cat >"$src/.cargo/config.toml" <<'EOF'
 [source.crates-io]
