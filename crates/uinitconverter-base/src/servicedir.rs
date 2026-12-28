@@ -78,13 +78,15 @@ fn ms(usec: u64) -> u64 {
 }
 
 /// A logger's run script: s6-log into LOG_DIR/ID (`notify`: readiness on fd
-/// 3, s6-rc's loggers).
+/// 3, s6-rc's loggers). A missing LOG_DIR is made closed to other users
+/// (s6-log's files are readable by all), as `initconvert init` makes it.
 pub fn logger_run(log_dir: &Path, id: &str, notify: bool) -> String {
     let logdir = util::el_quote(&log_dir.join(id).display().to_string());
+    let top = util::el_quote(&log_dir.display().to_string());
     let s6log = util::el_quote(&tools::path("s6-log"));
     let d3 = if notify { " -d3" } else { "" };
     format!(
-        "{}if {{ mkdir -p {logdir} }}\n{s6log}{d3} n10 s1000000 T {logdir}\n",
+        "{}if {{ mkdir -p -m 0750 {top} }}\nif {{ mkdir -p {logdir} }}\n{s6log}{d3} n10 s1000000 T {logdir}\n",
         util::EXECLINE
     )
 }

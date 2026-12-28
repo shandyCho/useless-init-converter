@@ -316,7 +316,7 @@ fn configure_uinitconverter(ctx: &Ctx, s: &Settings) {
 
 /// LOG_DIR, also when JOURNAL=yes leaves it unset (a later --journal=no needs it).
 fn log_dir(cfg: &Config) -> String {
-    cfg.log_dir
+    cfg.log_dir_set
         .as_ref()
         .map(|d| d.display().to_string())
         .unwrap_or_else(|| DEFAULT_LOG_DIR.into())

@@ -180,6 +180,12 @@ fn accept_warnings(ld: &Loader, sock: &Unit) -> Vec<String> {
             "MaxConnections=/MaxConnectionsPerSource= limited to {c}/{lc} (s6-ipcserverd)"
         ));
     }
+    if tmpl.get("Service", "PAMName").is_some() {
+        w.push(format!(
+            "{}: PAMName= has no effect for connections: no account check, no session",
+            tmpl.id
+        ));
+    }
     let ty = tmpl.get("Service", "Type").unwrap_or_default();
     if ty != "oneshot" && !tmpl.get_all("Service", "ExecStartPost").is_empty() {
         w.push(format!(

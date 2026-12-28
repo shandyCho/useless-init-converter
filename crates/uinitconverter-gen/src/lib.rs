@@ -263,6 +263,40 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// Confinement that doesn't reach the service is in the report: an account
+    /// check that isn't made, paths protected on the host only.
+    #[test]
+    fn confinement_not_applied_is_reported() {
+        let warnings = |text: &str| {
+            let mut file = uinitconverter_base::unit::UnitFile::default();
+            file.parse_str(text);
+            keys::ignored_settings(&Unit {
+                id: "t.service".into(),
+                names: vec!["t.service".into()],
+                fragment: None,
+                dropins: Vec::new(),
+                load_state: LoadState::Loaded,
+                load_error: None,
+                file,
+            })
+            .join("\n")
+        };
+        let pam = "[Service]\nExecStart=/bin/true\nPAMName=login\n";
+        assert!(!warnings(pam).contains("PAMName"));
+        assert!(warnings(&format!("{pam}Type=forking\n")).contains("PAMName= has no effect"));
+        assert!(warnings(&format!("{pam}Type=oneshot\n")).contains("PAMName= has no effect"));
+
+        let root = "[Service]\nExecStart=/bin/true\nRootDirectory=/srv/t\n";
+        assert!(!warnings(&format!("{root}ProtectHome=no\n")).contains("RootDirectory"));
+        let w = warnings(&format!(
+            "{root}ProtectSystem=strict\nReadWritePaths=-+/data\nReadOnlyPaths=/x\n"
+        ));
+        assert!(
+            w.contains("ProtectSystem=, ReadWritePaths= not applied inside it"),
+            "{w}"
+        );
+    }
+
     /// The report lists what the runner ignores of an Accept=no socket with
     /// the service that gets it. Address lists on a port aren't ignored: that
     /// socket is skipped, and with it only what is started for the socket.

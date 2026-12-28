@@ -243,6 +243,50 @@ const SERVICE_KEYS: &[&str] = &[
     "MemoryPressureThresholdSec",
 ];
 
+/// With RootDirectory=, what protects paths protects the host's: the
+/// service's root is a directory like any other to it.
+fn outside_root(unit: &Unit) -> Option<String> {
+    unit.get("Service", "RootDirectory")?;
+    let on = |k: &&str| {
+        unit.get("Service", k)
+            .is_some_and(|v| uinitconverter_base::unit::parse_bool(&v) != Some(false))
+    };
+    let paths = |k: &&str| {
+        let words = unit.get_words("Service", k);
+        words
+            .iter()
+            .any(|w| w.trim_start_matches('-').starts_with('+'))
+    };
+    let mut keys: Vec<&str> = [
+        "ProtectSystem",
+        "ProtectHome",
+        "PrivateTmp",
+        "PrivateDevices",
+        "ProtectKernelTunables",
+    ]
+    .into_iter()
+    .filter(on)
+    .collect();
+    keys.extend(
+        [
+            "ReadWritePaths",
+            "ReadOnlyPaths",
+            "InaccessiblePaths",
+            "BindPaths",
+            "BindReadOnlyPaths",
+            "TemporaryFileSystem",
+        ]
+        .iter()
+        .filter(|k| paths(k)),
+    );
+    (!keys.is_empty()).then(|| {
+        format!(
+            "RootDirectory=: {}= not applied inside it, only to the host's paths",
+            keys.join("=, ")
+        )
+    })
+}
+
 /// Warnings for what the unit sets and uinitconverter doesn't act on.
 pub(super) fn ignored_settings(unit: &Unit) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -293,5 +337,11 @@ pub(super) fn ignored_settings(unit: &Unit) -> Vec<String> {
     if ty == "forking" && unit.get("Service", "PIDFile").is_none() {
         warnings.push("Type=forking without PIDFile=: main PID is guessed".into());
     }
+    if matches!(ty.as_str(), "forking" | "oneshot") && unit.get("Service", "PAMName").is_some() {
+        warnings.push(format!(
+            "PAMName= has no effect with Type={ty}: no account check, no session"
+        ));
+    }
+    warnings.extend(outside_root(unit));
     warnings
 }

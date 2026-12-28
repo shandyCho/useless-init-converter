@@ -78,6 +78,8 @@ pub struct Config {
     pub run_dir: PathBuf,
     /// When set, every longrun gets an s6-log consumer writing to LOG_DIR/<unit>.
     pub log_dir: Option<PathBuf>,
+    /// LOG_DIR as it is set, also with JOURNAL=yes.
+    pub log_dir_set: Option<PathBuf>,
     /// Unit name globs that are never translated.
     pub exclude: Vec<String>,
     /// Globs that are translated even if they match EXCLUDE.
@@ -317,6 +319,7 @@ impl Config {
             live_dir: PathBuf::from("/run/s6-rc"),
             run_dir: PathBuf::from(DEFAULT_RUN_DIR),
             log_dir: Some(PathBuf::from(DEFAULT_LOG_DIR)),
+            log_dir_set: None,
             exclude: [
                 "systemd-*",
                 "initrd-*",
@@ -511,6 +514,7 @@ impl Config {
     }
 
     fn finish(mut self) -> Config {
+        self.log_dir_set = self.log_dir.clone();
         if self.journal {
             for u in JOURNAL_UNITS {
                 if !self.include.iter().any(|i| i == u) {
