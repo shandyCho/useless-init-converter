@@ -29,6 +29,9 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   sets it (200 s, with `RestartSec=30`); with the default 10 s used instead, the
   limit was never reached, and it would have been restarted for ever if it kept
   failing.
+- **A restart could wait for itself**: of a unit that a template instance is
+  bound to (`user-runtime-dir@UID` with `user@UID`), or of units that need each
+  other. The job never ended, and neither did later ones for that unit.
 - **The report names `TimeoutStopFailureMode=` once**, with the number of units.
   Fedora sets it for every service, and the other warnings were lost among these.
 
@@ -71,6 +74,25 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   - **Log entries that are sent as a file descriptor** (too large for a
     datagram) are refused by the journal relay (`JOURNAL=no`, Linux 6.16 and
     newer). On older kernels it logs that a user can still block it.
+  - **`DynamicUser=yes` in a unit file brings the protections it implies**
+    (`ProtectSystem=strict`, `PrivateTmp=` and others), and its state, cache and
+    log directories are 0700. `PrivateTmp=disconnected` works.
+  - **A service whose cgroup can't be made or entered doesn't start**; before, it
+    ran outside it. `ExecReload=` and `ExecStop=` run in the service's cgroup.
+  - **`systemctl set-property` of a limit or a protection is an error**
+    (`MemoryMax=`, `DevicePolicy=`); before, it reported success and did
+    nothing. Use a drop-in.
+  - **`systemctl start` by a user who isn't root**, of a unit file newer than the
+    last `daemon-reload`, needs the right to reload too. A socket's job needs
+    the right for its service.
+  - **A user other than root** can have 256 D-Bus calls in progress. With
+    `JOURNAL=no`, the journal relay takes 5000 messages in 30 s and 1024 streams
+    of each such user, and says how many were left out or lost; rsyslog takes
+    20,000 messages in 30 s of one process on `/dev/log`.
+  - **`initconvert log`** shows control characters as `\x1b` on a terminal.
+  - **The generated units are readable by root only** (`data/unit`, `snapshot`).
+  - **The report** names `PAMName=` and `RootDirectory=` settings that don't reach
+    the service.
   - **Running services keep their old notify socket** until they are restarted;
     after the update, a reboot is best.
   - **The fd store** answers each request by itself, and each wait for it ends

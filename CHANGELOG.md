@@ -28,6 +28,9 @@
   이름이며 systemd는 지금도 받습니다. Fedora의 intel_lpmd가 씁니다(200초,
   `RestartSec=30`). 전에는 기본값 10초를 써서 제한에 걸리지 않았고, 계속 실패하면 끝없이
   다시 시작했을 것입니다.
+- **재시작이 자기 자신을 기다릴 수 있었습니다.** 템플릿 인스턴스가 묶여 있는 유닛
+  (`user@UID`가 묶인 `user-runtime-dir@UID`)이나 서로를 필요로 하는 유닛의 경우입니다.
+  작업이 끝나지 않았고, 그 유닛의 다음 작업도 마찬가지였습니다.
 - **보고서가 `TimeoutStopFailureMode=`를 유닛 수와 함께 한 번만 적습니다.** Fedora가 모든
   서비스에 설정하는 것이라 다른 경고가 그 사이에 묻혔습니다.
 
@@ -68,6 +71,21 @@
   - **파일 디스크립터로 보내는 로그**(데이터그램에 담기에 너무 큰 것)는 journal relay가
     거부합니다(`JOURNAL=no`, Linux 6.16 이상). 더 오래된 커널에서는 사용자가 아직 relay를
     막을 수 있다고 로그에 남깁니다.
+  - **유닛 파일의 `DynamicUser=yes`에 딸린 보호도 적용합니다**(`ProtectSystem=strict`,
+    `PrivateTmp=` 등). 상태, 캐시, 로그 디렉터리는 0700입니다. `PrivateTmp=disconnected`가
+    작동합니다.
+  - **cgroup을 만들거나 들어갈 수 없는 서비스는 시작하지 않습니다.** 전에는 그 밖에서
+    실행됐습니다. `ExecReload=`와 `ExecStop=`은 서비스의 cgroup에서 실행합니다.
+  - **제한이나 보호 설정의 `systemctl set-property`는 오류입니다**(`MemoryMax=`,
+    `DevicePolicy=`). 전에는 성공했다고 하고 아무것도 하지 않았습니다. 드롭인을 쓰세요.
+  - **root가 아닌 사용자의 `systemctl start`**는 마지막 `daemon-reload`보다 새로운 유닛
+    파일이면 재적재 권한도 필요합니다. 소켓의 작업에는 그 서비스에 대한 권한이 필요합니다.
+  - **root가 아닌 사용자**는 D-Bus 호출을 동시에 256개까지 할 수 있습니다. `JOURNAL=no`이면
+    journal relay가 그런 사용자마다 30초에 메시지 5000개, 스트림 1024개를 받고, 뺀 것과
+    잃은 것의 수를 알립니다. rsyslog는 `/dev/log`에서 프로세스마다 30초에 20,000개를 받습니다.
+  - **`initconvert log`**는 터미널에서 제어 문자를 `\x1b`처럼 보여 줍니다.
+  - **생성된 유닛**(`data/unit`, `snapshot`)은 root만 읽습니다.
+  - **보고서**가 서비스에 닿지 않는 `PAMName=`과 `RootDirectory=` 설정을 알려 줍니다.
   - **실행 중인 서비스는 다시 시작할 때까지 이전 notify 소켓을 씁니다.** 업데이트 뒤에는
     재부팅하는 것이 가장 좋습니다.
   - **fd store**는 요청을 각각 따로 처리하고, 응답을 기다리는 시간은 한 번에 최대
