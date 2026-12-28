@@ -14773,3 +14773,22 @@ The owner pushed main and published v0.5.3 (14:19:38 KST), the latest release. C
 2. After the next reboot of the owner's machine: the "previous shutdown" row for this code. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
 3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 304: 0.5.3 on the real machine, and its shutdown
+
+No code change. The owner installed 0.5.3's release RPMs (all ten, gbeb6280), ran `initconvert init --yes` at 14:22, powered off and booted at 15:03:58.
+
+- **"Previous shutdown" row: holds** (14:22:52, `poweroff.target`; the first shutdown on this machine of a boot with part 298's code, by 0.5.3's daemon after `init` restarted it at 14:22:08): both logs are from it, 0 denials, none of the error lines, no `took` line; 4.7 s from "shutdown starts" to the kernel log's last line (5.5 s in parts 297 and 299). The session scope was empty after 0.34 s. NetworkManager was down (53.62) before `uinitconverterd` (53.71) and `dbus` began to stop.
+- **This boot:** `running`, also `--user`; no failed units; `ausearch` since boot: no matches; the catch-all log has only the condition skips, the known vconsole-setup lines and `rpc-statd-notify`'s (part 299). firewalld up at 6.366 s, NetworkManager began to start at 6.511 s.
+- **Other lines of the boot before, none new:** `cups.path: starting cups.service: ... Broken pipe` is the daemon's restart by `init` (pathunit.rs reconnects and tries again); two s6-ftrigrd crashes of user 1000 at 13:32 are from the sandbox runs; `zram0: ... Device or resource busy` was ignored by zram-generator this time.
+
+### Current state
+
+0.5.3 is published and runs on the owner's machine.
+
+### Next steps
+
+1. When the owner says so (users need time to update): the details of parts 294, 295 and 298 in the changelog pair, and in those parts.
+2. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
+3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
