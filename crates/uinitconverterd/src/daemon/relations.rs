@@ -166,7 +166,15 @@ impl Daemon {
                 );
             }
             for (did, du) in found {
-                if !seen.insert(did.clone()) || !self.is_up(&did, &du).await {
+                if !seen.insert(did.clone()) {
+                    continue;
+                }
+                let up = if then == "stop" {
+                    self.is_up(&did, &du).await
+                } else {
+                    self.runs(&did, &du).await
+                };
+                if !up {
                     continue;
                 }
                 eprintln!("initconvertd: {then} {did} ({key}={id})");

@@ -200,12 +200,39 @@ impl Daemon {
     }
 
     /// Runtime status of a unit, combining s6-rc state, s6-svstat and the
-    /// runner's state files.
+    /// runner's state files. A unit with a job is `activating` or
+    /// `deactivating`, also while the job still waits.
     pub(super) async fn unit_status(
         &self,
         id: &str,
         active: &BTreeSet<String>,
         unit: &Unit,
+    ) -> Status {
+        self.status_with(id, active, unit, true).await
+    }
+
+    /// Whether a try-restart of the unit does something: it runs, whatever
+    /// jobs wait for it, or a job is starting it.
+    pub(super) async fn runs(&self, id: &str, unit: &Unit) -> bool {
+        let starting = self.jobs.lock().unwrap().values().any(|j| {
+            j.unit == id && matches!(j.jtype.as_str(), "start" | "restart" | "reload-or-restart")
+        });
+        if starting {
+            return true;
+        }
+        let active = self.active_atoms().await;
+        matches!(
+            self.status_with(id, &active, unit, false).await.active,
+            "active" | "activating" | "reloading"
+        )
+    }
+
+    async fn status_with(
+        &self,
+        id: &str,
+        active: &BTreeSet<String>,
+        unit: &Unit,
+        jobs: bool,
     ) -> Status {
         let st = state::for_unit(&self.cfg.run_dir, id);
         let result = st
@@ -238,7 +265,13 @@ impl Daemon {
             return s;
         }
 
-        if let Some(job) = self.jobs.lock().unwrap().values().find(|j| j.unit == id) {
+        if let Some(job) = self
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .find(|j| jobs && j.unit == id)
+        {
             match job.jtype.as_str() {
                 "stop" => (s.active, s.sub) = ("deactivating", "stop"),
                 "reload" => {}

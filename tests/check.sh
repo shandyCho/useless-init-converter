@@ -404,6 +404,19 @@ expect_state sock.service active/running
 [ "$old" != "$new" ] && [ "$new" != 0 ] && ok "marked socket restarted its service ($old -> $new)" || bad "marked sock.socket: $old -> $new"
 expect_eq "one job for the socket and its service" "$jobs" "1"
 grep -q "marked sock.socket" "$W/daemon.log" && bad "marked sock.socket logged an error" || ok "marked socket: no error"
+# Marked, but not running: nothing is started, neither the skipped service
+# (even if its condition holds by now) nor what is bound to it (sssd).
+rm -f "$R/mk-bound.out"
+touch "$R/mk-main.conf"
+for u in mk-main.service mk-bound.socket; do
+    call SetUnitProperties 'sba(sv)' $u true 1 Markers as 1 +needs-restart
+done
+call EnqueueMarkedJobs
+sleep 1.5
+expect_eq "marked units that don't run stay off" "$(cat "$R/mk-bound.out" 2>/dev/null)" ""
+expect_state mk-main.service inactive/dead
+expect_state mk-bound.service inactive/dead
+rm -f "$R/mk-main.conf"
 
 section "errors"
 $B call $MGR StartUnit ss nope.service replace 2>&1 | grep -q "not found" && ok "unknown unit error" || bad "unknown unit error"

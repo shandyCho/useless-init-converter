@@ -716,6 +716,15 @@ packages)
     packages upgrade upgrade
     [ "$v0" != "$(rpm -q "${pkgs[@]}")" ] || echo "   nothing newer: the reinstall below is the test"
     packages reinstall reinstall
+    # sssd without a configuration: skipped, its responders off. All of them
+    # are marked, and none may be started (work_history part 311).
+    if [ -e /etc/sssd/sssd.conf ] || ! rpm -q --quiet sssd-common; then
+        echo "SKIP sssd (configured or not installed)"
+    else
+        transaction sssd reinstall sssd-common
+        x=$(systemctl is-active sssd.service sssd-{nss,pam,autofs}.service | sort -u | tr '\n' ' ')
+        [ "$x" = "inactive " ] && ok "sssd: the services that were off stay off" || bad "sssd: started by the update: $x"
+    fi
     ;;
 kernel)
     rm -f /root/new-kernel

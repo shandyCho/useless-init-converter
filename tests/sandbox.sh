@@ -455,6 +455,35 @@ ExecStart=/bin/sh -c 'sleep 0.3; [ -e $R/mk-slow.ready ] || { echo failed >> $R/
 WantedBy=multi-user.target
 EOF
 
+# As sssd without a configuration: the main service is skipped, and its
+# responders (off, bound to it) fail without it. An update marks them all.
+cat > "$U/mk-main.service" <<EOF
+[Unit]
+ConditionPathExists=$R/mk-main.conf
+[Service]
+ExecStart=/bin/sh -c 'echo main >> $R/mk-bound.out; exec sleep 1000'
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > "$U/mk-bound.service" <<EOF
+[Unit]
+After=mk-main.service
+BindsTo=mk-main.service
+RefuseManualStart=true
+[Service]
+ExecStart=/bin/sh -c 'echo bound >> $R/mk-bound.out; exit 3'
+Restart=on-failure
+EOF
+cat > "$U/mk-bound.socket" <<EOF
+[Unit]
+After=mk-main.service
+BindsTo=mk-main.service
+[Socket]
+ListenStream=$R/mk-bound.sock
+[Install]
+WantedBy=mk-main.service
+EOF
+
 # Like user@.service: the reload is done when READY=1 follows RELOADING=1.
 cat > "$U/notreload.service" <<EOF
 [Unit]
@@ -1348,7 +1377,7 @@ WantedBy=multi-user.target
 EOF
 
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service fw.service fw-gate.service fw-note.service fw-set.service fw-tab.service net.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service mk-main.service fw.service fw-gate.service fw-note.service fw-set.service fw-tab.service net.service >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"

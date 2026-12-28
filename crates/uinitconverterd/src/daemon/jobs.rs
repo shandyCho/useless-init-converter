@@ -211,6 +211,12 @@ impl Daemon {
         jtype: &str,
         mode: &str,
     ) -> &'static str {
+        // As systemd, nothing for a unit that doesn't run, nor for the
+        // units bound to it. For s6-rc it may be up: a skipped or failed
+        // start is.
+        if matches!(jtype, "try-restart" | "reload-or-try-restart") && !self.runs(id, unit).await {
+            return "done";
+        }
         // A restart's BindsTo= dependents that run now: systemd's restart
         // job adds a try-restart for each when the transaction is built, so
         // they come back after it even if they stopped meanwhile (wireplumber
@@ -238,7 +244,10 @@ impl Daemon {
     async fn bound_up(&self, id: &str) -> Vec<(String, Unit)> {
         let mut out = Vec::new();
         for (did, du) in self.reverse(id, "BindsTo") {
-            if did != id && self.is_up(&did, &du).await {
+            // Not is_up(): a package update marks a service and the ones
+            // bound to it, and a waiting try-restart isn't a running unit
+            // (sssd's responders were started this way, and failed).
+            if did != id && self.runs(&did, &du).await {
                 out.push((did, du));
             }
         }
