@@ -14929,3 +14929,38 @@ Parts 307 to 309 are local, not pushed and not on the real machine, which runs 0
 
 1. The owner's decision: `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended, nor is s6-fdholderd per unit.
 2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
+
+## 2026-12-29, part 310: one fd store server, known by its protocol; a restart lost cups.sock
+
+Commits 312f878, a23a675, 39f534c, 4d8c446.
+
+**One fd store server.** The owner's decisions, in this order:
+1. initconvertd's own server goes; `initconvert-fdstore` is the only one. Two servers of the same thing, kept in step by hand.
+2. The protocol gets a specification, so that anyone can write a server: `docs/fdstore-protocol.md` and `-us.md`, version 1. `<max>` in PUT is mandatory now.
+3. Not a required package (this replaced an earlier wish to require it): `initconvert init` looks for a server that works and, without one, says what to install and ends. It starts the program on a socket of its own and tries PUT, GET and DEL (`fdstore::try_server`) *before* it changes anything, so there is nothing to roll back. The spec only recommends uinitconverter-fdstore.
+- One fixed place, `/usr/libexec/uinitconverter/initconvert-fdstore`; no config key and no virtual Provides.
+- `tests/fdstore_server.rs` (base crate) checks a server against the protocol: ours and a Python one written from the document alone pass its nine cases; four servers broken on purpose were each caught. The Python one also showed a gap in the document: who makes the socket's directory (`svc fdstore` does).
+- If the server is removed after init, the system still boots, without held sockets and with `systemd-run --pipe` failing.
+- The other standalone tools (owner's question): journal-relay and linkwatch duplicate nothing in initconvertd, so there is nothing to merge. init now warns when linkwatch is missing.
+
+**Duplicates between the core tools** (owner's question): none does another's work. Of five copied pieces the owner chose three: `--config` (`config::take_config_arg`), svc's has()/restorecon() (early's now), the runner's wait after a failed start (`ready_and_wait`). Left alone, as too risky for the gain: the fork and signal set-up in exec.rs and forking.rs (they forward different signals), and glob_any. The three saved 17 lines, not the 60 estimated.
+
+**Bugs found**
+- **A restart removed the path of a RemoveOnStop= socket** (in 0.5.2 too): after `systemctl restart cups`, /run/cups/cups.sock was gone. The runner counted a restart job as a stop, while the fd store kept the socket. Found by the VM check of the Python server, not by the suites: no test socket had RemoveOnStop=.
+- **`s6-rc -d` and `-u` by hand** left such a service waiting on a socket without a path: only initconvertd dropped held sockets. The runner does it too now, for RemoveOnStop= sockets only.
+- Two linkwatch tests shared a temp file: 29 of 300 runs failed.
+- My own: two sandboxes at once need an XDG_RUNTIME_DIR each, or they delete each other's files.
+
+**Size.** Rust without the tests: 37,425 to 36,636 lines.
+
+**Tests.** On the last commit: sandbox default 651, `SANDBOX_JOURNAL=no` 665; VM, SELinux enforcing, `default` 55, 8, 55 and `upgrade` from 0.5.2 10, 10, 54; none failed. The runner's unit tests 17; the whole workspace, 265, before the last change to the runner. In that VM by hand: cups.sock keeps its inode over restarts, stop/start and `s6-rc -d`/`-u` make a new one, and lpstat reaches cups through it after stop/start. Without the fix exactly the one new check failed, in both sandboxes. On the fd store commit's code: `SANDBOX_S6NET_BIN` 649, `SANDBOX_BUS=broker` 650, the sandbox with the Python server 649, the standalone projects' tests; in the VM init without a server, with `/usr/bin/true` and with the Python server, and boots with the Python server and with none. Not run again: `tests/confine-vm.sh`, `rollback`.
+
+### Current state
+
+Parts 307 to 310 are local, not pushed and not on the real machine, which runs 0.5.3. There, until the update, use `systemctl stop` and `start` for cups, not `restart`. Versions and changelogs are left for the release: it must name the two removals, the way from 0.3.0, the fd store server that init asks for, and the cups fix.
+
+### Next steps
+
+1. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers" and `systemctl restart cups` with /run/cups/cups.sock still there.
+2. The release, when the owner wants it.
+3. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's); s6-fdholderd per unit.
