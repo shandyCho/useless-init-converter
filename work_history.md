@@ -14792,3 +14792,24 @@ No code change. The owner installed 0.5.3's release RPMs (all ten, gbeb6280), ra
 2. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
 3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 305: memory benchmark, systemd against s6, in the VM
+
+The owner asked for a benchmark in the VM and its results in the docs. No code change.
+
+- **tests/vm-memory-bench.sh** (`prepare`, `run N`, `report`): three images on one base (stock systemd; s6 with init's defaults; s6 with `--journal=yes --resolved=yes --bus=broker`), booted at the same time from fresh overlays, a memcompare.sh snapshot at the idle GNOME desktop. It checks each boot's PID 1, journald, resolved and bus.
+- **420 s after boot, not 300:** dnf5daemon-server gives back about 115 MiB some 370 s after boot, with either init; then the total moves by 1 to 2 MiB (watched to 620 s).
+- **Results** (0.5.3's RPMs, 6 boots each, medians in MiB; the table is in "Memory benchmark" in the docs/etc pair): total - available systemd 1225.7, s6 1221.7, s6-same 1189.3; total - free - cache 963.0, 1040.6, 1012.8. No failed unit but mcelog.service, with either init (no such device in the VM).
+- **Why the two totals disagree:** the systemd boot has about 94 MiB of page cache on no LRU list, `Unevictable`, charged to the root cgroup only and still there after drop_caches; the unpacked dracut initramfs is 94.7 MiB in whole pages. On the s6 boot 1.6 MiB is left, of 38.4. That it is the initramfs is from the matching size, not from finding who holds it. Not measured: the s6 boot with dracut's initramfs.
+- **Bugs found and fixed in the older tools:** memcompare.sh counted `initconvert*` as "other" since the rename (now init, and initconvert-journal-relay and syslog-ng logging; a check in memtest-check.sh); its and memtest.sh's "used (as free)" is not what procps-ng 4's `free` shows (that is total - available) and is called "total - free - cache" now. The totals in earlier entries are not concerned; the split into groups since the rename is.
+- The November snapshots in ~/uinitconverter-mem are gone from this machine; their medians stay in the docs.
+
+**Tests:** memtest-check.sh 93/0; `bash -n` and shellcheck on the changed scripts. Not run again: the suites (nothing they build or run changed).
+
+### Current state
+
+0.5.3 is published and runs on the owner's machine. The benchmark's images and results are in ~/uinitconverter-vm/bench.
+
+### Next steps
+
+As in part 304.
