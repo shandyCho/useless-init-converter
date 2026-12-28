@@ -14703,3 +14703,20 @@ No code change. The owner installed part 298's ten RPMs (0.5.2-1.20261228124538.
 3. After the next reboot: the "previous shutdown" row for this build. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
 4. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 300: `SYSLOG=syslog-ng` in the VM
+
+No code change. Part 299's first step before the release, with part 298's RPMs (0.5.2-1.20261228124538.gbbc44e3.dirty), syslog-ng 4.12.0-3.fc45, Enforcing.
+
+- `SYSLOG=syslog-ng tests/vm-s6-boot.sh ~/uinitconverter-vm default`: 96/0, a reboot included.
+- **Control characters** (9d5f39e), by hand on that boot: in messages sent to `/dev/log` and through journal-relay, the escape codes, a newline and a bell arrive as `?`, in the program's name too; a tab and Korean text stay. `/var/log/messages` and `secure` are 0600.
+- **journal-relay's limits** (fd098ed): 7000 messages at once from one user. 1538 were logged, 3413 reported as lost ("syslog had no room", `net.unix.max_dgram_qlen` is 10), 2049 left out by the limit of 5000 in 30 s: every one is accounted for. The last losses are reported with the next message that gets through, here 20 s later.
+
+### Current state
+
+As in part 299.
+
+### Next steps
+
+1. The next release (core, fdstore, journal-relay and linkwatch; the standalone versions need a bump).
+2. Part 299's steps 2 to 5.
