@@ -14813,3 +14813,27 @@ The owner asked for a benchmark in the VM and its results in the docs. No code c
 ### Next steps
 
 As in part 304.
+
+## 2026-12-28, part 306: the docs/etc pair brought up to date; boot and shutdown times in the VM
+
+The owner asked for docs/etc.md to be updated from the source and the measurements, with missing data from the VM. No program code changed.
+
+- **Corrected against the source** (both languages): `JOURNAL=no` is the default in two places that said otherwise; `DynamicUser=` under systemd-run; the Dependencies table (dbus-tools, s6-networking and s6-dns, kbd); about 660 scenario checks; the source layout; the VM in the test status; about 50,000 lines of Rust with the tests (was 29,000). New under "Not implemented": systemd's own services outside `INCLUDE` don't run, and `homectl` and `machinectl` fail (checked in the VM). The limits and time-outs named there were right.
+- **tests/vm-memory-bench.sh is tests/vm-bench.sh now** (part 305 names the old one): `memory`, `boot` (boot and shutdown times) and a fourth configuration, `s6-dracut` (`--boot-only-s6=no`); `RESULTS=` for another results directory.
+- **Times** (10 each, medians in s; systemd, s6, s6-same, s6-dracut): kernel start to GNOME Shell ready 8.7, 4.4, 4.2, 7.5; `systemctl poweroff` to QEMU's exit 2.5, 5.3, 5.3, 5.0. So about 3 of the 4 s are the initramfs. Why the shutdown takes 3 s longer wasn't looked into. No core dump in the 44 shutdowns.
+- **Memory with Fedora's initramfs** (4 boots each, at the same time, total - available, MiB): s6-dracut 1327, s6 1234, systemd 1235; 97 MiB of it is never freed. This fits part 305's explanation of the equal totals.
+- **A trap:** the first s6-dracut image was prepared an hour after the others and gave 1415, because GNOME Software had 80 MiB more in memory (177 against 97). Its memory results were dropped (results-late); the image measured was made from the s6 one. The boot times are the first image's.
+- **Hardening, 0.5.3 in the VM** (26 services on both boots): 1 weaker, 77 different. The weaker one: `uresourced` has `/run` writable, systemd has it read-only. It has `ProtectSystem=strict` with `ReadWritePaths=/run/systemd`; the other services with a read-only `/` that run on both boots have `/run` writable with systemd too. We keep `/run` writable under strict (parts 55 and 56, a recorded decision), so this case is left as it is.
+- **gnome-shell at the session's end:** a second hang like part 108's, on 2026-11-20 at 03:08:17 (`stop-sigterm` timed out, SIGABRT, 5 s), found from its core and user@1000's log. It is 1 of the 30 session ends in that log since 2026-11-20; no crash.
+
+**Tests:** `bash -n` and shellcheck on vm-bench.sh; the docs' internal links. Not run again: the suites (nothing they build or run changed).
+
+### Current state
+
+0.5.3 is published and runs on the owner's machine. The benchmark's images and results are in ~/uinitconverter-vm/bench (results, results-initramfs, harden).
+
+### Next steps
+
+As in part 304, and if the owner wants them:
+1. Where the s6 shutdown's extra 3 s go.
+2. `/run` read-only for a unit like uresourced, once it is known when systemd does that.
