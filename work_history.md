@@ -14665,7 +14665,8 @@ The owner asked for the 91 low findings too. 78 are fixed here, 9 already were (
 
 **Tests:** unit 270/0; standalone fdstore 12, journal-relay 13, notify 10, linkwatch 10; sandbox 660/0, `SANDBOX_JOURNAL=no` 674/0, `SANDBOX_FDSTORE=no` 658/0, `SANDBOX_BUS=broker` 661/0; tests/confine-vm.sh as real root 155/0; memtest-check.sh 92/0, hardencompare-check.sh 49/0. dist/syslog-ng.conf in a Fedora 45 container (syslog-ng 4.12.0): a message with escape codes and a newline arrives as one line with `?`. RPMs with `%check`: all ten build (0.5.2-1.20261228124538.gbbc44e3.dirty: that commit with d982475's changes).
 VM (bbc44e3's core RPMs, SELinux enforcing, two VMs at a time), 0 failed: `default`, `rollback`, `upgrade` from 0.5.1, `old-config`, `update`, vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. `stuck`: 128/1, then twice 129/0. The one failure: `stopping user-runtime-dir@1000.service took 2.1 s`, in the reboot during the boot's own change. That time includes `user@1000`'s stop (part 168), and the line was seen with older builds too (parts 167 and 286); RPMs were being built beside that run. The cause wasn't established.
-Not run: this build on the real machine, `BUS=broker` and `SYSLOG=syslog-ng` in the VM.
+With the `%check` build's RPMs, `BUS=broker` as on the owner's machine: `default` 96/0.
+Not run: this build on the real machine, `SYSLOG=syslog-ng` in the VM.
 
 ### Current state
 
