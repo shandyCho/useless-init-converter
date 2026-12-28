@@ -305,10 +305,7 @@ impl Daemon {
                 return s;
             }
             if sv.up {
-                s.main_pid = st
-                    .get(keys::MAIN_PID)
-                    .and_then(|p| p.parse().ok())
-                    .unwrap_or(sv.pid);
+                s.main_pid = st.process(keys::MAIN_PID).unwrap_or(sv.pid);
                 (s.active, s.sub) = if sv.ready {
                     ("active", "running")
                 } else {
@@ -416,10 +413,7 @@ impl Daemon {
                     return s;
                 }
                 if sv.up {
-                    s.main_pid = st
-                        .get(keys::MAIN_PID)
-                        .and_then(|p| p.parse().ok())
-                        .unwrap_or(sv.pid);
+                    s.main_pid = st.process(keys::MAIN_PID).unwrap_or(sv.pid);
                     if sv.ready {
                         let reloading = self
                             .jobs

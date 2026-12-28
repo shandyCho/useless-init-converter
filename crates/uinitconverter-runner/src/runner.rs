@@ -104,7 +104,14 @@ impl Runner {
     /// Group= or SupplementaryGroups= that doesn't resolve fails it.
     pub fn new(cfg: Config, name: &str, starting: bool) -> Result<Runner, String> {
         let snap = crate::snapshot::Units::new(&cfg).get(name);
-        Self::from_snapshot(cfg, name, snap, starting)
+        Self::from_snapshot(cfg, name, snap, starting, false)
+    }
+
+    /// new() to start `name`, the instance for one client of an Accept=yes
+    /// socket.
+    pub(super) fn for_connection(cfg: Config, name: &str) -> Result<Runner, String> {
+        let snap = crate::snapshot::Units::new(&cfg).get(name);
+        Self::from_snapshot(cfg, name, snap, true, true)
     }
 
     /// `confine`: a hand-written s6 service (dist/s6) gets the sandbox of a
@@ -113,7 +120,7 @@ impl Runner {
     pub fn new_from_disk(cfg: Config, name: &str, starting: bool) -> Result<Runner, String> {
         let ld = Loader::new(&cfg);
         let snap = crate::snapshot::Snapshot::take(&ld, ld.load(name));
-        Self::from_snapshot(cfg, name, snap, starting)
+        Self::from_snapshot(cfg, name, snap, starting, false)
     }
 
     fn from_snapshot(
@@ -121,6 +128,7 @@ impl Runner {
         name: &str,
         snap: crate::snapshot::Snapshot,
         starting: bool,
+        connection: bool,
     ) -> Result<Runner, String> {
         let crate::snapshot::Snapshot { unit, dir_deps, .. } = snap;
         if unit.load_state != LoadState::Loaded {
@@ -138,7 +146,7 @@ impl Runner {
         // that is gone by now (GDM's greeter user, dropped from userdb before
         // its user@ stops) must not skip the stop's bookkeeping; as systemd,
         // only a process spawned with them fails (217/USER, 216/GROUP).
-        let (user, gid, groups, cred_error) = match resolve_credentials(&unit) {
+        let (user, gid, groups, cred_error) = match resolve_credentials(&unit, connection) {
             Ok((user, gid, groups)) => (user, gid, groups, None),
             Err((_, e)) if starting => return Err(e),
             Err(e) => (None, None, Vec::new(), Some(e)),
@@ -168,7 +176,7 @@ impl Runner {
             conn_main: std::cell::Cell::new(false),
             conn_name: "connection".into(),
         };
-        r.build_env()?;
+        r.build_env(starting)?;
         Ok(r)
     }
 
@@ -499,7 +507,7 @@ impl Runner {
         self.deadline.set(None);
 
         let pid = std::process::id();
-        self.st.set(keys::MAIN_PID, &pid.to_string());
+        self.st.set_process(keys::MAIN_PID, pid);
         self.st.stamp(keys::EXEC_MAIN_START);
 
         match ty.as_str() {

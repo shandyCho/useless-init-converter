@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::acceptspec;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 fn socket_state(cfg: &Config, id: &str) -> UnitState {
     let st = crate::state::for_unit(&cfg.run_dir, id);
@@ -67,12 +68,10 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
     let _ = fs::create_dir_all(&conns);
     if let Ok(rd) = fs::read_dir(&conns) {
         for e in rd.flatten() {
-            let alive = fs::read_to_string(e.path())
-                .ok()
-                .and_then(|p| p.trim().parse::<i32>().ok())
-                .is_some_and(|p| unsafe { libc::kill(p, 0) } == 0);
-            if !alive {
+            if acceptspec::runner(&cfg.run_dir, &e.path()).is_none() {
                 let _ = fs::remove_file(e.path());
+                let name = e.file_name().to_string_lossy().into_owned();
+                let _ = fs::remove_dir_all(crate::state::for_unit(&cfg.run_dir, &name).dir);
             }
         }
     }
@@ -224,7 +223,13 @@ fn next_number(st: &UnitState) -> u64 {
     let lock = fs::OpenOptions::new()
         .create(true)
         .append(true)
+        // Whoever can open it can hold the lock.
+        .mode(0o600)
         .open(st.dir.join(acceptspec::LOCK));
+    if let Ok(f) = &lock {
+        // An older version's was everybody's to read.
+        let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     let fd = lock.as_ref().map(std::os::fd::AsRawFd::as_raw_fd).ok();
     if let Some(fd) = fd {
         unsafe { libc::flock(fd, libc::LOCK_EX) };
@@ -279,7 +284,7 @@ pub fn connection_main(cfg: &Config, name: &str) -> i32 {
         Some((local, remote)) => acceptspec::instance_name_inet(&tmpl, n, local, remote),
         None => acceptspec::instance_name(&tmpl, n, peer_cred(conn)),
     };
-    let mut r = match Runner::new(cfg.clone(), &instance, true) {
+    let mut r = match Runner::for_connection(cfg.clone(), &instance) {
         Ok(r) => r,
         Err(e) => {
             log(&instance, &e);
@@ -294,6 +299,7 @@ pub fn connection_main(cfg: &Config, name: &str) -> i32 {
         );
         r.setenv("REMOTE_PORT", &remote.port().to_string());
     }
+    r.st.set_process(keys::RUNNER, std::process::id());
     let mark = sst.dir.join(acceptspec::CONNECTIONS_DIR).join(&instance);
     let _ = fs::write(&mark, std::process::id().to_string());
     r.conn = Some(conn);

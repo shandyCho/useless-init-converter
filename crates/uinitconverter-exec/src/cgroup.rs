@@ -214,6 +214,21 @@ pub fn enter(unit: &Unit, pid: u32, owner: Option<(u32, u32)>) -> Result<PathBuf
     Ok(dir)
 }
 
+/// The subgroup for a unit's ExecStop=, ExecReload= and ExecStopPost=
+/// commands, as systemd names it. Its own, because the unit's cgroup takes
+/// no process once a delegated one has given its controllers to subgroups.
+pub const CONTROL: &str = ".control";
+
+/// Move `pid` into CONTROL below the unit's cgroup `dir`.
+pub fn enter_control(dir: &Path, pid: u32) -> std::io::Result<()> {
+    let control = dir.join(CONTROL);
+    match fs::create_dir(&control) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    fs::write(control.join("cgroup.procs"), pid.to_string())
+}
+
 /// Without a process in it: remove what is below `dir`, but not `keep`, and
 /// take the controllers back from there.
 fn reset_delegated(dir: &Path, keep: &Path) {
@@ -295,12 +310,21 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Signal every process in the unit's cgroup except `except` (0: none).
-/// Returns how many there were.
-pub fn kill_all(dir: &Path, sig: i32, except: u32) -> usize {
-    let mut pids = crate::util::cgroup_pids(dir);
-    let inside = except != 0 && pids.contains(&except);
-    pids.retain(|&p| p != except && p != 0);
+/// Signal every process in the unit's cgroup except `except` (0: none) and
+/// those in the cgroups `spare`. Returns how many there were.
+pub fn kill_all(dir: &Path, sig: i32, except: u32, spare: &[PathBuf]) -> usize {
+    let others = || {
+        let mut pids = crate::util::cgroup_pids(dir);
+        let all = pids.len();
+        let spared: Vec<u32> = spare
+            .iter()
+            .flat_map(|d| crate::util::cgroup_pids(d))
+            .collect();
+        pids.retain(|p| *p != 0 && *p != except && !spared.contains(p));
+        let inside = pids.len() < all;
+        (pids, inside)
+    };
+    let (mut pids, inside) = others();
     let n = pids.len();
     // The kernel's own, which no fork() gets away from.
     if sig == libc::SIGKILL && !inside && fs::write(dir.join("cgroup.kill"), "1").is_ok() {
@@ -317,8 +341,7 @@ pub fn kill_all(dir: &Path, sig: i32, except: u32) -> usize {
     let mut round = 0;
     while sig == libc::SIGKILL && !pids.is_empty() && round < 200 {
         std::thread::sleep(std::time::Duration::from_millis(1));
-        pids = crate::util::cgroup_pids(dir);
-        pids.retain(|&p| p != except && p != 0);
+        pids = others().0;
         kill(&pids);
         round += 1;
     }

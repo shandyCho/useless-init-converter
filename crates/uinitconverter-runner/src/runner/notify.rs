@@ -3,18 +3,45 @@
 use super::*;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
+use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
 
-pub(super) static FORWARD_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Whom forward_signal() signals: a pidfd, so that never another process
+/// gets it that has the PID by then; the PID itself only without one.
+static FORWARD_PID: AtomicI32 = AtomicI32::new(0);
+static FORWARD_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// Forward signals to `pid` from now on; 0: to nobody.
+pub(super) fn forward_to(pid: i32) {
+    FORWARD_PID.store(0, SeqCst);
+    let old = FORWARD_FD.swap(-1, SeqCst);
+    if old >= 0 {
+        unsafe { libc::close(old) };
+    }
+    if pid <= 0 {
+        return;
+    }
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
+    // Gone already: nobody.
+    if fd < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+        return;
+    }
+    FORWARD_FD.store(fd, SeqCst);
+    FORWARD_PID.store(pid, SeqCst);
+}
 
 pub(super) static WOKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) extern "C" fn wake_signal(_: libc::c_int) {
-    WOKEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    WOKEN.store(true, SeqCst);
 }
 
 pub(super) extern "C" fn forward_signal(sig: libc::c_int) {
-    let pid = FORWARD_PID.load(std::sync::atomic::Ordering::SeqCst);
-    if pid > 0 {
+    let pid = FORWARD_PID.load(SeqCst);
+    let fd = FORWARD_FD.load(SeqCst);
+    let none = std::ptr::null::<libc::siginfo_t>();
+    if pid > 0 && fd >= 0 {
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd, sig, none, 0) };
+    } else if pid > 0 {
         unsafe { libc::kill(pid, sig) };
     }
 }
@@ -24,8 +51,26 @@ pub(super) static UP_STOPPED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub(super) extern "C" fn stop_up(sig: libc::c_int) {
-    UP_STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+    UP_STOPPED.store(true, SeqCst);
     forward_signal(sig);
+}
+
+/// How long after TimeoutStartSec= a start that EXTEND_TIMEOUT_USEC= extends
+/// still holds up s6-rc, whose lock every other start and stop needs. The
+/// service goes on starting; only the wait for it ends.
+const S6_RC_WAIT_USEC: u64 = 600_000_000;
+
+/// How many messages are read after the main process has exited.
+const AFTER_DEATH_MAX: u32 = 1000;
+
+/// Whether the process of a pidfd has exited.
+pub(super) fn exited(pidfd: i32) -> bool {
+    let mut p = libc::pollfd {
+        fd: pidfd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    unsafe { libc::poll(&mut p, 1, 0) > 0 && p.revents != 0 }
 }
 
 /// The Type=notify helper: receives on NOTIFY_SOCKET for as long as the
@@ -193,11 +238,13 @@ impl NotifyHelper {
         }
         let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, main_pid as i32, 0) } as i32;
         let (mut ready, mut reloading, mut refused) = (false, false, false);
+        let mut after_death = 0;
+        let notify = std::cell::Cell::new(notify);
         let release = |reason: Option<&str>| {
             if let Some(r) = reason {
                 st.set(keys::START_FAILED, r);
             }
-            if let Some(nfd) = notify {
+            if let Some(nfd) = notify.take() {
                 unsafe {
                     libc::write(nfd, b"\n".as_ptr() as *const libc::c_void, 1);
                     libc::close(nfd);
@@ -207,6 +254,7 @@ impl NotifyHelper {
         let mut deadline = self
             .timeout_us
             .map(|t| util::now_monotonic_usec().saturating_add(t));
+        let mut s6_until = deadline.map(|d| d.saturating_add(S6_RC_WAIT_USEC));
         loop {
             let mut pfds = [
                 libc::pollfd {
@@ -223,7 +271,11 @@ impl NotifyHelper {
             let nfds = if pidfd >= 0 { 2 } else { 1 };
             let wait = match (ready, deadline) {
                 _ if pidfd < 0 => 1000,
-                (false, Some(d)) => (d.saturating_sub(util::now_monotonic_usec()) / 1000)
+                // Up to the next ms: 0 would poll without a pause before it.
+                (false, Some(d)) => d
+                    .min(s6_until.unwrap_or(d))
+                    .saturating_sub(util::now_monotonic_usec())
+                    .div_ceil(1000)
                     .min(i32::MAX as u64) as i32,
                 // -1 blocks until a message arrives or the service exits.
                 _ => -1,
@@ -234,15 +286,30 @@ impl NotifyHelper {
             } else {
                 (unsafe { libc::kill(main_pid as i32, 0) }) < 0
             };
-            if pfds[0].revents & libc::POLLIN != 0 {
+            // The start's limits, whatever is in the socket: any user can
+            // keep sending, and no message puts them off but the service's.
+            let now = util::now_monotonic_usec();
+            if !ready && deadline.is_some_and(|d| now >= d) {
+                // TimeoutStartSec=: fail the start and terminate the service.
+                st.set(keys::RESULT, result::TIMEOUT);
+                release(Some("start timeout"));
+                let same = || pidfd < 0 || !exited(pidfd);
+                util::signal_checked(main_pid, libc::SIGTERM, same);
+                ready = true;
+            } else if !ready && s6_until.is_some_and(|d| now >= d) {
+                eprintln!("uinitconverter[{unit_id}]: still starting (EXTEND_TIMEOUT_USEC=): the units ordered after it don't wait any longer");
+                release(None);
+                s6_until = None;
+            }
+            after_death += u32::from(died);
+            // What the service sent before it exited still counts, within reason.
+            let waiting = pfds[0].revents & libc::POLLIN != 0;
+            if waiting && after_death <= AFTER_DEATH_MAX {
                 let Ok((data, fds, cred)) = crate::fdstore::recv(fd) else {
                     continue;
                 };
                 // The current main process: PAMName='s child, or a MAINPID=.
-                let current = st
-                    .get(keys::MAIN_PID)
-                    .and_then(|p| p.parse().ok())
-                    .unwrap_or(main_pid);
+                let current = st.process(keys::MAIN_PID).unwrap_or(main_pid);
                 let cgroup = st.get(keys::CGROUP);
                 if !notify_sender_ok(cred, current, self.access_all, unit_uid, cgroup.as_deref()) {
                     // Once: whoever knows the path can send here.
@@ -256,7 +323,13 @@ impl NotifyHelper {
                     }
                     continue;
                 }
-                let msg = String::from_utf8_lossy(&data).into_owned();
+                // As systemd: a NUL only at the end. No D-Bus string takes one.
+                let data = data.strip_suffix(b"\0").unwrap_or(&data);
+                if data.contains(&0) {
+                    eprintln!("uinitconverter[{unit_id}]: notify message with a NUL byte ignored");
+                    continue;
+                }
+                let msg = String::from_utf8_lossy(data).into_owned();
                 let mut fdname = "stored".to_string();
                 let (mut store_fds, mut remove) = (false, false);
                 for line in msg.lines() {
@@ -294,9 +367,10 @@ impl NotifyHelper {
                         }
                     } else if let Some(p) = line.strip_prefix("MAINPID=") {
                         let sender_uid = cred.map(|c| c.uid).unwrap_or(u32::MAX);
+                        let p_start = p.parse().ok().and_then(util::start_time);
                         match p.parse::<u32>() {
                             Ok(p) if main_pid_ok(p, sender_uid, main_pid, st.get(keys::CGROUP).as_deref()) => {
-                                st.set(keys::MAIN_PID, &p.to_string())
+                                st.set_process_at(keys::MAIN_PID, p, p_start)
                             }
                             _ => eprintln!("uinitconverter[{unit_id}]: MAINPID={p} is not a process of the unit, refused"),
                         }
@@ -346,17 +420,6 @@ impl NotifyHelper {
                     release(Some("exited before sending READY=1"));
                 }
                 break;
-            }
-            if !ready
-                && deadline
-                    .map(|d| util::now_monotonic_usec() >= d)
-                    .unwrap_or(false)
-            {
-                // TimeoutStartSec=: fail the start and terminate the service.
-                st.set(keys::RESULT, result::TIMEOUT);
-                release(Some("start timeout"));
-                unsafe { libc::kill(main_pid as i32, libc::SIGTERM) };
-                ready = true;
             }
         }
         remove_notify_socket(&self.path);

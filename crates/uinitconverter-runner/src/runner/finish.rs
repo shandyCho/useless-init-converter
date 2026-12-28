@@ -190,30 +190,13 @@ impl Runner {
         // KillMode=control-group / mixed: leftover processes go too, before
         // ExecStopPost= and again after it (systemd's stop-sigterm,
         // stop-post and final-sigterm states).
-        let mode = self
-            .unit
-            .get("Service", "KillMode")
-            .unwrap_or_else(|| "control-group".into());
         let kill_leftovers = || {
-            if mode != "control-group" && mode != "mixed" {
-                return;
-            }
             let Some(dir) = self.cgroup_dir() else { return };
-            let me = std::process::id();
-            if cgroup::kill_all(&dir, libc::SIGTERM, me) > 0 {
-                // Helpers left behind (ibus-daemon's, gvfsd's) usually exit
-                // within milliseconds; a first look after a full 100 ms
-                // made such a finish take 0.1 s instead of ~10 ms.
-                let limit = std::time::Instant::now() + std::time::Duration::from_secs(2);
-                let mut step = std::time::Duration::from_millis(5);
-                while !util::cgroup_pids(&dir).is_empty() && std::time::Instant::now() < limit {
-                    std::thread::sleep(step);
-                    step = (step * 2).min(std::time::Duration::from_millis(100));
-                }
-                if self.unit.get_bool("Service", "SendSIGKILL", true) {
-                    cgroup::kill_all(&dir, libc::SIGKILL, me);
-                }
-            }
+            // An ExecStop= still running ends on its own (run_stop_list()).
+            let stopping = self.st.process(keys::STOP_RUNNER);
+            let spare = stopping.filter(|&p| p != std::process::id());
+            let spare: Vec<PathBuf> = spare.iter().map(|_| dir.join(cgroup::CONTROL)).collect();
+            self.kill_leftovers(&dir, &spare);
         };
         kill_leftovers();
         if !self.never_started() {
@@ -233,6 +216,31 @@ impl Runner {
         }
         self.remove_runtime_dirs();
         self.remove_private_tmp();
+    }
+
+    /// Without KillMode=process or none: end the processes in the unit's
+    /// cgroup, or in the part `dir` of it, but this one and those in `spare`.
+    pub(super) fn kill_leftovers(&self, dir: &Path, spare: &[PathBuf]) {
+        let mode = self.unit.get("Service", "KillMode");
+        if !matches!(mode.as_deref(), None | Some("control-group" | "mixed")) {
+            return;
+        }
+        let me = std::process::id();
+        if cgroup::kill_all(dir, libc::SIGTERM, me, spare) == 0 {
+            return;
+        }
+        // Helpers left behind (ibus-daemon's, gvfsd's) usually exit within
+        // milliseconds; a first look after a full 100 ms made such a finish
+        // take 0.1 s instead of ~10 ms.
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut step = std::time::Duration::from_millis(5);
+        while cgroup::kill_all(dir, 0, me, spare) > 0 && std::time::Instant::now() < limit {
+            std::thread::sleep(step);
+            step = (step * 2).min(std::time::Duration::from_millis(100));
+        }
+        if self.unit.get_bool("Service", "SendSIGKILL", true) {
+            cgroup::kill_all(dir, libc::SIGKILL, me, spare);
+        }
     }
 
     /// The PrivateTmp= directories. In the finish script by a process of its

@@ -31,17 +31,14 @@ impl Daemon {
                 continue;
             };
             for e in rd.flatten() {
-                let pid = std::fs::read_to_string(e.path())
-                    .ok()
-                    .and_then(|p| p.trim().parse::<i32>().ok());
                 // A runner killed outright leaves its file: not a connection.
-                let Some(pid) = pid.filter(|&p| alive(p)) else {
+                let Some(pid) = acceptspec::runner(&self.cfg.run_dir, &e.path()) else {
                     continue;
                 };
                 out.push((
                     e.file_name().to_string_lossy().into_owned(),
                     sock.clone(),
-                    pid,
+                    pid as i32,
                 ));
             }
         }
@@ -63,7 +60,7 @@ impl Daemon {
     /// or in ExecStop=/ExecStopPost= after it (deactivating).
     pub(super) fn connection_status(&self, id: &str, s: &mut Status) {
         let st = state::for_unit(&self.cfg.run_dir, id);
-        let main = st.get(keys::MAIN_PID).and_then(|p| p.parse::<u32>().ok());
+        let main = st.process(keys::MAIN_PID);
         (s.active, s.sub) = match main {
             Some(pid) => {
                 s.main_pid = pid;
@@ -87,24 +84,23 @@ impl Daemon {
             .get("Service", "KillSignal")
             .and_then(|s| util::signal_number(&s))
             .unwrap_or(libc::SIGTERM);
-        let targets = || -> Vec<i32> {
-            match st.get(keys::MAIN_PID).and_then(|p| p.parse::<i32>().ok()) {
-                Some(p) => vec![p],
-                None => children(runner),
+        let signal = |sig: i32| {
+            if st.signal_process(keys::MAIN_PID, sig) {
+                return;
+            }
+            for p in util::proc_children(runner as u32) {
+                let its = || util::proc_children(runner as u32).contains(&p);
+                util::signal_checked(p, sig, its);
             }
         };
-        for p in targets() {
-            unsafe { libc::kill(p, sig) };
-        }
+        signal(sig);
         let timeout = Duration::from_micros(unit.stop_timeout_usec().max(1_000_000));
         let start = std::time::Instant::now();
         let mut killed = false;
         while self.connection(id).is_some() {
             if !killed && start.elapsed() >= timeout {
                 eprintln!("initconvertd: {id}: stop timed out, killing");
-                for p in targets() {
-                    unsafe { libc::kill(p, libc::SIGKILL) };
-                }
+                signal(libc::SIGKILL);
                 killed = true;
             }
             if start.elapsed() >= timeout + Duration::from_secs(10) {
@@ -121,18 +117,4 @@ impl Daemon {
         .await;
         "done"
     }
-}
-
-fn alive(pid: i32) -> bool {
-    pid > 0
-        && (unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
-}
-
-/// Direct children of a process.
-fn children(pid: i32) -> Vec<i32> {
-    util::proc_children(pid as u32)
-        .into_iter()
-        .map(|p| p as i32)
-        .collect()
 }

@@ -57,7 +57,7 @@ pub(super) fn env_set(env: &mut Vec<(String, String)>, k: &str, v: &str) {
 impl Runner {
     /// The manager's and the runner's own variables (systemd's our_env);
     /// the unit's settings go on top in unit_env().
-    pub(super) fn build_env(&mut self) -> Result<(), String> {
+    pub(super) fn build_env(&mut self, starting: bool) -> Result<(), String> {
         self.setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin");
         if let Ok(vars) = crate::envfile::load(Path::new("/etc/locale.conf")) {
             for (k, v) in vars {
@@ -100,8 +100,11 @@ impl Runner {
             };
             self.setenv("TERM", term);
         }
-        // A missing EnvironmentFile= fails the start here already.
-        self.unit_env(&[], &[])?;
+        // A missing EnvironmentFile= fails the start here already. The other
+        // commands have their cleanup to do all the same.
+        if starting {
+            self.unit_env(&[], &[])?;
+        }
         Ok(())
     }
 
@@ -111,7 +114,7 @@ impl Runner {
             let path = Path::new(f.strip_prefix('-').map_or(f.as_str(), str::trim));
             EarlyFile {
                 vars: owndir::open_own(path)
-                    .and_then(io::read_to_string)
+                    .and_then(|f| util::read_limited(f, crate::envfile::MAX))
                     .map(|text| crate::envfile::parse(&text)),
                 missing: fs::metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound),
             }
@@ -182,20 +185,27 @@ impl Runner {
 
     pub(super) fn create_directories(&mut self) -> Result<(), String> {
         for (key, base, _) in dirs() {
+            // systemd has these three of a DynamicUser= service below a
+            // directory "private", which only root can enter.
+            let private = ["StateDirectory", "CacheDirectory", "LogsDirectory"].contains(&key)
+                && self.unit.get_bool("Service", "DynamicUser", false);
             let mode = self
                 .unit
                 .get("Service", &format!("{key}Mode"))
                 .and_then(|m| u32::from_str_radix(&m, 8).ok())
-                .unwrap_or(0o755);
+                .unwrap_or(if private { 0o700 } else { 0o755 });
             for d in self.unit.get_words("Service", key) {
                 let d = d.split(':').next().unwrap_or(&d).to_string();
                 let path = PathBuf::from(&base).join(&d);
                 // Everything below on the open directory, not on its path:
                 // its parent may belong to the service's user.
-                let dir = owndir::make(Path::new(&base), Path::new(&d))?;
+                let (dir, made) = owndir::make(Path::new(&base), Path::new(&d))?;
                 crate::selinux::restorecon_dir(dir.as_fd(), &path.display().to_string());
+                // As systemd: one in /etc that exists is the admin's.
+                if made || key != "ConfigurationDirectory" {
+                    unsafe { libc::fchmod(dir.as_raw_fd(), mode) };
+                }
                 unsafe {
-                    libc::fchmod(dir.as_raw_fd(), mode);
                     if let Some(u) = self
                         .user
                         .as_ref()
@@ -222,7 +232,7 @@ impl Runner {
         for d in self.unit.get_words("Service", "RuntimeDirectory") {
             let d = d.split(':').next().unwrap_or(&d).to_string();
             if !d.is_empty() && !d.contains("..") {
-                let _ = fs::remove_dir_all(Path::new(&dirs()[0].1).join(d));
+                let _ = owndir::remove(Path::new(&dirs()[0].1), Path::new(&d));
             }
         }
     }

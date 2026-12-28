@@ -6,8 +6,10 @@
 //! rules and state names, and refused(), which is for every .socket unit.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 
 use crate::loader::Unit;
+use crate::{state, util};
 
 /// The socket's state directory holds these (RUN_DIR/units/<socket>/...).
 /// NAccepted: the next connection's number, as systemd's n_accepted.
@@ -16,6 +18,19 @@ pub const ACCEPTED: &str = "accepted";
 pub const CONNECTIONS_DIR: &str = "connections";
 /// Lock for ACCEPTED (connections start concurrently).
 pub const LOCK: &str = "accepted.lock";
+
+/// The runner of a running connection from its file in CONNECTIONS_DIR, which
+/// holds the PID; None if it is gone. The instance's state (RUNNER) has when
+/// it started: another process may have the PID by now.
+pub fn runner(run_dir: &Path, mark: &Path) -> Option<u32> {
+    let st = state::for_unit(run_dir, &mark.file_name()?.to_string_lossy());
+    if st.has(state::keys::RUNNER) {
+        return st.process(state::keys::RUNNER);
+    }
+    // Of an older version, or not recorded yet.
+    let pid = util::read_trimmed(mark)?.parse().ok()?;
+    util::start_time(pid).map(|_| pid)
+}
 
 /// systemd's default MaxConnections=.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 64;

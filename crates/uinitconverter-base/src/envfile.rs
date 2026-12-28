@@ -1,11 +1,15 @@
 //! Parser for systemd EnvironmentFile= / os-release style KEY=VALUE files.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::util;
+
+/// More than exec() takes as arguments and environment together.
+pub const MAX: u64 = 4 << 20;
+
 pub fn load(path: &Path) -> io::Result<Vec<(String, String)>> {
-    Ok(parse(&fs::read_to_string(path)?))
+    Ok(parse(&util::read_regular(path, MAX)?))
 }
 
 pub fn parse(text: &str) -> Vec<(String, String)> {

@@ -61,6 +61,44 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// The text of the regular file `path` (or /dev/null), an error above `max`
+/// bytes. Where a service's user can put something else, a FIFO would block
+/// root, a device could do anything, and /dev/zero has no end.
+pub fn read_regular(path: &Path, max: u64) -> io::Result<String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
+    let open = |p: &Path, flags| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(p)
+    };
+    let found = open(path, libc::O_PATH)?;
+    let m = found.metadata()?;
+    let null = m.file_type().is_char_device() && m.rdev() == libc::makedev(1, 3);
+    if !m.is_file() && !null {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let own = format!("/proc/self/fd/{}", found.as_raw_fd());
+    let file = match open(Path::new(&own), libc::O_NONBLOCK) {
+        // A RootDirectory= without /proc.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => open(path, libc::O_NONBLOCK)?,
+        r => r?,
+    };
+    read_limited(file, max)
+}
+
+/// The text of `file`, an error above `max` bytes.
+pub fn read_limited(file: fs::File, max: u64) -> io::Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    file.take(max + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > max {
+        return Err(io::Error::other("too large"));
+    }
+    Ok(text)
+}
+
 pub fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
@@ -77,4 +115,36 @@ pub fn boot_id() -> String {
     read_trimmed(Path::new("/proc/sys/kernel/random/boot_id"))
         .unwrap_or_default()
         .replace('-', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_regular_file_is_read() {
+        let dir = std::env::temp_dir().join(format!("uinitconverter-reg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("f");
+        fs::write(&f, "12345").unwrap();
+        assert_eq!(read_regular(&f, 5).unwrap(), "12345");
+        assert!(read_regular(&f, 4).is_err());
+        let link = |to: &str| {
+            let l = dir.join("l");
+            let _ = fs::remove_file(&l);
+            std::os::unix::fs::symlink(to, &l).unwrap();
+            read_regular(&l, 5)
+        };
+        assert_eq!(link("f").unwrap(), "12345");
+        assert_eq!(link("/dev/null").unwrap(), "");
+        assert!(link("/dev/zero").is_err());
+        assert!(link(".").is_err());
+        assert_eq!(link("none").unwrap_err().kind(), io::ErrorKind::NotFound);
+        // It would wait for a writer.
+        let fifo = std::ffi::CString::new(dir.join("p").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(read_regular(&dir.join("p"), 5).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

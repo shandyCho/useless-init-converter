@@ -70,8 +70,10 @@ fn mounted_by_root(mountinfo: &str, id: u64) -> bool {
 /// Make `rel` below `base` (0755) and open it. A symlink is followed where
 /// only root could have put it (/var/lib/NAME moved to another disk by the
 /// admin); one in a directory of someone else's is an error.
-pub fn make(base: &Path, rel: &Path) -> Result<OwnedFd, String> {
+/// Also whether `rel` itself is new.
+pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
     let mut path = base.to_path_buf();
+    let mut made = false;
     let fail = |p: &Path, e: Errno| format!("{}: {e}", p.display());
     let mut dir = open(base, DIR, Mode::empty()).map_err(|e| fail(base, e))?;
     for c in rel.components() {
@@ -81,15 +83,12 @@ pub fn make(base: &Path, rel: &Path) -> Result<OwnedFd, String> {
             _ => return Err(format!("{}: not below {}", rel.display(), base.display())),
         };
         path.push(name);
-        match mkdirat(&dir, name, Mode::from_raw_mode(0o755)) {
-            Ok(()) | Err(Errno::EXIST) => {}
+        made = match mkdirat(&dir, name, Mode::from_raw_mode(0o755)) {
+            Ok(()) => true,
+            Err(Errno::EXIST) => false,
             Err(e) => return Err(fail(&path, e)),
-        }
-        let next = match openat(&dir, name, DIR | OFlags::NOFOLLOW, Mode::empty()) {
-            // O_DIRECTORY with O_NOFOLLOW: ENOTDIR for a symlink.
-            Err(Errno::LOOP | Errno::NOTDIR) if ours(&dir) => {
-                openat(&dir, name, DIR, Mode::empty())
-            }
+        };
+        let next = match enter(&dir, name) {
             Err(Errno::LOOP | Errno::NOTDIR) => {
                 return Err(format!(
                     "{}: not a directory, or a symlink in a directory that isn't root's",
@@ -100,7 +99,37 @@ pub fn make(base: &Path, rel: &Path) -> Result<OwnedFd, String> {
         };
         dir = next.map_err(|e| fail(&path, e))?;
     }
-    Ok(dir)
+    Ok((dir, made))
+}
+
+/// The directory `name` in `dir`; through a symlink only where only root or
+/// this process's user could have put it.
+fn enter(dir: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+    match openat(dir, name, DIR | OFlags::NOFOLLOW, Mode::empty()) {
+        // O_DIRECTORY with O_NOFOLLOW: ENOTDIR for a symlink.
+        Err(Errno::LOOP | Errno::NOTDIR) if ours(dir) => openat(dir, name, DIR, Mode::empty()),
+        r => r,
+    }
+}
+
+/// Remove `rel` below `base` with what is in it, on the way make() takes.
+pub fn remove(base: &Path, rel: &Path) -> io::Result<()> {
+    let mut dir = open(base, DIR, Mode::empty())?;
+    let mut names = Vec::new();
+    for c in rel.components() {
+        match c {
+            Component::Normal(n) => names.push(n),
+            Component::CurDir | Component::RootDir => {}
+            _ => return Err(Errno::INVAL.into()),
+        }
+    }
+    let last = names.pop().ok_or(Errno::INVAL)?;
+    for name in names {
+        dir = enter(&dir, name)?;
+    }
+    // remove_dir_all() follows no symlink from here on.
+    let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    std::fs::remove_dir_all(parent.join(last))
 }
 
 /// Make the directory `path` with `mode`, whatever the umask, and what is
@@ -325,13 +354,14 @@ mod tests {
         let ino = |fd: &OwnedFd| fstat(fd).unwrap().st_ino;
         let base = d.join("base");
 
-        let fd = make(&base, Path::new("a/b")).unwrap();
+        let (fd, made) = make(&base, Path::new("a/b")).unwrap();
+        assert!(made && !make(&base, Path::new("a/b")).unwrap().1);
         assert_eq!(ino(&fd), fs::metadata(base.join("a/b")).unwrap().ino());
 
         // The admin's symlink, in a directory only we can write.
         let target = fs::metadata(d.join("target")).unwrap().ino();
         symlink(d.join("target"), base.join("moved")).unwrap();
-        assert_eq!(ino(&make(&base, Path::new("moved")).unwrap()), target);
+        assert_eq!(ino(&make(&base, Path::new("moved")).unwrap().0), target);
 
         // In a directory others can write (as one of another user's).
         symlink(d.join("target"), base.join("svc/data")).unwrap();
@@ -341,6 +371,17 @@ mod tests {
         assert!(!d.join("target/x").exists());
 
         assert!(make(&base, Path::new("../target")).is_err());
+
+        // remove() takes the same way, and only what it was asked to.
+        fs::create_dir_all(d.join("target/in/deep")).unwrap();
+        assert!(remove(&base, Path::new("svc/data/in")).is_err());
+        assert!(remove(&base, Path::new("../target/in")).is_err());
+        assert!(remove(&base, Path::new("")).is_err());
+        assert!(d.join("target/in/deep").exists());
+        remove(&base, Path::new("moved/in")).unwrap();
+        assert!(!d.join("target/in").exists() && d.join("target").exists());
+        remove(&base, Path::new("a")).unwrap();
+        assert!(!base.join("a").exists() && base.join("svc").exists());
         fs::remove_dir_all(&d).unwrap();
     }
 

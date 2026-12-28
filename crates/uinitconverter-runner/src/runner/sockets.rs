@@ -179,12 +179,21 @@ impl Runner {
         if fds.is_empty() {
             return Ok(());
         }
-        // Move every fd above the target range first to avoid clobbering.
+        // Above the target range first: these, and s6's readiness pipe.
+        let above = (3 + fds.len() as i32).max(100);
+        let up = |fd: i32| match unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, above) } {
+            n if n < 0 => Err(format!("{} descriptors to pass on: {}", above - 3, errno())),
+            n => Ok(n),
+        };
+        if let Some(fd) = self.notify_fd.filter(|&fd| fd < above) {
+            self.notify_fd = Some(up(fd)?);
+            unsafe { libc::close(fd) };
+        }
         let mut high = Vec::new();
         let mut names = Vec::new();
         for (name, f) in fds {
             let raw = f.into_raw_fd();
-            let fd = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 100) };
+            let fd = up(raw)?;
             unsafe { libc::close(raw) };
             high.push(fd);
             names.push(name);

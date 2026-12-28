@@ -10,10 +10,7 @@ impl Runner {
         if main_pid.is_none() || !self.stop_runs_exec_stop() {
             return 0;
         }
-        let env: Vec<(String, String)> = main_pid
-            .map(|p| vec![("MAINPID".to_string(), p.to_string())])
-            .unwrap_or_default();
-        match self.run_list("ExecStop", &env) {
+        match self.run_stop_list(main_pid) {
             Ok(()) => 0,
             Err(st) => exit_code_for(st),
         }
@@ -34,23 +31,8 @@ impl Runner {
         };
         // The service's own PID: under PAMName= or Type=forking the
         // supervised process is the runner around it.
-        let main_pid = self
-            .st
-            .get(keys::MAIN_PID)
-            .and_then(|p| p.parse::<u32>().ok())
-            .filter(|&p| p > 0 && unsafe { libc::kill(p as i32, 0) } == 0)
-            .or(sv_pid);
-        let env: Vec<(String, String)> = main_pid
-            .map(|p| vec![("MAINPID".to_string(), p.to_string())])
-            .unwrap_or_default();
-        let t = self.unit.stop_timeout_usec();
-        if t != u64::MAX {
-            self.deadline.set(Some(
-                std::time::Instant::now() + std::time::Duration::from_micros(t),
-            ));
-            self.deadline_what.set("stop");
-        }
-        let _ = self.run_list("ExecStop", &env);
+        let main_pid = self.st.process(keys::MAIN_PID).or(sv_pid);
+        let _ = self.run_stop_list(main_pid);
         0
     }
 
@@ -95,6 +77,9 @@ impl Runner {
         let env: Vec<(String, String)> = main_pid
             .map(|p| vec![("MAINPID".to_string(), p.to_string())])
             .unwrap_or_default();
+        self.deadline
+            .set(self.start_timeout().map(|t| std::time::Instant::now() + t));
+        self.deadline_what.set("reload");
         match self.run_list("ExecReload", &env) {
             Ok(()) => 0,
             Err(st) => exit_code_for(st),

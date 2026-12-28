@@ -193,9 +193,9 @@ impl Daemon {
             for sc in scopes {
                 Box::pin(self.stop_transient(&sc)).await;
             }
-            crate::cgroup::kill_all(&dir, libc::SIGTERM, 0);
+            crate::cgroup::kill_all(&dir, libc::SIGTERM, 0, &[]);
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            crate::cgroup::kill_all(&dir, libc::SIGKILL, 0);
+            crate::cgroup::kill_all(&dir, libc::SIGKILL, 0, &[]);
             crate::cgroup::remove(&dir);
             self.transient.lock().unwrap().remove(id);
             let _ = std::fs::remove_dir_all(self.cfg.unit_run_dir(id));
@@ -208,9 +208,9 @@ impl Daemon {
             .await;
             return;
         }
-        crate::cgroup::kill_all(&dir, libc::SIGTERM, 0);
+        crate::cgroup::kill_all(&dir, libc::SIGTERM, 0, &[]);
         if hup {
-            crate::cgroup::kill_all(&dir, libc::SIGHUP, 0);
+            crate::cgroup::kill_all(&dir, libc::SIGHUP, 0, &[]);
         }
         let d = dir.clone();
         tokio::spawn(async move {
@@ -220,7 +220,7 @@ impl Daemon {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            crate::cgroup::kill_all(&d, libc::SIGKILL, 0);
+            crate::cgroup::kill_all(&d, libc::SIGKILL, 0, &[]);
         });
     }
 

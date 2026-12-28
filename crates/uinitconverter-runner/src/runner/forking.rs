@@ -1,36 +1,20 @@
 //! Type=forking: start the daemon and find its main process through PIDFile= or the cgroup.
 
+use uinitconverter_base::owndir;
+
 use super::*;
 
-/// Whether a user other than root could have written `path` or made it
-/// point elsewhere (systemd's CHASE_SAFE check and the file owner): a
-/// component that is a symlink not owned by root, a directory on the way
-/// not owned by root or writable by group or others, or a file not owned
-/// by root.
-pub(super) fn pid_file_questionable(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let mut prefix = PathBuf::new();
-    for c in path.components() {
-        prefix.push(c);
-        match fs::symlink_metadata(&prefix) {
-            Ok(m) if m.file_type().is_symlink() && m.uid() != 0 => return true,
-            Ok(_) => {}
-            Err(_) => return true,
-        }
-    }
-    let Ok(real) = fs::canonicalize(path) else {
-        return true;
+/// The PID in a PID file, and whether only root (and the runner's user) can
+/// have written it: every directory on the way, every symlink and the file
+/// are checked on the descriptor it is then read from.
+fn read_pid_file(path: &Path) -> Option<(i32, bool)> {
+    const MAX: u64 = 4096;
+    let own = owndir::open_own(path).and_then(|f| util::read_limited(f, MAX));
+    let (text, own) = match own {
+        Ok(text) => (text, true),
+        Err(_) => (util::read_regular(path, MAX).ok()?, false),
     };
-    let mut dir = real.parent();
-    while let Some(d) = dir {
-        match fs::metadata(d) {
-            Ok(m) if m.uid() != 0 || m.mode() & 0o022 != 0 => return true,
-            Ok(_) => {}
-            Err(_) => return true,
-        }
-        dir = d.parent();
-    }
-    fs::metadata(&real).map_or(true, |m| m.uid() != 0)
+    Some((text.trim().parse().ok()?, own))
 }
 
 impl Runner {
@@ -74,8 +58,8 @@ impl Runner {
             self.after_ready(0);
             return 0;
         };
-        self.st.set(keys::MAIN_PID, &main_pid.to_string());
-        FORWARD_PID.store(main_pid, std::sync::atomic::Ordering::SeqCst);
+        self.st.set_process(keys::MAIN_PID, main_pid as u32);
+        forward_to(main_pid);
         unsafe {
             for sig in [
                 libc::SIGTERM,
@@ -154,17 +138,14 @@ impl Runner {
     ) -> Result<i32, &'static str> {
         let mut refused = false;
         loop {
-            if let Some(p) =
-                util::read_trimmed(Path::new(pidfile)).and_then(|s| s.parse::<i32>().ok())
-            {
+            if let Some((p, own)) = read_pid_file(Path::new(pidfile)) {
                 // As systemd's service_load_pid_file(): a PID file someone
                 // other than root could have written names a process of the
                 // unit only, or the runner would signal any process as root.
                 let cgroup = self.st.get(keys::CGROUP);
                 let ok = p > 1
                     && p != me
-                    && (!pid_file_questionable(Path::new(pidfile))
-                        || main_pid_ok(p as u32, u32::MAX, me as u32, cgroup.as_deref()));
+                    && (own || main_pid_ok(p as u32, u32::MAX, me as u32, cgroup.as_deref()));
                 if ok {
                     return Ok(p);
                 }
@@ -214,8 +195,8 @@ impl Runner {
     /// the notify helper sets) instead of ending with the first process.
     pub(super) fn run_guarded(&mut self, main: &ExecCommand) -> i32 {
         unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
-        // Forwarding in place and signals blocked until FORWARD_PID names
-        // the child, as exec_with_pam.
+        // Forwarding in place and signals blocked until there is
+        // a child to forward to, as exec_with_pam.
         let mut old: libc::sigset_t = unsafe { std::mem::zeroed() };
         unsafe {
             let mut all: libc::sigset_t = std::mem::zeroed();
@@ -247,19 +228,16 @@ impl Runner {
             unsafe { libc::sigprocmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) };
             return EXIT_EXEC;
         }
-        FORWARD_PID.store(child, std::sync::atomic::Ordering::SeqCst);
+        forward_to(child);
         unsafe { libc::sigprocmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) };
         if let Some(fd) = EXEC_FAIL_PIPE.with(|c| c.take()) {
             unsafe { libc::close(fd) };
         }
-        self.st.set(keys::MAIN_PID, &child.to_string());
+        self.st.set_process(keys::MAIN_PID, child as u32);
 
         let alive = |p: i32| unsafe { libc::kill(p, 0) } == 0;
-        let announced = |st: &UnitState| {
-            st.get(keys::MAIN_PID)
-                .and_then(|p| p.parse::<i32>().ok())
-                .filter(|&p| p > 1)
-        };
+        // Not a later process with the PID of one that is gone.
+        let announced = |st: &UnitState| st.process(keys::MAIN_PID).map(|p| p as i32);
         let mut main_pid = child;
         loop {
             // Until the current main process ends; MAINPID= may move it
@@ -278,12 +256,20 @@ impl Runner {
                         status = Some(s);
                     }
                 }
-                if status.is_some() || !alive(main_pid) {
+                if status.is_some() {
                     break;
                 }
-                if let Some(p) = announced(&self.st).filter(|&p| p != main_pid && alive(p)) {
+                if (fd >= 0 && exited(fd)) || (fd < 0 && !alive(main_pid)) {
+                    // Between the two looks, and ours to reap?
+                    let mut s = 0;
+                    if unsafe { libc::waitpid(main_pid, &mut s, libc::WNOHANG) } == main_pid {
+                        status = Some(s);
+                    }
+                    break;
+                }
+                if let Some(p) = announced(&self.st).filter(|&p| p != main_pid) {
                     main_pid = p;
-                    FORWARD_PID.store(p, std::sync::atomic::Ordering::SeqCst);
+                    forward_to(p);
                     if fd >= 0 {
                         unsafe { libc::close(fd) };
                     }
@@ -309,7 +295,7 @@ impl Runner {
             let clean = status.is_none_or(|s| Status::from_wait(s) == Status::Exited(0));
             let mut next = None;
             for _ in 0..20 {
-                if let Some(p) = announced(&self.st).filter(|&p| p != main_pid && alive(p)) {
+                if let Some(p) = announced(&self.st).filter(|&p| p != main_pid) {
                     next = Some(p);
                     break;
                 }
@@ -320,7 +306,7 @@ impl Runner {
             }
             if let Some(p) = next {
                 main_pid = p;
-                FORWARD_PID.store(p, std::sync::atomic::Ordering::SeqCst);
+                forward_to(p);
                 continue;
             }
             return match status.map(Status::from_wait) {
@@ -344,23 +330,34 @@ mod tests {
 
     #[test]
     fn pid_file_trust() {
-        // Root's file in root's directories: trusted as written.
-        assert!(!pid_file_questionable(Path::new("/etc/passwd")));
-        // A file this (unprivileged) test owns, or one that doesn't exist.
+        // Of a directory that others can write in, and by way of a symlink.
         let dir =
             std::env::temp_dir().join(format!("uinitconverter-pidfile-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
-        let f = dir.join("x.pid");
-        fs::write(&f, "1\n").unwrap();
-        assert!(pid_file_questionable(&f));
-        assert!(pid_file_questionable(&dir.join("missing.pid")));
-        // A symlink not owned by root, even to root's file.
-        let l = dir.join("link.pid");
-        let _ = fs::remove_file(&l);
-        std::os::unix::fs::symlink("/etc/passwd", &l).unwrap();
-        if unsafe { libc::geteuid() } != 0 {
-            assert!(pid_file_questionable(&l));
-        }
         let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("x.pid");
+        assert_eq!(read_pid_file(&f), None);
+        fs::write(&f, " 42\n").unwrap();
+        // /tmp is everybody's.
+        assert_eq!(read_pid_file(&f), Some((42, false)));
+        let l = dir.join("link.pid");
+        std::os::unix::fs::symlink(&f, &l).unwrap();
+        assert_eq!(read_pid_file(&l), Some((42, false)));
+        // Not a number, too much, or something that would block.
+        fs::write(&f, "42x").unwrap();
+        assert_eq!(read_pid_file(&f), None);
+        fs::write(&f, "1".repeat(5000)).unwrap();
+        assert_eq!(read_pid_file(&f), None);
+        let fifo = dir.join("fifo.pid");
+        assert_eq!(
+            unsafe { libc::mkfifo(cstr(&fifo.display().to_string()).as_ptr(), 0o600) },
+            0
+        );
+        assert_eq!(read_pid_file(&fifo), None);
+        let _ = fs::remove_dir_all(&dir);
+        // Root's file in root's directories: a number, so only root's to say.
+        if let Some((_, own)) = read_pid_file(Path::new("/proc/sys/kernel/pid_max")) {
+            assert!(own);
+        }
     }
 }

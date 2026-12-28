@@ -355,7 +355,7 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let main = st.get(keys::MAIN_PID).and_then(|p| p.parse::<u32>().ok());
+        let main = st.process(keys::MAIN_PID);
         let sig = unit
             .get("Service", "KillSignal")
             .and_then(|s| util::signal_number(&s))

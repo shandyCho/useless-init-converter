@@ -75,8 +75,9 @@ pub fn ordered(ifaces: Ifaces) -> OrderedProps {
 pub const UNIT_IFACE: &str = "org.freedesktop.systemd1.Unit";
 pub const MANAGER_IFACE: &str = "org.freedesktop.systemd1.Manager";
 
+/// A D-Bus string has no NUL: one in a value would fail the whole reply.
 fn s(v: impl Into<String>) -> Value<'static> {
-    Value::from(v.into())
+    Value::from(v.into().replace('\0', ""))
 }
 
 fn strv(v: Vec<String>) -> Value<'static> {

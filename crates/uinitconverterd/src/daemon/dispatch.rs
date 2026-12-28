@@ -328,34 +328,26 @@ impl Daemon {
         self.require_unit(c, msg, &id, "kill").await?;
         // The supervised pid is a wrapper for PAMName=, Type=forking and
         // MAINPID=; the runner records the real main process.
-        let main = if self.kind_of(&id) == Some(Kind::Longrun) {
-            self.svstat(&id)
-                .await
-                .map(|s| s.pid)
-                .filter(|&p| p > 0)
-                .map(|p| {
-                    state::for_unit(&self.cfg.run_dir, &id)
-                        .get(keys::MAIN_PID)
-                        .and_then(|m| m.parse::<u32>().ok())
-                        .filter(|&m| m > 1 && std::path::Path::new(&format!("/proc/{m}")).exists())
-                        .unwrap_or(p)
-                })
-        } else {
-            None
+        let kill_main = async || {
+            if self.kind_of(&id) != Some(Kind::Longrun) {
+                return false;
+            }
+            let Some(pid) = self.svstat(&id).await.map(|s| s.pid).filter(|&p| p > 0) else {
+                return false;
+            };
+            let st = state::for_unit(&self.cfg.run_dir, &id);
+            st.signal_process(keys::MAIN_PID, sig) || unsafe { libc::kill(pid as i32, sig) } == 0
         };
         match whom {
-            "main" => match main {
-                Some(p) => unsafe {
-                    libc::kill(p as i32, sig);
-                },
-                None => return Err(err(E_FAILED, format!("No main process to kill for {id}"))),
-            },
+            "main" => {
+                if !kill_main().await {
+                    return Err(err(E_FAILED, format!("No main process to kill for {id}")));
+                }
+            }
             _ => {
                 let dir = self.cgroup_dir_of(&id, &unit);
-                if crate::cgroup::kill_all(&dir, sig, 0) == 0 {
-                    if let Some(p) = main {
-                        unsafe { libc::kill(p as i32, sig) };
-                    }
+                if crate::cgroup::kill_all(&dir, sig, 0, &[]) == 0 {
+                    kill_main().await;
                 }
             }
         }

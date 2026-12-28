@@ -158,6 +158,32 @@ pu_unit env-missing User=puser EnvironmentFile=-/closed/missing
 pu_unit env-pre User=puser EnvironmentFile=-/run/env-pre "ExecStartPre=+/bin/sh -c 'umask 077; echo OPT=pre >/run/env-pre'"
 # IPAddressDeny= makes the runner log a line before it sets up the socket.
 pu_unit env-socket User=puser EnvironmentFile=-/var/lib/env-own/file Sockets=env-socket.socket IPAddressDeny=nonsense
+# ExecStop= whose main process ends first, with a process that it leaves.
+cat >"$R/usr/lib/systemd/system/ctl.service" <<'UNIT'
+[Service]
+ExecStart=/bin/sleep 1000
+ExecStop=/bin/sh -c 'cat /proc/self/cgroup >/run/ctl.cgroup; kill $MAINPID; sleep 1; (sleep 1001 &) ; echo done >/run/ctl.done'
+ExecStop=/bin/sh -c 'echo second >/run/ctl.second'
+ExecReload=/bin/cat /proc/self/cgroup
+ExecStopPost=/bin/sh -c 'cat /proc/self/cgroup >/run/ctl.post'
+TasksMax=50
+TimeoutStopSec=20
+UNIT
+# A delegated cgroup, whose processes are in a subgroup.
+cat >"$R/usr/lib/systemd/system/ctl-sub.service" <<'UNIT'
+[Service]
+ExecStart=/bin/sleep 1000
+Delegate=yes
+DelegateSubgroup=main
+ExecStop=/bin/sh -c 'cat /proc/self/cgroup >/run/ctl-sub.cgroup'
+UNIT
+# Its ExecStop= doesn't end.
+cat >"$R/usr/lib/systemd/system/ctl-hang.service" <<'UNIT'
+[Service]
+ExecStart=/bin/sleep 1000
+ExecStop=/bin/sleep 1002
+TimeoutStopSec=1
+UNIT
 printf '[Socket]\nListenDatagram=/run/env-socket\n' >"$R/usr/lib/systemd/system/env-socket.socket"
 # init-selinux, with stand-ins for what it loads and execs.
 ln -s ../libexec/uinitconverter/initconvert "$R/usr/sbin/init-selinux"
@@ -477,6 +503,45 @@ is "EnvironmentFile= with a socket: a line" "$(skipped env-socket)" 1
 is "EnvironmentFile= with a socket: still on fd 3" "$(pu env-socket fd3)" /run/env-socket
 wait_for 'grep -qs "initconvert-runner: env-socket.service: EnvironmentFile=-" /var/log/messages' && ok "EnvironmentFile= with a socket: in syslog" || bad "EnvironmentFile= with a socket: not in syslog"
 umount -l /pu-root
+
+echo '--- commands of a running service'
+RUN=/usr/libexec/uinitconverter/initconvert-runner
+C=/sys/fs/cgroup/system.slice
+$RUN run -- ctl.service >/run/ctl.log 2>&1 &
+m=$!
+wait_for '[ "$(cat /proc/$m/comm)" = sleep ]'
+$RUN reload-exec --mainpid $m -- ctl.service >/run/ctl.reload 2>&1
+is "ExecReload=: in the unit's cgroup" "$(grep ^0:: /run/ctl.reload)" "0::/system.slice/ctl.service/.control"
+$RUN stop-exec --mainpid $m -- ctl.service >>/run/ctl.log 2>&1 &
+stop=$!
+wait $m
+is "ExecStop=: the main process ended" "$?" 143
+# As s6-supervise does it, while ExecStop= still runs.
+$RUN finish -- ctl.service 256 15 ctl.service 0 >>/run/ctl.log 2>&1
+[ -e /run/ctl.done ] && bad "ExecStop=: too fast for this check"
+is "ExecStopPost=: in the unit's cgroup" "$(cat /run/ctl.post)" "0::/system.slice/ctl.service/.control"
+wait $stop
+is "ExecStop=: ends well" "$?" 0
+is "ExecStop=: in the unit's cgroup" "$(cat /run/ctl.cgroup)" "0::/system.slice/ctl.service/.control"
+is "ExecStop=: not ended by finish" "$(cat /run/ctl.done /run/ctl.second 2>&1 | tr '\n' ' ')" "done second "
+is "ExecStop=: what it left is gone" "$(cat $C/ctl.service/cgroup.procs $C/ctl.service/.control/cgroup.procs 2>/dev/null)" ""
+[ -e $C/ctl.service/.control ] && bad "ExecStop=: .control stays" || ok "ExecStop=: .control removed"
+is "TasksMax= of the unit" "$(cat $C/ctl.service/pids.max)" 50
+$RUN run -- ctl-sub.service >/run/ctl-sub.log 2>&1 &
+m=$!
+wait_for '[ "$(cat /proc/$m/comm)" = sleep ]'
+is "Delegate=: the main process" "$(cat /proc/$m/cgroup)" "0::/system.slice/ctl-sub.service/main"
+echo +pids >$C/ctl-sub.service/cgroup.subtree_control
+$RUN stop-exec --mainpid $m -- ctl-sub.service >>/run/ctl-sub.log 2>&1
+is "Delegate=: ExecStop= in .control" "$(cat /run/ctl-sub.cgroup)" "0::/system.slice/ctl-sub.service/.control"
+kill $m
+$RUN run -- ctl-hang.service >/run/ctl-hang.log 2>&1 &
+m=$!
+wait_for '[ "$(cat /proc/$m/comm)" = sleep ]'
+SECONDS=0
+$RUN stop-exec --mainpid $m -- ctl-hang.service >>/run/ctl-hang.log 2>&1
+[ $SECONDS -lt 10 ] && grep -q 'stop timeout' /run/ctl-hang.log && ok "TimeoutStopSec= holds for ExecStop=" || bad "ExecStop= hung for $SECONDS s: $(cat /run/ctl-hang.log)"
+kill $m
 
 echo VM-DONE
 sleep 1

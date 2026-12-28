@@ -56,8 +56,10 @@ pub(super) fn group_list(user: &str, gid: u32) -> Vec<u32> {
 
 /// User= (DynamicUser= creates it), Group= and SupplementaryGroups=; the
 /// error carries systemd's exit code for it.
+/// `connection`: `unit` is an Accept=yes socket's instance for one client.
 pub(super) fn resolve_credentials(
     unit: &Unit,
+    connection: bool,
 ) -> Result<(Option<UserInfo>, Option<u32>, Vec<u32>), (i32, String)> {
     let user_err = |e| (EXIT_USER, e);
     let group_err = |g: &str| (EXIT_GROUP, format!("group {g} does not exist"));
@@ -71,10 +73,13 @@ pub(super) fn resolve_credentials(
             None => return Err(user_err(format!("user {u} does not exist"))),
         });
     } else if unit.get_bool("Service", "DynamicUser", false) {
-        let name = unit
-            .id
-            .trim_end_matches(".service")
-            .replace(['@', '.'], "-");
+        // The clients of a socket share the template's: the instance's name is
+        // another one every time, and nothing removes these users again.
+        let id = match unit.id.split_once('@') {
+            Some((template, _)) if connection => template,
+            _ => unit.id.trim_end_matches(".service"),
+        };
+        let name = id.replace(['@', '.'], "-");
         user = Some(ensure_system_user(&name).map_err(user_err)?);
     }
     let gid = match unit.get("Service", "Group") {
@@ -497,7 +502,10 @@ impl Runner {
         }
         let pid = unsafe { libc::fork() };
         if pid == 0 {
-            let (code, msg) = self.exec_command(cmd, extra_env);
+            let (code, msg) = match self.join_cgroup() {
+                Ok(()) => self.exec_command(cmd, extra_env),
+                Err(e) => (EXIT_CGROUP, e),
+            };
             log(self.id(), &msg);
             unsafe { libc::_exit(code) };
         }
@@ -508,10 +516,10 @@ impl Runner {
         // A connection's ExecStart= process is its main process (the daemon
         // shows it, and `systemctl stop` signals it).
         if self.main_conn().is_some() {
-            self.st.set(keys::MAIN_PID, &pid.to_string());
+            self.st.set_process(keys::MAIN_PID, pid as u32);
             self.st.stamp(keys::ACTIVE_ENTER);
         }
-        super::notify::FORWARD_PID.store(pid, SeqCst);
+        forward_to(pid);
         let deadline = self.deadline.get();
         // TimeoutStartSec= (TimeoutStopSec=): SIGTERM at the deadline,
         // SIGKILL 5 s later; the same for a stopped start.
@@ -522,7 +530,7 @@ impl Runner {
             let flags = if block { 0 } else { libc::WNOHANG };
             let r = unsafe { libc::waitpid(pid, &mut status, flags) };
             if r == pid {
-                super::notify::FORWARD_PID.store(0, SeqCst);
+                forward_to(0);
                 // A command that handled the SIGTERM and exited 0 didn't
                 // finish its work.
                 return match Status::from_wait(status) {
@@ -534,14 +542,14 @@ impl Runner {
                 if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
                     continue;
                 }
-                super::notify::FORWARD_PID.store(0, SeqCst);
+                forward_to(0);
                 return Status::Exited(0);
             }
             let now = std::time::Instant::now();
             match killed_at {
                 None if stopped() => {
                     log(self.id(), "start stopped, terminating");
-                    // Again: the signal may have come before FORWARD_PID.
+                    // Again: the signal may have come before forward_to().
                     unsafe { libc::kill(pid, libc::SIGTERM) };
                     killed_at = Some(now);
                 }
@@ -591,6 +599,31 @@ impl Runner {
         Ok(())
     }
 
+    /// run_list() of ExecStop= in a runner of its own. The main process often
+    /// ends before the command does, and `finish` runs meanwhile: it leaves
+    /// these processes alone (STOP_RUNNER), so what they leave is ended here.
+    pub(super) fn run_stop_list(&self, main_pid: Option<u32>) -> Result<(), Status> {
+        let env: Vec<(String, String)> = main_pid
+            .map(|p| vec![("MAINPID".to_string(), p.to_string())])
+            .unwrap_or_default();
+        let t = self.unit.stop_timeout_usec();
+        if t != u64::MAX {
+            self.deadline.set(Some(
+                std::time::Instant::now() + std::time::Duration::from_micros(t),
+            ));
+            self.deadline_what.set("stop");
+        }
+        self.st.set_process(keys::STOP_RUNNER, std::process::id());
+        let r = self.run_list("ExecStop", &env);
+        if let Some(dir) = self.cgroup_dir() {
+            let control = dir.join(cgroup::CONTROL);
+            self.kill_leftovers(&control, &[]);
+            cgroup::remove(&control);
+        }
+        self.st.clear(keys::STOP_RUNNER);
+        r
+    }
+
     /// An error for root: outside its cgroup, the service would run without
     /// its limits, DeviceAllow= and IPAddressDeny=, and a stop would miss it.
     pub(super) fn enter_cgroup(&self) -> Result<(), String> {
@@ -620,6 +653,28 @@ impl Runner {
         }
     }
 
+    /// For a command run from outside the unit's cgroup (ExecStop=,
+    /// ExecReload=, ExecStopPost=): into its CONTROL below it, where the
+    /// unit's limits, DeviceAllow= and IPAddressDeny= hold for it too.
+    fn join_cgroup(&self) -> Result<(), String> {
+        if !self.is_root || !cgroup::is_own() {
+            return Ok(());
+        }
+        let Some(dir) = self.cgroup_dir() else {
+            return Ok(());
+        };
+        let pid = std::process::id();
+        let now = util::proc_cgroup(pid).unwrap_or_default();
+        if Path::new(&format!("{}{now}", cgroup::CGROUP_ROOT)).starts_with(&dir) {
+            return Ok(());
+        }
+        // Removed since the start: with its settings again.
+        if !dir.exists() {
+            self.enter_cgroup()?;
+        }
+        cgroup::enter_control(&dir, pid).map_err(|e| format!("cgroup: {}: {e}", dir.display()))
+    }
+
     pub(super) fn cgroup_dir(&self) -> Option<PathBuf> {
         self.st.get(keys::CGROUP).map(PathBuf::from)
     }
@@ -646,7 +701,7 @@ impl Runner {
             }
         };
         // Forwarding handlers in place and every signal blocked until
-        // FORWARD_PID names the child: a stop arriving in between is
+        // there is a child to forward to: a stop arriving in between is
         // forwarded, not fatal to the wrapper alone. exec_command() resets
         // both in the child.
         let mut old: libc::sigset_t = unsafe { std::mem::zeroed() };
@@ -673,7 +728,7 @@ impl Runner {
         let child = unsafe { libc::fork() };
         if child == 0 {
             // Before the exec: the notify helper takes messages only from it.
-            self.st.set(keys::MAIN_PID, &std::process::id().to_string());
+            self.st.set_process(keys::MAIN_PID, std::process::id());
             let (code, msg) = self.exec_command(main, &env);
             log(self.id(), &msg);
             if let Some(fd) = EXEC_FAIL_PIPE.with(|c| c.get()) {
@@ -688,7 +743,7 @@ impl Runner {
             session.close();
             return EXIT_EXEC;
         }
-        FORWARD_PID.store(child, std::sync::atomic::Ordering::SeqCst);
+        forward_to(child);
         unsafe { libc::sigprocmask(libc::SIG_SETMASK, &old, std::ptr::null_mut()) };
         // Our copy of the exec-status pipe must go, or the readiness helper
         // never sees the child's exec.
@@ -696,6 +751,7 @@ impl Runner {
             unsafe { libc::close(fd) };
         }
         let status = Status::from_wait(wait_pid(child));
+        forward_to(0);
         let t = std::time::Instant::now();
         session.close();
         if t.elapsed() >= std::time::Duration::from_secs(2) {
@@ -752,7 +808,7 @@ mod tests {
         };
         let mut cfg = Config::defaults();
         cfg.run_dir = dir.join("run");
-        let runner = Runner::from_snapshot(cfg, "t.service", snap, false).unwrap();
+        let runner = Runner::from_snapshot(cfg, "t.service", snap, false, false).unwrap();
         // Not in the root either, so exec_command() returns after its setup.
         let cmd = ExecCommand {
             path: "/missing".into(),

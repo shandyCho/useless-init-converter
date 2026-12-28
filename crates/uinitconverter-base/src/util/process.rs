@@ -56,6 +56,29 @@ pub fn cgroup_pids(cgroup_dir: &Path) -> Vec<u32> {
     out
 }
 
+/// When a process started, in clock ticks since the boot; None if it is gone.
+/// With this, a PID still names the same process after it could be reused.
+pub fn start_time(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Field 22; the name before the last ")" can hold anything.
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Signal the process `pid` that `is_it` holds for. The descriptor is opened
+/// first: what gets the signal is the process that was checked, or nobody.
+pub fn signal_checked(pid: u32, sig: i32, is_it: impl FnOnce() -> bool) -> bool {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as i32, 0) } as i32;
+    if fd < 0 {
+        return false;
+    }
+    let none = std::ptr::null::<libc::siginfo_t>();
+    let sent =
+        is_it() && unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd, sig, none, 0) } == 0;
+    unsafe { libc::close(fd) };
+    sent
+}
+
 /// Direct children of a process (/proc/PID/task/*/children).
 pub fn proc_children(pid: u32) -> Vec<u32> {
     let mut out = Vec::new();

@@ -56,6 +56,39 @@ impl UnitState {
         self.get(key).and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
+    /// Record a process under `key`: its PID, and when it started, so that
+    /// process() never takes another one for it.
+    pub fn set_process(&self, key: &str, pid: u32) {
+        self.set_process_at(key, pid, util::start_time(pid));
+    }
+
+    /// set_process() with the start time from before something was checked.
+    pub fn set_process_at(&self, key: &str, pid: u32, start: Option<u64>) {
+        // With the PID again: a reader may see the one file without the other.
+        let start = start.unwrap_or(0);
+        self.set(&format!("{key}-start"), &format!("{pid} {start}"));
+        self.set(key, &pid.to_string());
+    }
+
+    /// The process recorded under `key`, while it exists. One without a start
+    /// time (recorded by an older version) only has to have the PID.
+    pub fn process(&self, key: &str) -> Option<u32> {
+        let pid = self.get(key)?.parse::<u32>().ok().filter(|&p| p > 1)?;
+        let now = util::start_time(pid)?;
+        let start = self.get(&format!("{key}-start"));
+        let start = start.as_deref().and_then(|s| s.split_once(' '));
+        let same = start
+            .filter(|(p, _)| *p == pid.to_string())
+            .is_none_or(|(_, s)| s == now.to_string());
+        same.then_some(pid)
+    }
+
+    /// Signal the process recorded under `key`; false if it is gone.
+    pub fn signal_process(&self, key: &str, sig: i32) -> bool {
+        self.process(key)
+            .is_some_and(|p| util::signal_checked(p, sig, || self.process(key) == Some(p)))
+    }
+
     pub fn clear(&self, key: &str) {
         let _ = fs::remove_file(self.path(key));
     }
@@ -86,7 +119,14 @@ pub mod keys {
     pub const CONDITION_FAILED: &str = "condition-failed";
     pub const ASSERT_FAILED: &str = "assert-failed";
     pub const STATUS_TEXT: &str = "status";
+    /// Kept after the process ended (utmp's logout record): what signals or
+    /// shows it goes through UnitState::process().
     pub const MAIN_PID: &str = "mainpid";
+    /// The runner of a connection (Accept=yes).
+    pub const RUNNER: &str = "runner";
+    /// The runner of an ExecStop= under way: its commands' cgroup (CONTROL
+    /// in cgroup.rs) isn't a leftover then.
+    pub const STOP_RUNNER: &str = "stop-runner";
     pub const EXEC_MAIN_START: &str = "exec-main-start";
     pub const EXEC_MAIN_EXIT: &str = "exec-main-exit";
     /// 1 = exited, 2 = killed, 3 = dumped (CLD_* codes)
@@ -185,6 +225,35 @@ pub fn for_unit(run_dir: &Path, unit: &str) -> UnitState {
 
 #[cfg(test)]
 mod tests {
+    use super::{keys, UnitState};
+
+    #[test]
+    fn a_reused_pid_is_not_the_recorded_process() {
+        let dir = std::env::temp_dir().join(format!("uinitconverter-st-{}", std::process::id()));
+        let st = UnitState::new(dir.clone());
+        let me = std::process::id();
+        st.set_process(keys::MAIN_PID, me);
+        assert_eq!(st.process(keys::MAIN_PID), Some(me));
+        assert!(st.signal_process(keys::MAIN_PID, 0));
+        // The same number, another process.
+        st.set_process_at(keys::MAIN_PID, me, Some(1));
+        assert_eq!(st.process(keys::MAIN_PID), None);
+        assert!(!st.signal_process(keys::MAIN_PID, 0));
+        // It ended before its start could be read.
+        st.set_process_at(keys::MAIN_PID, me, None);
+        assert_eq!(st.process(keys::MAIN_PID), None);
+        // An older version's record, also beside a start of another PID.
+        st.set("mainpid-start", "7 7");
+        assert_eq!(st.process(keys::MAIN_PID), Some(me));
+        st.clear("mainpid-start");
+        assert_eq!(st.process(keys::MAIN_PID), Some(me));
+        for bad in ["1", "0", "-1", "x", "4999999"] {
+            st.set(keys::MAIN_PID, bad);
+            assert_eq!(st.process(keys::MAIN_PID), None, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::result;
     use std::path::Path;
 

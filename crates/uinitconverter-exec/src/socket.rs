@@ -200,7 +200,7 @@ pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
                 // Label and mode on the open directory, not on its path: the
                 // one above it may belong to the service's user, who could
                 // put a symlink there.
-                let dir = owndir::make(Path::new("/"), parent)?;
+                let (dir, _) = owndir::make(Path::new("/"), parent)?;
                 crate::selinux::restorecon_dir(dir.as_fd(), &parent.display().to_string());
                 let _ = fs::File::from(dir).set_permissions(fs::Permissions::from_mode(mode));
             }
@@ -750,13 +750,17 @@ mod tests {
         }
         let gone = format!("BindToDevice={NONE}");
         let (open, lo, gone) = (web(&any, ""), web(&any, LO), web(&any, &gone));
-        let name = format!("@uinitconverter-held-{}", std::process::id());
-        let unix = web(&format!("ListenStream={name}"), LO);
+        // Another name each time: a test that forks meanwhile keeps the last
+        // round's socket open for a moment.
+        let unix = |n: u32| {
+            let name = format!("@uinitconverter-held-{}-{n}", std::process::id());
+            web(&format!("ListenStream={name}"), LO)
+        };
         // Just bound, in any mix of units with one name: kept.
         for socks in [
             vec![lo.clone()],
-            vec![open.clone(), lo.clone(), unix.clone()],
-            vec![unix, lo.clone(), open.clone()],
+            vec![open.clone(), lo.clone(), unix(1)],
+            vec![unix(2), lo.clone(), open.clone()],
             vec![lo.clone(), lo.clone()],
         ] {
             assert!(held_on_devices(&socks, &held_by(&socks)));
