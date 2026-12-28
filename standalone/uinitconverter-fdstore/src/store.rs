@@ -116,12 +116,16 @@ pub const SOCKETS_MAX: usize = 1024;
 /// removes it, so the key would grow until the store runs out of fds.
 /// Held sockets and stdio ("#" keys) stay: a stdin pipe may be at EOF
 /// before its service takes it. They move to `gone`, for the caller to
-/// close once the key is unlocked.
+/// close once the key is unlocked. Files stay too: a FUSE server is asked for
+/// an answer to poll(), and to fstat(), and could keep the store waiting.
 fn prune_hung_up(key: &str, list: &mut Vec<(String, OwnedFd)>, gone: &mut Vec<(String, OwnedFd)>) {
     if key.contains('#') {
         return;
     }
     gone.extend(list.extract_if(.., |(_, fd)| {
+        if !is_kernels(fd) {
+            return false;
+        }
         let mut p = [PollFd::new(fd, PollFlags::empty())];
         let now = Timespec {
             tv_sec: 0,
@@ -133,6 +137,14 @@ fn prune_hung_up(key: &str, list: &mut Vec<(String, OwnedFd)>, gone: &mut Vec<(S
                 .revents()
                 .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
     }));
+}
+
+/// Whether the kernel itself answers for a descriptor: a socket, a pipe and
+/// the like. The link's text says so without asking the file; a file's is a
+/// path.
+fn is_kernels(fd: &OwnedFd) -> bool {
+    std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd()))
+        .is_ok_and(|name| name.is_relative())
 }
 
 /// Both fds refer to the same open file description (systemd's same_fd():
