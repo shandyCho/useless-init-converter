@@ -45,6 +45,10 @@ journald가 실행 중인 시스템에서는 실행하지 마세요(같은 소�
 `JOURNAL=no`로 설치하면 `journal-relay` s6 서비스가 이것을 실행하며, 이때는 꼭
 설치되어 있어야 합니다(`initconvert init --journal=no`가 확인합니다).
 
+소켓에는 모든 사용자가 쓸 수 있으므로 root가 아닌 사용자마다 몫이 있습니다. 스트림 4096개
+가운데 1024개, 30초에 메시지 5000개입니다. 릴레이는 받지 않은 메시지의 수와, syslog에
+자리가 없어서 잃은 메시지의 수를 로그에 남깁니다.
+
 MESSAGE, PRIORITY, SYSLOG_FACILITY, SYSLOG_IDENTIFIER, SYSLOG_PID만 전달하고 나머지
 필드는 버립니다. syslog가 없거나 처리 속도가 따라가지 못하면 메시지를 버립니다. 클라이언트를
 차단하지 않기 위해서입니다.

@@ -17,14 +17,19 @@
 //!
 //! Only MESSAGE, PRIORITY, SYSLOG_FACILITY, SYSLOG_IDENTIFIER and SYSLOG_PID
 //! survive; other fields are dropped. Messages are dropped too when syslog
-//! is not up or does not keep up: the relay must never block its clients.
+//! is not up or does not keep up: the relay must never block its clients. How
+//! many were is told once it does again. The sockets are open to every user,
+//! so each one but root has a share of the streams (USER_STREAMS_MAX) and of
+//! the messages (BURST in INTERVAL).
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rustix::net::sockopt;
 
@@ -42,6 +47,19 @@ const MEMFD_MAX: u64 = 1024 * 1024;
 /// the stack of each one's thread (a BufReader and two line buffers).
 const STREAMS_MAX: usize = 4096;
 const STREAM_STACK: usize = 128 * 1024;
+/// One user's part of them, and that of all users but root.
+const USER_STREAMS_MAX: usize = STREAMS_MAX / 4;
+const USERS_STREAMS_MAX: usize = STREAMS_MAX - STREAMS_MAX / 8;
+
+/// A stream's header: its longest line (an identifier; a unit's name has 255
+/// bytes at most), and the time a client may take for one.
+const HEADER_LINE_MAX: u64 = 1024;
+const HEADER_WAIT: Duration = Duration::from_secs(10);
+
+/// The messages of one user but root that go on in one interval, as journald
+/// limits a service's (RateLimitBurst=).
+const BURST: u32 = 5000;
+const INTERVAL: Duration = Duration::from_secs(30);
 
 /// SO_PASSRIGHTS of asm-generic/socket.h (Linux 6.16), not in libc yet.
 const SO_PASSRIGHTS: libc::c_int = 83;
@@ -53,6 +71,74 @@ pub struct Relay {
     dir: PathBuf,
     syslog: PathBuf,
     out: UnixDatagram,
+    limits: Mutex<Limits>,
+}
+
+/// What each user but root sent in its interval, and what was lost.
+#[derive(Default)]
+struct Limits {
+    users: HashMap<u32, (Instant, u32)>,
+    /// Messages that syslog had no room for.
+    lost: u32,
+}
+
+impl Limits {
+    /// Whether a message of `uid` goes on, and how many of its last interval
+    /// didn't.
+    fn take(&mut self, uid: Option<u32>, now: Instant) -> (bool, u32) {
+        let Some(uid) = uid.filter(|&u| u != 0) else {
+            return (true, 0);
+        };
+        let ended = |since: &Instant| now.duration_since(*since) >= INTERVAL;
+        if self.users.len() >= 1024 && !self.users.contains_key(&uid) {
+            self.users.retain(|_, (since, _)| !ended(since));
+        }
+        let (since, count) = self.users.entry(uid).or_insert((now, 0));
+        let mut over = 0;
+        if ended(since) {
+            over = count.saturating_sub(BURST);
+            (*since, *count) = (now, 0);
+        }
+        *count = count.saturating_add(1);
+        (*count <= BURST, over)
+    }
+}
+
+/// The streams being served, by user.
+#[derive(Default)]
+struct Streams(Mutex<HashMap<u32, usize>>);
+
+impl Streams {
+    fn begin(self: &Arc<Self>, uid: u32) -> Option<Stream> {
+        let mut by_user = self.0.lock().unwrap();
+        let all: usize = by_user.values().sum();
+        let own = by_user.get(&uid).copied().unwrap_or(0);
+        let room = if uid == 0 {
+            all < STREAMS_MAX
+        } else {
+            all < USERS_STREAMS_MAX && own < USER_STREAMS_MAX
+        };
+        if !room {
+            return None;
+        }
+        by_user.insert(uid, own + 1);
+        Some(Stream(self.clone(), uid))
+    }
+}
+
+/// A stream's place, for as long as it is kept.
+struct Stream(Arc<Streams>, u32);
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let mut by_user = self.0 .0.lock().unwrap();
+        if let Some(n) = by_user.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                by_user.remove(&self.1);
+            }
+        }
+    }
 }
 
 /// One message on its way to syslog.
@@ -235,7 +321,7 @@ fn comm(pid: u32) -> Option<String> {
 
 /// On libc, not rustix: the kernel reports pid 0 for a peer outside our PID
 /// namespace, and rustix's UCred holds a non-zero Pid. So does scm.rs.
-fn peer_pid(s: &UnixStream) -> Option<u32> {
+fn peer_cred(s: &UnixStream) -> Option<libc::ucred> {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let r = unsafe {
@@ -247,7 +333,7 @@ fn peer_pid(s: &UnixStream) -> Option<u32> {
             &mut len,
         )
     };
-    (r == 0 && cred.pid > 0).then_some(cred.pid as u32)
+    (r == 0).then_some(cred)
 }
 
 /// Remove a stale socket file before binding; refuse anything else, and a
@@ -288,6 +374,16 @@ fn refuse_fds(sock: &UnixDatagram, option: libc::c_int) -> std::io::Result<()> {
     }
 }
 
+/// A message of the relay's own.
+fn own(msg: String) -> Entry {
+    Entry {
+        pri: 5 << 3 | 4,
+        ident: Some("initconvert-journal-relay".into()),
+        pid: Some(std::process::id()),
+        msg: msg.into_bytes(),
+    }
+}
+
 impl Relay {
     pub fn new(dir: &Path, syslog: &Path) -> Result<Relay, String> {
         let out = UnixDatagram::unbound().map_err(|e| e.to_string())?;
@@ -296,12 +392,35 @@ impl Relay {
             dir: dir.to_path_buf(),
             syslog: syslog.to_path_buf(),
             out,
+            limits: Mutex::default(),
         })
     }
 
-    fn send(&self, e: &Entry) {
+    /// Forward an entry of the user `uid`, unless it had too many.
+    fn send(&self, e: &Entry, uid: Option<u32>) {
+        let mut limits = self.limits.lock().unwrap();
+        let (goes, over) = limits.take(uid, Instant::now());
+        if over > 0 {
+            let uid = uid.unwrap_or_default();
+            let what = format!("{over} messages of user {uid} left out, more than {BURST} in 30 s");
+            self.forward(&mut limits, &own(what));
+        }
+        if goes {
+            self.forward(&mut limits, e);
+        }
+    }
+
+    fn forward(&self, limits: &mut Limits, e: &Entry) {
         // Not up yet, gone, or full: drop.
-        let _ = self.out.send_to(&format_syslog(e), &self.syslog);
+        let sent = |e: &Entry| self.out.send_to(&format_syslog(e), &self.syslog).is_ok();
+        if !sent(e) {
+            limits.lost = limits.lost.saturating_add(1);
+        } else if limits.lost > 0 {
+            let what = format!("{} messages lost: syslog had no room for them", limits.lost);
+            if sent(&own(what)) {
+                limits.lost = 0;
+            }
+        }
     }
 
     /// Bind both sockets (mode 0666, like journald's), then serve them in
@@ -355,54 +474,63 @@ impl Relay {
             };
             if let Some(mut e) = native_entry(&parse_native(&data)) {
                 e.pid = e.pid.or(cred.filter(|c| c.pid > 0).map(|c| c.pid as u32));
-                r.send(&e);
+                r.send(&e, cred.map(|c| c.uid));
             }
         });
         std::thread::spawn(move || {
-            let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let streams = Arc::new(Streams::default());
+            let mut told: Option<Instant> = None;
             for conn in listener.incoming() {
-                use std::sync::atomic::Ordering;
                 let Ok(conn) = conn else {
                     // Out of fds: it stays so until a stream ends.
-                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                let Some(cred) = peer_cred(&conn) else {
                     continue;
                 };
                 // As journald's STDOUT_STREAMS_MAX: one thread per stream,
                 // but not without bound (the socket is world-writable).
-                if active.load(Ordering::SeqCst) >= STREAMS_MAX {
-                    eprintln!(
-                        "initconvert-journal-relay: too many stdout streams, refusing one"
-                    );
+                let Some(stream) = streams.begin(cred.uid) else {
+                    if told.is_none_or(|t| t.elapsed() >= INTERVAL) {
+                        told = Some(Instant::now());
+                        eprintln!(
+                            "initconvert-journal-relay: too many stdout streams, refusing one of user {}",
+                            cred.uid
+                        );
+                    }
                     continue;
-                }
-                active.fetch_add(1, Ordering::SeqCst);
-                let (r, a) = (relay.clone(), active.clone());
-                let spawned =
-                    std::thread::Builder::new()
-                        .stack_size(STREAM_STACK)
-                        .spawn(move || {
-                            r.serve_stream(conn);
-                            a.fetch_sub(1, Ordering::SeqCst);
-                        });
-                if spawned.is_err() {
-                    active.fetch_sub(1, Ordering::SeqCst);
-                }
+                };
+                let r = relay.clone();
+                let _ = std::thread::Builder::new()
+                    .stack_size(STREAM_STACK)
+                    .spawn(move || {
+                        r.serve_stream(conn, cred);
+                        drop(stream);
+                    });
             }
         });
         Ok(())
     }
 
-    fn serve_stream(&self, conn: UnixStream) {
-        let pid = peer_pid(&conn);
+    fn serve_stream(&self, conn: UnixStream, cred: libc::ucred) {
+        let pid = (cred.pid > 0).then_some(cred.pid as u32);
         let mut reader = BufReader::new(conn);
         let mut header = Vec::new();
         let mut line = Vec::new();
+        let _ = reader.get_ref().set_read_timeout(Some(HEADER_WAIT));
         while header.len() < 7 {
             line.clear();
-            match (&mut reader).take(LINE_MAX).read_until(b'\n', &mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => header.push(String::from_utf8_lossy(&line).into_owned()),
+            let mut limited = (&mut reader).take(HEADER_LINE_MAX);
+            match limited.read_until(b'\n', &mut line) {
+                Ok(_) if line.ends_with(b"\n") => {
+                    header.push(String::from_utf8_lossy(&line).into_owned())
+                }
+                _ => return,
             }
+        }
+        if reader.get_ref().set_read_timeout(None).is_err() {
+            return;
         }
         let header = StreamHeader::from_lines(&header);
         loop {
@@ -412,7 +540,7 @@ impl Relay {
                 Ok(_) => {
                     let l = line.strip_suffix(b"\n").unwrap_or(&line);
                     if let Some(e) = header.entry(l, pid) {
-                        self.send(&e);
+                        self.send(&e, Some(cred.uid));
                     }
                 }
             }
@@ -522,6 +650,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn users_have_a_share_of_the_streams() {
+        let streams = Arc::new(Streams::default());
+        let of = |uid, n| (0..n).map(|_| streams.begin(uid)).collect::<Vec<_>>();
+        let first = of(1000, USER_STREAMS_MAX);
+        assert!(first.iter().all(Option::is_some) && streams.begin(1000).is_none());
+        let others: Vec<_> = (1..4).map(|u| of(1000 + u, USER_STREAMS_MAX)).collect();
+        assert!(streams.begin(2000).is_none() && streams.begin(0).is_some());
+        drop((first, others));
+        assert!(streams.begin(1000).is_some());
+        assert!(streams.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn users_have_a_share_of_the_messages() {
+        let mut l = Limits::default();
+        let now = Instant::now();
+        for _ in 0..BURST {
+            assert_eq!(l.take(Some(1000), now), (true, 0));
+        }
+        for _ in 0..3 {
+            assert_eq!(l.take(Some(1000), now), (false, 0));
+            assert_eq!(l.take(Some(0), now), (true, 0));
+            assert_eq!(l.take(Some(1001), now), (true, 0));
+        }
+        assert_eq!(l.take(Some(1000), now + INTERVAL), (true, 3));
+    }
+
+    /// What syslog has no room for is counted, and told when it has again.
+    #[test]
+    fn lost_messages_are_told() {
+        let (dir, syslog) = started("lost", SO_PASSRIGHTS);
+        let relay = Relay::new(&dir, &dir.join("log")).unwrap();
+        syslog.set_nonblocking(true).unwrap();
+        let e = own("x".into());
+        while relay.limits.lock().unwrap().lost < 2 {
+            relay.send(&e, Some(0));
+        }
+        let mut buf = [0u8; 256];
+        while syslog.recv(&mut buf).is_ok() {}
+        relay.send(&e, Some(0));
+        syslog.recv(&mut buf).unwrap();
+        let n = syslog.recv(&mut buf).unwrap();
+        let told = String::from_utf8_lossy(&buf[..n]);
+        assert!(told.contains("2 messages lost"), "{told}");
+        assert_eq!(relay.limits.lock().unwrap().lost, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_header_ends_the_stream() {
+        use std::io::Write;
+        let (dir, _syslog) = started("header", SO_PASSRIGHTS);
+        let mut s = UnixStream::connect(dir.join("stdout")).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(&vec![b'x'; HEADER_LINE_MAX as usize + 1])
+            .unwrap();
+        // Closed with bytes unread: an end, or a reset.
+        match s.read(&mut [0u8; 1]) {
+            Ok(n) => assert_eq!(n, 0),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A memfd holding `data`, its offset at the end, as after the sender's
     /// writev().
     fn memfd(data: &[u8]) -> std::fs::File {
@@ -618,7 +811,8 @@ mod tests {
     #[test]
     fn the_peers_pid() {
         let (a, _b) = UnixStream::pair().unwrap();
-        assert_eq!(peer_pid(&a), Some(std::process::id()));
+        let pid = peer_cred(&a).map(|c| c.pid as u32);
+        assert_eq!(pid, Some(std::process::id()));
     }
 
     /// The kernel reports pid 0 for a sender it has no pid for: here a

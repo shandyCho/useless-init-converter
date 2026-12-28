@@ -47,6 +47,10 @@ Don't run it where journald runs (they use the same sockets). With uinitconverte
 installed as `JOURNAL=no`, the `journal-relay` s6 service runs it, and then it
 must be installed (`initconvert init --journal=no` checks).
 
+Every user can write to the sockets, so each one but root has a share: 1024 of
+the 4096 streams, and 5000 messages in 30 seconds. The relay logs how many
+messages it left out, and how many were lost because syslog had no room.
+
 Only MESSAGE, PRIORITY, SYSLOG_FACILITY, SYSLOG_IDENTIFIER and SYSLOG_PID are
 forwarded; other fields are dropped. Messages are dropped too when syslog is
 not up or does not keep up, so that clients never block.
