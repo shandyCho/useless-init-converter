@@ -267,10 +267,10 @@ impl Daemon {
                 return self.kill_unit(c, msg, name, &whom, sig).await;
             }
             "ResetFailed" => {
-                let id = self.index.read().unwrap().resolve(name).to_string();
+                let id = self.load_unit(name).0;
                 self.mac_unit(c, msg, &id, "reload").await?;
                 self.require_unit(c, msg, &id, "reset-failed").await?;
-                self.reset_failed(name);
+                self.reset_failed(&id);
                 return self.reply(c, msg, &()).await;
             }
             "SetProperties" => {

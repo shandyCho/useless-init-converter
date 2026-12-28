@@ -278,7 +278,11 @@ impl Daemon {
                     .fds
                     .pid_arg(&msg.body())?
                     .ok_or_else(|| err(E_NO_UNIT_FOR_PID, "Not a pidfd of a running process."))?;
-                match self.unit_of_pid(pid) {
+                // Still that process: its number wasn't another's meanwhile.
+                let unit = self
+                    .unit_of_pid(pid)
+                    .filter(|_| matches!(c.fds.pid_arg(&msg.body()), Ok(p) if p == Some(pid)));
+                match unit {
                     Some(u) => {
                         self.mac_unit(c, msg, &u, "status").await?;
                         let inv = state::for_unit(&self.cfg.run_dir, &u)
@@ -322,10 +326,10 @@ impl Daemon {
             "ResetFailedUnit" => {
                 let (name,): (String,) = Self::args(msg)?;
                 Self::valid_name(&name)?;
-                let id = self.index.read().unwrap().resolve(&name).to_string();
+                let id = self.load_unit(&name).0;
                 self.mac_unit(c, msg, &id, "reload").await?;
                 self.require_unit(c, msg, &id, "reset-failed").await?;
-                self.reset_failed(&name);
+                self.reset_failed(&id);
                 self.reply(c, msg, &()).await
             }
             "ResetFailed" => {

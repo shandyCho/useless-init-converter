@@ -541,21 +541,27 @@ impl Daemon {
                 comm.trim()
             );
         }
-        let id = self.index.read().unwrap().resolve(name).to_string();
-        self.mac_unit(c, msg, &id, access::job_access(jtype))
+        let (asked, unit) = self.load_unit(name);
+        self.mac_unit(c, msg, &asked, access::job_access(jtype))
             .await?;
-        self.require_unit(c, msg, &id, jtype).await?;
+        self.require_unit(c, msg, &asked, jtype).await?;
         // A reload of its service doesn't close a socket that must not be
         // opened.
         let jtype = match jtype {
-            "reload-or-restart"
-                if crate::acceptspec::refused(&self.load_unit(name).1).is_some() =>
-            {
-                "restart"
-            }
+            "reload-or-restart" if crate::acceptspec::refused(&unit).is_some() => "restart",
             t => t,
         };
-        let (id, unit) = self.check_job(name, jtype, true, true).await?;
+        let reload = self.not_in_database(&asked, &unit) && self.may_reload(c, msg).await;
+        let (id, unit) = self.check_job(name, jtype, reload, true).await?;
+        // A socket's job is its service's.
+        if id != asked {
+            self.mac_unit(c, msg, &id, access::job_access(jtype))
+                .await?;
+            self.require_unit(c, msg, &id, jtype).await?;
+        }
+        if mode == "flush" {
+            self.may_flush(c, msg).await?;
+        }
         check_isolate(&unit, jtype, mode)?;
         self.apply_job_mode(&id, jtype, mode)?;
         let job = self.new_job(&id, jtype);
@@ -580,6 +586,48 @@ impl Daemon {
     /// active ones marked only needs-reload, and clear the markers. Package
     /// updates restart their services this way (systemd-update-helper).
     pub(super) async fn enqueue_marked(&self, c: &Peer, msg: &Message) -> R<()> {
+    /// Whether the unit file (its service's, for a socket) is newer than the
+    /// database, so that a job needs a reload first (check_job).
+    fn not_in_database(&self, id: &str, unit: &Unit) -> bool {
+        match socket_service(id, unit) {
+            Some(svc) => {
+                let (id, unit) = self.load_unit(&svc);
+                self.kind_of(&id).is_none() && !self.can_be_dynamic(&id, &unit)
+            }
+            None => self.kind_of(id).is_none() && !self.can_be_dynamic(id, unit),
+        }
+    }
+
+    /// Whether a job of this caller may reload the database: with the
+    /// permission that Reload needs. Not dbus-broker's launcher, which any
+    /// user has start a service (dbus-daemon's requests are signals, see
+    /// handle_activation).
+    async fn may_reload(&self, c: &Peer, msg: &Message) -> bool {
+        let Some(pid) = self.caller_pid(c, msg).await else {
+            return false;
+        };
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        // The kernel keeps 15 characters.
+        !matches!(comm.trim_end(), "" | "dbus-broker-lau")
+            && self.mac_check(c, msg, None, "reload").await.is_ok()
+            && self
+                .authorize(c, msg, "org.freedesktop.systemd1.reload-daemon")
+                .await
+                .is_ok()
+    }
+
+    /// The flush mode cancels other units' jobs: what CancelJob needs.
+    async fn may_flush(&self, c: &Peer, msg: &Message) -> R<()> {
+        let units: BTreeSet<String> = {
+            let jobs = self.jobs.lock().unwrap();
+            jobs.values().map(|j| j.unit.clone()).collect()
+        };
+        for u in units {
+            self.mac_unit(c, msg, &u, "stop").await?;
+        }
+        self.require_privileged(c, msg).await
+    }
+
         self.mac_check(c, msg, None, "start").await?;
         self.require_privileged(c, msg).await?;
         let marked = std::mem::take(&mut *self.markers.lock().unwrap());

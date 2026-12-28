@@ -68,8 +68,39 @@ fn move_pids(dir: &std::path::Path, pids: &[u32]) -> R<()> {
     Ok(())
 }
 
+/// Whether a process is the user's own, with all its user IDs: root acting
+/// as the user isn't, nor is a thread doing that.
+fn is_users(status: &str, pid: u32, uid: u32) -> bool {
+    let line = |key: &str| status.lines().find_map(|l| l.strip_prefix(key));
+    let uids: Vec<&str> = line("Uid:").unwrap_or("").split_whitespace().collect();
+    let uid = uid.to_string();
+    line("Tgid:").map(str::trim) == Some(pid.to_string().as_str())
+        && uids.len() == 4
+        && uids.iter().all(|u| **u == uid)
+}
+
+/// Move the processes into the cgroup `dir`, as move_pids(), as long as each
+/// is the user's own when its turn comes; whether all were.
+fn move_users_pids(dir: &std::path::Path, pids: &[u32], uid: u32) -> R<bool> {
+    let own = |p: u32| {
+        std::fs::read_to_string(format!("/proc/{p}/status")).is_ok_and(|s| is_users(&s, p, uid))
+    };
+    if !pids.iter().all(|p| own(*p)) {
+        return Ok(false);
+    }
+    for p in pids {
+        // Signal 0 through a pidfd opened before the check: the number was
+        // that process's all along, and is until it has ended and is reaped.
+        if !util::signal_checked(*p, 0, || own(*p)) {
+            return Ok(false);
+        }
+        move_pids(dir, &[*p])?;
+    }
+    Ok(true)
+}
+
 /// Run `f` on a thread of its own, not on one of the two workers.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| Err(err(E_FAILED, e.to_string())))
@@ -102,7 +133,8 @@ fn pids_from_pidfds(v: &Value<'_>, fds: &Handles<'_>) -> Vec<u32> {
 
 impl Daemon {
     /// Runtime property changes: only Markers= is kept (package scriptlets
-    /// mark units for EnqueueMarkedJobs); the others are accepted and ignored.
+    /// mark units for EnqueueMarkedJobs). What would confine or limit the unit
+    /// is refused, the others are accepted and ignored (uresourced's weights).
     pub(super) async fn set_unit_properties(
         &self,
         c: &Peer,
@@ -111,9 +143,19 @@ impl Daemon {
         props: &[(String, OwnedValue)],
     ) -> R<()> {
         Self::valid_name(name)?;
-        let id = self.index.read().unwrap().resolve(name).to_string();
+        let (id, unit) = self.load_unit(name);
         self.mac_unit(c, msg, &id, "start").await?;
         self.require_unit(c, msg, &id, "set-property").await?;
+        // Who asks for a limit must not be told that it holds.
+        if let Some((key, _)) = props
+            .iter()
+            .find(|(k, v)| transient::not_applied(k, v) || transient::limit(k, v).is_some())
+        {
+            return Err(err(
+                E_NOT_SUPPORTED,
+                format!("uinitconverter does not change {key}= of a loaded unit; use a drop-in"),
+            ));
+        }
         for (key, v) in props {
             if key != "Markers" {
                 continue;
@@ -125,7 +167,6 @@ impl Daemon {
                     .collect(),
                 _ => return Err(err(E_INVALID_ARGS, "Markers= takes a string array")),
             };
-            let (id, unit) = self.load_unit(name);
             if unit.load_state == LoadState::NotFound {
                 return Err(err(E_NO_UNIT, format!("Unit {name} not found.")));
             }
@@ -135,7 +176,7 @@ impl Daemon {
             if m.is_empty() {
                 all.remove(&id);
             } else {
-                all.insert(id, m);
+                all.insert(id.clone(), m);
             }
         }
         self.reply(c, msg, &()).await
@@ -263,6 +304,7 @@ impl Daemon {
             ));
         }
         let mut pids: Vec<u32> = Vec::new();
+        let mut named = false;
         let mut slice = if kind == "scope" {
             "system.slice".to_string()
         } else {
@@ -274,6 +316,7 @@ impl Daemon {
         for (k, v) in &props {
             match k.as_str() {
                 "PIDs" => {
+                    named = true;
                     if let Ok(list) = <Vec<u32>>::try_from(
                         v.try_clone()
                             .map_err(|e| err(E_INVALID_ARGS, e.to_string()))?,
@@ -281,7 +324,10 @@ impl Daemon {
                         pids.extend(list);
                     }
                 }
-                "PIDFDs" => pids.extend(pids_from_pidfds(v, &fds)),
+                "PIDFDs" => {
+                    named = true;
+                    pids.extend(pids_from_pidfds(v, &fds));
+                }
                 "Slice" => {
                     if let Ok(s) = <&str>::try_from(v) {
                         slice = s.to_string();
@@ -313,6 +359,10 @@ impl Daemon {
                 "initconvertd: {name}: not applied to a {kind}: {}",
                 dropped.join(", ")
             );
+        }
+        // Not the caller in place of a process that is gone.
+        if kind == "scope" && named && pids.is_empty() {
+            return Err(err(E_PID_UNKNOWN, "The scope's processes are gone."));
         }
         let dir = if kind == "slice" {
             crate::cgroup::slice_dir(&name)
@@ -531,17 +581,9 @@ impl Daemon {
                     .ok()
                     .or_else(|| util::lookup_user(&u).map(|i| i.uid))
             });
-        let own = move |pid: &u32| {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(format!("/proc/{pid}"))
-                .ok()
-                .map(|m| m.uid())
-                == caller
-                && unit_uid.is_some()
-                && unit_uid == caller
-        };
         let delegated = !long
             && caller.is_some_and(|u| u != 0)
+            && unit_uid == caller
             && caller_unit.as_deref() == Some(id.as_str())
             // Delegate=yes or a controller list (user@.service's
             // "pids memory cpu"), as the cgroup setup reads it.
@@ -557,15 +599,12 @@ impl Daemon {
                 dir.join(sub)
             }
         };
-        let moved = delegated && {
-            let (dir, pids) = (cgroup(), pids.clone());
-            blocking(move || {
-                if !pids.iter().all(own) {
-                    return Ok(false);
-                }
-                move_pids(&dir, &pids).map(|()| true)
-            })
-            .await?
+        let moved = match caller {
+            Some(uid) if delegated => {
+                let (dir, pids) = (cgroup(), pids.clone());
+                blocking(move || move_users_pids(&dir, &pids, uid)).await?
+            }
+            _ => false,
         };
         // Not held while polkit asks the user.
         drop(turn);
@@ -660,5 +699,20 @@ impl Daemon {
             )
             .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_is_the_users_with_all_its_ids() {
+        let status = |uids: &str| format!("Name:\tx\nTgid:\t42\nPid:\t42\nUid:\t{uids}\n");
+        assert!(is_users(&status("1000\t1000\t1000\t1000"), 42, 1000));
+        // Root with the user's effective ID; a thread's number.
+        assert!(!is_users(&status("0\t1000\t0\t1000"), 42, 1000));
+        assert!(!is_users(&status("1000\t1000\t1000\t1000"), 43, 1000));
+        assert!(!is_users("", 42, 1000));
     }
 }
