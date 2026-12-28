@@ -35,7 +35,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::config::Config;
 use crate::loader::{LoadState, Loader, Unit};
@@ -58,6 +58,9 @@ pub const HOLDER_INDEX: &str = "data/index";
 
 /// The link directories (NAME.KIND/) a snapshot records.
 pub const DIR_KINDS: &[&str] = &["wants", "requires", "upholds"];
+/// How long Units::get_settled() looks for a unit: less than the 5 s that
+/// s6-supervise gives a finish script by default.
+const SETTLE: Duration = Duration::from_secs(3);
 
 /// A unit and what its loading read besides the unit files' entries.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +268,29 @@ impl<'a> Units<'a> {
             cfg,
             holder: live_holder(cfg),
             index: crate::index::Index::load(cfg),
+        }
+    }
+
+    /// get() for a program that s6 starts, at any moment. While
+    /// s6-rc-update switches databases it moves the running services'
+    /// directories out of the live one, one by one, before the new one
+    /// takes its place (60 ms here): a unit not found is looked for again.
+    pub fn get_settled(cfg: &'a Config, name: &str) -> (Units<'a>, Snapshot) {
+        Self::get_within(cfg, name, SETTLE)
+    }
+
+    fn get_within(cfg: &'a Config, name: &str, limit: Duration) -> (Units<'a>, Snapshot) {
+        let end = Instant::now() + limit;
+        loop {
+            let units = Units::new(cfg);
+            let snap = units.get(name);
+            if snap.unit.load_state != LoadState::NotFound
+                || !cfg.live_dir.exists()
+                || Instant::now() >= end
+            {
+                return (units, snap);
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -589,6 +615,25 @@ mod tests {
         let gone = u.get("disk.service").unit;
         assert_eq!(gone.load_state, LoadState::NotFound);
         assert!(gone.load_error.unwrap().contains("daemon-reload"));
+
+        // s6-rc-update has moved the service's directory and not yet put
+        // the new live directory in place.
+        let (at, away) = (sd.join("a.service"), d.join("moved"));
+        fs::rename(&at, &away).unwrap();
+        assert_eq!(
+            u.get("a.service").unit.load_state,
+            LoadState::NotFound,
+            "the directory is away"
+        );
+        let update = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            fs::rename(&away, &at).unwrap();
+        });
+        let (_, s) = Units::get_settled(&cfg, "a.service");
+        assert_eq!(s.unit, ld.load("a.service"));
+        update.join().unwrap();
+        let (_, s) = Units::get_within(&cfg, "disk.service", Duration::from_millis(50));
+        assert_eq!(s.unit.load_state, LoadState::NotFound);
 
         // No holder (no live database, or one older than the holder):
         // the unit files and STATE_DIR/current's index.

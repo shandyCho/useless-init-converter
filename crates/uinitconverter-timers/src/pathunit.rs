@@ -154,8 +154,8 @@ const IDLE_MIN: Duration = Duration::from_secs(2);
 const IDLE_MAX: Duration = Duration::from_secs(60);
 
 pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
-    let unit = uinitconverter_base::snapshot::Units::new(&cfg)
-        .get(name)
+    let unit = uinitconverter_base::snapshot::Units::get_settled(&cfg, name)
+        .1
         .unit;
     if !unit.is_loaded() {
         eprintln!(

@@ -180,8 +180,8 @@ impl Runner {
 }
 
 pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
-    let units = uinitconverter_base::snapshot::Units::new(&cfg);
-    let timer = units.get(name).unit;
+    let (units, timer) = uinitconverter_base::snapshot::Units::get_settled(&cfg, name);
+    let timer = timer.unit;
     if !timer.is_loaded() {
         eprintln!(
             "uinitconverter: timer {name}: {}",

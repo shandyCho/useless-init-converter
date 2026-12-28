@@ -15,7 +15,7 @@ fn socket_state(cfg: &Config, id: &str) -> UnitState {
 }
 
 fn load_socket(cfg: &Config, name: &str) -> Result<Unit, String> {
-    let sock = crate::snapshot::Units::new(cfg).get(name).unit;
+    let sock = crate::snapshot::Units::get_settled(cfg, name).1.unit;
     if !sock.is_loaded() {
         return Err(format!("unit {name}: {}", sock.load_state.as_str()));
     }
@@ -48,8 +48,8 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
         st.stamp(keys::INACTIVE_ENTER);
         ready_and_wait()
     };
-    let tmpl = crate::snapshot::Units::new(cfg)
-        .get(&acceptspec::template(&sock))
+    let tmpl = crate::snapshot::Units::get_settled(cfg, &acceptspec::template(&sock))
+        .1
         .unit;
     if let Some(why) = acceptspec::unsupported(&sock, &tmpl) {
         return fail(&why);

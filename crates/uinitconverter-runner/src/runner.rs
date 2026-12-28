@@ -117,14 +117,14 @@ impl Runner {
     /// `starting`: the command starts the unit (`run`, `up`), so a User=,
     /// Group= or SupplementaryGroups= that doesn't resolve fails it.
     pub fn new(cfg: Config, name: &str, starting: bool) -> Result<Runner, String> {
-        let snap = crate::snapshot::Units::new(&cfg).get(name);
+        let snap = crate::snapshot::Units::get_settled(&cfg, name).1;
         Self::from_snapshot(cfg, name, snap, starting, false)
     }
 
     /// new() to start `name`, the instance for one client of an Accept=yes
     /// socket.
     pub(super) fn for_connection(cfg: Config, name: &str) -> Result<Runner, String> {
-        let snap = crate::snapshot::Units::new(&cfg).get(name);
+        let snap = crate::snapshot::Units::get_settled(&cfg, name).1;
         Self::from_snapshot(cfg, name, snap, true, true)
     }
 
