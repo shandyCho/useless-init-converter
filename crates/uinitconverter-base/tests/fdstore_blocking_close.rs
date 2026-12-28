@@ -73,7 +73,7 @@ fn at_once<T>(what: &str, f: impl FnOnce() -> T) -> T {
     let t = Instant::now();
     let r = f();
     let took = t.elapsed();
-    assert!(took < Duration::from_secs(1), "{what}: {took:?}");
+    assert!(took < Duration::from_secs(4), "{what}: {took:?}");
     r
 }
 
@@ -146,7 +146,7 @@ fn a_key_with_too_many_waiting_requests_is_turned_away() {
     let waiting: Vec<OwnedFd> = (0..MANY)
         .map(|i| request(&sock, &format!("DEL\0x.service\0l{i}"), None))
         .collect();
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_secs(2));
     let turned_away = waiting
         .iter()
         .filter(|s| answered(s, Duration::ZERO))

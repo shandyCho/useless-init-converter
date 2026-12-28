@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-linkwatch
-Version:        0.3.1
+Version:        0.3.2
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Unblocks s6-rc-update waits that missed a supervisor's start
 # Choose a license before distributing.
@@ -42,6 +42,10 @@ install -Dm0755 target/release/initconvert-linkwatch %{buildroot}%{_libexecdir}/
 %{_libexecdir}/uinitconverter/initconvert-linkwatch
 
 %changelog
+* Mon Dec 28 2026 uinitconverter developers - 0.3.2-1
+- Acts only on waits in its own namespaces, and opens the control and lock
+  files it uses without following symlinks
+
 * Fri Dec 25 2026 uinitconverter developers - 0.3.1-1
 - Reads the name of each process twice instead of every 2 seconds: less CPU
   use at idle

@@ -14720,3 +14720,22 @@ As in part 299.
 
 1. The next release (core, fdstore, journal-relay and linkwatch; the standalone versions need a bump).
 2. Part 299's steps 2 to 5.
+
+## 2026-12-28, part 301: release 0.5.3 prepared
+
+The owner chose the versions: core 0.5.3, fdstore 0.2.2, journal-relay 0.2.2, linkwatch 0.3.2; notify stays at 0.2.0 (only its build script and spec changed). The code is part 298's, which the owner's machine runs.
+
+- Versions, the README pair, the changelog pair (`Unreleased` is 0.5.3 now), the release notes pair, the specs' changelogs.
+- **One test failed once:** 1 of fdstore's 12 in the first run of all tests, beside several compilations. Its output wasn't kept, so which one and why isn't known; 379 more runs, also with every core busy and beside the other tests, had no failure. Three of those tests had limits of 0.5 and 1 s for what would take 60 s if it went wrong; they are 2 and 5 s now (4 s in the core's fdstore_blocking_close.rs, whose client gives up after 5 s). They run in the RPMs' `%check`.
+
+**Tests** (this tree; the limits changed after the sandbox runs): unit 270/0; standalone 12, 13, 10, 10; sandbox 660/0, `SANDBOX_JOURNAL=no` 674/0, `SANDBOX_FDSTORE=no` 658/0, `SANDBOX_BUS=broker` 661/0; memtest-check.sh 92/0, hardencompare-check.sh 49/0. The VM runs on the release's RPMs come after the commit: see the next part.
+
+### Current state
+
+0.5.2 is published; 0.5.3 is committed and not published.
+
+### Next steps
+
+1. `packages/github-release.sh`, the VM runs on its RPMs, then the owner publishes (docs/PACKAGEBUILD pair, 2.4).
+2. After the release: the details of parts 294, 295 and 298 in the changelog pair.
+3. Part 299's steps 3 to 5.

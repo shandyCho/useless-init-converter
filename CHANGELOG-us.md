@@ -5,9 +5,10 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.5.3 (2026-12-28)
 
-`work_history.md`, part 291-.
+Changes since 0.5.2: the fixes of a second security review, and starts, stops
+and restarts closer to systemd's. Details in `work_history.md`, parts 291-301.
 
 ### Fixed
 - **A `RemainAfterExit=yes` oneshot skipped by its condition was `active`.** It
@@ -37,7 +38,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ### Security
 - **Fixes from a second security review** (the core, the standalone tools, the
-  build and test scripts). Details follow after the next release.
+  build and test scripts). Updating to 0.5.3 is recommended.
+  Details follow after the release.
 - What changes with them:
   - **At boot, a firewall starts before the network.** Until now firewalld and
     NetworkManager started side by side. The boot waits up to 30 s for it and

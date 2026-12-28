@@ -182,8 +182,9 @@ mod tests {
         assert!(has(), "{key}");
         assert_eq!(request(sock, &format!("DEL\0{key}\0n"), None)[0], b"OK");
         assert!(!has(), "{key}");
+        // The close() that waits takes 60 s; a busy machine takes its time too.
         let took = begun.elapsed();
-        assert!(took < std::time::Duration::from_secs(1), "{key}: {took:?}");
+        assert!(took < std::time::Duration::from_secs(5), "{key}: {took:?}");
     }
 
     #[test]
@@ -236,7 +237,7 @@ mod tests {
         let waiting: Vec<OwnedFd> = (0..40)
             .map(|i| start(&sock, &format!("DEL\0x.service\0l{i}"), None))
             .collect();
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(std::time::Duration::from_secs(2));
         let begun = std::time::Instant::now();
         for r in [
             "GET\0x.service",
@@ -245,7 +246,7 @@ mod tests {
         ] {
             assert_eq!(request(&sock, r, None), [b"ERR fd store busy"], "{r:?}");
         }
-        assert!(begun.elapsed() < std::time::Duration::from_secs(1));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(5));
         served(&sock, "other.service");
         // A stop still empties the key.
         let stopped = start(&sock, "DEL\0x.service", None);

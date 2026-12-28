@@ -64,6 +64,9 @@ install -d %{buildroot}%{_sharedstatedir}/uinitconverter
 %dir %{_sharedstatedir}/uinitconverter
 
 %changelog
+* Mon Dec 28 2026 uinitconverter developers
+- 0.5.3, see CHANGELOG-us.md
+
 * Sat Dec 26 2026 uinitconverter developers
 - 0.5.2, see CHANGELOG-us.md
 

@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-fdstore
-Version:        0.2.1
+Version:        0.2.2
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Holds file descriptors for services across restarts
 # Choose a license before distributing.
@@ -41,6 +41,10 @@ install -Dm0755 target/release/initconvert-fdstore %{buildroot}%{_libexecdir}/ui
 %{_libexecdir}/uinitconverter/initconvert-fdstore
 
 %changelog
+* Mon Dec 28 2026 uinitconverter developers - 0.2.2-1
+- Answers each request by itself, so that one that waits holds up nobody
+- Doesn't poll files, whose file system could keep it waiting
+
 * Fri Dec 25 2026 uinitconverter developers - 0.2.1-1
 - Raises its own open file limit
 - rustix 1.1.7
