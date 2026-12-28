@@ -14837,3 +14837,34 @@ The owner asked for docs/etc.md to be updated from the source and the measuremen
 As in part 304, and if the owner wants them:
 1. Where the s6 shutdown's extra 3 s go.
 2. `/run` read-only for a unit like uresourced, once it is known when systemd does that.
+
+## 2026-12-28, part 307: what needs no root runs as a user of its own
+
+The owner asked whether everything but the processes that need root could run as an ordinary user. On this machine (0.5.3, idle GNOME) all of the project's own processes ran as root. Commits 28062e8, 1f19722, 129bbc3, 7bf5a4d.
+
+- **Loggers** (54 `s6-log` here): `uinitconverter-log`, the new key `LOG_USER=`. The run script gives the unit's directory to the user (`chown -hR`, so directories that an older version filled as root go on), enters it and starts `s6-log ... T .` through `s6-setuidgid` (rule 1). LOG_DIR stays 0750 root:wheel, which the user can't enter; hence the `cd`. It is `execline cd`: `/usr/bin/cd` is bash's and runs no program.
+- **The catch-all logger:** `s6-linux-init-maker -u`, so it changes with `initconvert init`.
+- **journal-relay** (`uinitconverter-relay`) read every local user's messages as root: the most exposed one. **fdstore** (`uinitconverter-fdstore`) only has root as its client. Both bind as root and then change every thread's user, with no groups, no capabilities and no_new_privs, before they read anything. `--user NAME`; the default is in the tool, not in `initconvert svc`, so an old and a new version of the core and the tool work together. The relay raises its process limit first: it has a thread per stream (4096), and the limit doesn't count for root.
+- **A missing user** means root, with a line in the log: without its logger a service doesn't start, without the relay GNOME doesn't. The packages create the users (`sysusers.d`, by rpm itself).
+- **Stays root, looked at one by one** (table in "What runs as root" in the docs/etc pair): s6's tree, initconvertd, `runner run`, `notify-helper` (writes the state that initconvertd trusts, runs ExecStartPost=), linkwatch (s6's control pipes, root's descriptors in /proc).
+- **Could be changed, not done: timer-run (7 here) and devices.** Their only need is that initconvertd starts units for them. As other users they would need a right of their own in initconvertd's authorization, and they read nothing from users: a new way in for no gain. `path-run` also watches directories only root can read. The owner may decide otherwise.
+- **notify-helper** is the exposed process that is left: any user who knows its random path may send to it. Splitting it (a receiver without rights, a small root part) is the next step if more is wanted.
+
+**Bugs of my own, found on the way:** a number in `LOG_USER=` passed the check but not s6-setuidgid (only a name counts now); the first version of the VM's log check used chronyd, which writes nothing to stdout.
+
+**Seen, not ours:** each restart of systemd-logind makes GDM start one more greeter; the same with the store as root. All sessions stay.
+
+**Tests.** `cargo test --workspace` and both standalone projects': all passed (after the number fix only the base crate's were run again). Sandbox: `SANDBOX_JOURNAL=no` 674, `SANDBOX_FDSTORE=no` 658, default with `SANDBOX_S6NET_BIN` 660, `SANDBOX_BUS=broker` 661, none failed; they run with `LOG_USER=` and unprivileged, so the change of user itself is only tested in the VM. VM (SELinux enforcing, no denials): `default` 53, 8, 53; `BUS=broker SYSLOG=syslog-ng` the same; `upgrade` from 0.5.2 10, 10, 52; `BOOT=s6 vm-user-manager.sh session` (`JOURNAL=yes`) 20, 2; none failed. By hand in the VM: s6-log rotates and `nobody` can't read the logs. The VM's RPMs were built before the number fix.
+
+`tests/confine-vm.sh`: passed: 155  failed: 0.
+
+New in `tests/vm-s6-boot.sh`: each process's user, groups and capabilities; the relay before and after a restart; the owner of the logs; rotation in a directory that was root's.
+
+### Current state
+
+The four commits are local, not pushed and not on the real machine, which runs 0.5.3. Versions and changelogs are left for the release.
+
+### Next steps
+
+1. The owner's new request: hand to s6 and its ecosystem as much of uinitconverter's work as possible, to keep the project small.
+2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
