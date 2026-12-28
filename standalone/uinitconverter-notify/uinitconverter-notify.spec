@@ -25,6 +25,9 @@ $NOTIFY_SOCKET. Works under any service manager that sets it.
 cargo build --release --offline
 
 %check
+# The tests' files: not in /tmp, where other users can make them first.
+export TMPDIR=$PWD/target/check-tmp
+mkdir -p "$TMPDIR"
 cargo test --release --offline
 
 %install

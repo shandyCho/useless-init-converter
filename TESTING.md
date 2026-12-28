@@ -220,8 +220,8 @@ tests/gnome-vm.sh screenshot ~/uinitconverter-vm shot.png
 tests/gnome-vm.sh stop ~/uinitconverter-vm
 ```
 
-`ssh`와 `copy`는 `tester`(암호 없는 sudo)로 VM에 접속합니다. 화면은 127.0.0.1의 VNC
-디스플레이로도 볼 수 있습니다(포트는 `~/uinitconverter-vm/ports`). VM의 SELinux는 enforcing입니다.
+`ssh`와 `copy`는 `tester`(암호 없는 sudo)로 VM에 접속합니다. 화면은 VNC
+디스플레이로도 볼 수 있습니다(`vncviewer ~/uinitconverter-vm/vnc.sock`). VM의 SELinux는 enforcing입니다.
 VM 부팅이 망가져도 손해가 없습니다. `start`는 매번 준비된 이미지에서 다시 시작합니다.
 
 `tests/vm-user-manager.sh ~/uinitconverter-vm MODE`는 그 VM에서 GNOME 아래의 사용자 매니저,

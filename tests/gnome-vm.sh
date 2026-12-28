@@ -17,8 +17,9 @@
 #
 # Needs qemu-system-x86_64 and qemu-img, /dev/kvm, genisoimage, gpgv,
 # ssh/ssh-keygen, python3 and fedora-gpg-keys. The VM gets 4 GiB and 4 CPUs
-# (VM_MEM=, VM_CPUS=), user-mode networking, a VNC display on 127.0.0.1 (the
-# port is in DIR/ports), and SSH forwarded from a free local port.
+# (VM_MEM=, VM_CPUS=), user-mode networking, a VNC display on the
+# socket DIR/vnc.sock (vncviewer DIR/vnc.sock), and SSH forwarded from a free
+# local port (in DIR/ports).
 # `provision` downloads the GNOME packages inside the VM (about 2 GB); it
 # takes a while.
 set -euo pipefail
@@ -44,9 +45,7 @@ freeport() {
 }
 running() { [ -s "$D/qemu.pid" ] && kill -0 "$(cat "$D/qemu.pid")" 2>/dev/null; }
 sshopts() {
-    # shellcheck disable=SC2046 # the port file holds two words
-    set -- $(cat "$D/ports")
-    echo "-p $1 -i $D/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
+    echo "-p $(cat "$D/ports") -i $D/id_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5"
 }
 vssh() {
     # shellcheck disable=SC2046
@@ -185,19 +184,12 @@ start() {
         qemu-img create -q -f qcow2 -F qcow2 -b "$D/base.qcow2" "$D/run.qcow2"
     fi
     SSHPORT=$(freeport)
-    local vnc
-    vnc=$(python3 -c 'import socket
-for n in range(10, 100):
-    s = socket.socket()
-    try:
-        s.bind(("127.0.0.1", 5900 + n)); print(n); break
-    except OSError:
-        pass')
-    echo "$SSHPORT $((5900 + vnc))" >"$D/ports"
-    rm -f "$D/qmp.sock"
+    echo "$SSHPORT" >"$D/ports"
+    rm -f "$D/qmp.sock" "$D/vnc.sock"
     : >"$D/serial.log"
-    qemu "$D/run.qcow2" -display none -vnc "127.0.0.1:$vnc" -daemonize -pidfile "$D/qemu.pid"
-    echo "gnome-vm: started; ssh port $SSHPORT, VNC 127.0.0.1:$((5900 + vnc))"
+    # VNC and QMP have no password: their sockets are the owner's only.
+    (umask 077 && qemu "$D/run.qcow2" -display none -vnc "unix:$D/vnc.sock" -daemonize -pidfile "$D/qemu.pid")
+    echo "gnome-vm: started; ssh port $SSHPORT, VNC socket $D/vnc.sock"
 }
 
 wait_session() {

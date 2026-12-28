@@ -27,6 +27,9 @@ configuration or unit files; the client says how many fds a key may hold.
 cargo build --release --offline
 
 %check
+# The tests' files: not in /tmp, where other users can make them first.
+export TMPDIR=$PWD/target/check-tmp
+mkdir -p "$TMPDIR"
 cargo test --release --offline
 
 %install

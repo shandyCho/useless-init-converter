@@ -46,6 +46,9 @@ cd %{uinitconverter_target}/src
 cargo build --release --offline -p uinitconverter-gen
 
 %check
+# The tests' files: not in /tmp, where other users can make them first.
+export TMPDIR=$PWD/target/check-tmp
+mkdir -p "$TMPDIR"
 export UINITCONVERTER_BUILD=%{version}-%{release}
 # The library crates it is built from too: they are not packaged.
 cargo test --release --offline -p uinitconverter-gen -p uinitconverter-base -p uinitconverter-install -p uinitconverter-client -p uinitconverter-version

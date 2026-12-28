@@ -239,7 +239,7 @@ tests/gnome-vm.sh stop ~/uinitconverter-vm
 ```
 
 `ssh` and `copy` reach the VM as `tester` (passwordless sudo). The screen is also
-on a VNC display on 127.0.0.1 (port in `~/uinitconverter-vm/ports`). SELinux is
+on a VNC display (`vncviewer ~/uinitconverter-vm/vnc.sock`). SELinux is
 enforcing in the VM. A broken boot there costs nothing: `start` begins from the
 provisioned image again.
 
