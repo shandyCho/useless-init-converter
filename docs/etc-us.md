@@ -121,7 +121,7 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
 | Area | Result on s6 compared with systemd |
 |---|---|
 | Memory | About the same: 1222 vs 1226 MiB in use at the idle GNOME desktop. The s6 boot's own processes need about 80 MiB more; the systemd boot keeps about 94 MiB of its initramfs. |
-| Security | Not better overall. PID 1 is smaller, but `initconvertd` and about 40 helper processes run as root. In the comparison of the 26 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 77 others differ without being weaker, 25 of them a process limit that depends on the memory left at boot. |
+| Security | Not better overall. PID 1 is smaller, but `initconvertd` and its helper processes run as root, except the loggers, the journal relay and the fd store ([What runs as root](#what-runs-as-root)). In the comparison of the 26 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 77 others differ without being weaker, 25 of them a process limit that depends on the memory left at boot. |
 | Less systemd | Only partly. udevd, logind and `systemd --user` still run (GNOME needs logind and a user manager), and the `systemd` package stays installed. uinitconverter doesn't replace `systemd --user` (see [Scope](#scope)). |
 
 **Costs compared with systemd**
@@ -251,6 +251,35 @@ How each one is built, installed and run: [standalone/uinitconverter-fdstore](..
 [standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README-us.md),
 [standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README-us.md),
 [standalone/uinitconverter-notify](../standalone/uinitconverter-notify/README-us.md).
+
+### What runs as root
+
+What needs no root runs as a user of its own, without capabilities. The packages
+create the users (`/usr/lib/sysusers.d/uinitconverter*.conf`):
+
+| Process | User | |
+|---|---|---|
+| `s6-log`: one per service, and s6's catch-all logger | `uinitconverter-log` (`LOG_USER`) | Reads whatever services print. It owns the directories below `LOG_DIR`, not `LOG_DIR` itself. |
+| `initconvert-journal-relay` | `uinitconverter-relay` | Reads what any local user sends. Started as root, it changes its user once its sockets are bound. |
+| `initconvert-fdstore` | `uinitconverter-fdstore` | The same. Only root may use its socket. |
+
+If a user doesn't exist, its process runs as root and says so in the log: a missing
+logger would hold up its service. An update changes the loggers at their next start,
+and the catch-all logger with `initconvert init` and the next boot.
+
+The rest runs as root:
+
+| Process | Why |
+|---|---|
+| `s6-svscan`, `s6-supervise`, s6-rc's and s6-linux-init's own services | They start and signal processes of every user, and run the s6-rc changes. |
+| `initconvertd` | Starts and stops services, makes cgroups. |
+| `initconvert-runner run` | Becomes the service, or waits to: it sets up the cgroup and the sandbox and changes to `User=`. For `user@UID` it also closes the PAM session. |
+| `initconvert-runner notify-helper` | Writes the unit's state, which initconvertd trusts (the main process it signals, for one), ends a start that takes too long, and runs `ExecStartPost=`. |
+| `initconvert-linkwatch` | Writes to s6's control pipes and reads the descriptors of root's processes. |
+| `initconvert-timers`, `initconvert-devices` | They tell initconvertd to start units, which only root may. As other users they would need rights of their own in initconvertd, for programs that read nothing from users. `path-run` also watches directories that only root can read. |
+
+udevd, rsyslog, earlyoom and the translated services run as the users that Fedora's
+units give them.
 
 ## What is implemented
 
@@ -848,6 +877,7 @@ and defaults). The most important keys:
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: the repository (s6.conf's `repodir`), the generated store, the set a reload commits and installs, and the bundle its commit makes for the boot (`default`).
 - `JOURNAL`: `yes` runs systemd-journald and sends service output to it; `no` (the default since rule 2, part 220; an update keeps an existing install's journald with `JOURNAL=yes`) uses per-service s6-log directories under `LOG_DIR` and excludes the distribution's `rsyslog.service` and `syslog-ng.service`, since the s6 `syslog` service is the syslog daemon (`SYSLOG`; `INCLUDE` brings them back).
 - `LOG_DIR`: where those s6-log directories go when `JOURNAL=no`.
+- `LOG_USER`: the user the s6-log processes run as (default `uinitconverter-log`; empty: root).
 - `SYSLOG`: the daemon the s6 `syslog` service runs with `JOURNAL=no`: `rsyslog` (default) or `syslog-ng` (`initconvert init --syslog=`). Either way the distribution's `rsyslog.service` and `syslog-ng.service` are excluded. syslog-ng won't open `/dev/log` itself when `/run/systemd/system` exists (uinitconverter creates it for `sd_booted()`), so the run script binds it and passes it in `LISTEN_FDS`.
 - `BUS`: `daemon` (default) or `broker`, the system bus of the s6 boot (`initconvert init --bus=`); read by the `dbus` s6 service (`initconvert svc dbus`).
 - `RESOLVED`: `yes` runs systemd-resolved; `no` (the default since rule 2, part 220; an update keeps an existing install's resolved with `RESOLVED=yes`) leaves its units out of `INCLUDE` (put the `resolv` s6 service into `uinitconverter-sysinit` too, as `initconvert init --resolved=no` does, or DNS breaks).

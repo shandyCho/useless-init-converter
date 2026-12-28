@@ -283,6 +283,47 @@ case $(tr -d '\0' </dev/vcs3 2>/dev/null) in
 *"$mark"*) bad "tty3's old screen is still there after the stop: $(logs | grep 'TTYVTDisallocate' | tail -2 | tr '\n' ' ')" ;;
 *) ok "tty3's screen and scrollback were cleared (TTYVTDisallocate=)" ;;
 esac
+# What needs no root runs as a user of its own (dist/sysusers.conf and the
+# standalone tools' sysusers.conf), without capabilities or other groups.
+runs_as() { # NAME (15 bytes, as pgrep -x) USER
+    local n=0 p x i g
+    for p in $(pgrep -x "$1"); do
+        n=$((n + 1))
+        x=$(awk '/^Uid:/ { print $2, $3, $4, $5 } /^Groups:/ { $1 = ""; print $0 } /^CapEff:/ { print $2 }' "/proc/$p/status" 2>/dev/null | xargs)
+        i=$(id -u "$2") g=$(id -g "$2")
+        case $x in
+        "$i $i $i $i 0000000000000000" | "$i $i $i $i $g 0000000000000000") ;;
+        *) bad "$1 (PID $p) isn't $2 without rights: uids, groups, capabilities: $x"; return ;;
+        esac
+    done
+    [ "$n" -gt 0 ] && ok "$1 runs as $2 ($n)" || bad "no $1 runs"
+}
+runs_as s6-log uinitconverter-log
+runs_as initconvert-fds uinitconverter-fdstore
+if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf; then
+    runs_as initconvert-jou uinitconverter-relay
+    relayed() { # LABEL: both of journald's sockets reach syslog
+        local tag="vmrelay-$$-$RANDOM"
+        printf 'SYSLOG_IDENTIFIER=%s\nMESSAGE=native\n' "$tag" | logger --journald
+        echo stream | systemd-cat -t "$tag"
+        until_ok '[ "$(grep -cE "$tag.*(native|stream)" /var/log/messages)" = 2 ]' 10 && ok "journald's sockets reach syslog ($1)" || bad "journald's sockets ($1): $(grep "$tag" /var/log/messages | tr '\n' ' ')"
+    }
+    relayed "as the boot started it"
+    # Bound again as root, over the sockets it left.
+    s6-svc -wR -T 10000 -r /run/service/journal-relay && ok "journal-relay restarts" || bad "journal-relay doesn't restart"
+    relayed "after a restart"
+    x=$(find /var/log/uinitconverter -mindepth 1 -path '*/*.service*' ! -user uinitconverter-log | head -3 | xargs)
+    # An older version's logger, of a unit that hasn't started since, leaves root's.
+    [ -z "$x" ] && ok "the services' logs are the loggers' user's" || echo "   not the loggers' user's: $x"
+    [ "$(stat -c '%U:%G %a' /var/log/uinitconverter)" = "root:wheel 750" ] && ok "LOG_DIR stays closed to others" || bad "LOG_DIR: $(stat -c '%U:%G %a' /var/log/uinitconverter)"
+    # More than s6-log keeps in one file. The directory is one that a logger filled as root.
+    d=/var/log/uinitconverter/vmtest-log.service
+    mkdir -p "$d" && echo old >"$d/current" && touch "$d/lock" "$d/state"
+    systemd-run -q --wait --unit=vmtest-log sh -c 'yes "a line of a service" | head -c 1500000; echo last; sleep 1'
+    until_ok 'grep -q last "$d/current"' 10 && [ "$(find "$d" -name "@*" | wc -l)" -ge 2 ] && grep -qx old "$d"/@* \
+        && ok "a service's output is logged and rotated, in a directory that was root's" || bad "$d: $(stat -c '%U %s %n' "$d"/* | xargs)"
+    rm -r "$d"
+fi
 # A descriptor that the policy lets the bus pass on, but init_t not receive:
 # initconvertd's process for them is in a domain that may (uinitconverter.cil).
 # Refused, it would be "the descriptor is missing", and a denial below.

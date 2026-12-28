@@ -111,7 +111,7 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
 | 항목 | systemd와 비교한 s6의 결과 |
 |---|---|
 | 메모리 | 거의 같습니다. 아무것도 열지 않은 GNOME 데스크톱에서 1222 대 1226 MiB를 씁니다. s6 부팅은 자체 프로세스 때문에 약 80 MiB를 더 쓰고, systemd 부팅은 initramfs 약 94 MiB가 메모리에 남습니다. |
-| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스 약 40개가 root로 실행됩니다. 두 부팅에서 모두 실행되는 서비스 26개를 비교하면 s6가 더 약한 설정이 하나 있습니다. `uresourced`가 `/run`에 쓸 수 있습니다(systemd에서는 읽기 전용). 다른 77개는 다르지만 더 약하지는 않으며, 그중 25개는 부팅 때 남은 메모리에 따라 정해지는 프로세스 수 한도입니다. |
+| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스가 root로 실행됩니다. 로거, 저널 릴레이, fd 저장소는 예외입니다([root로 실행되는 것](#root로-실행되는-것)). 두 부팅에서 모두 실행되는 서비스 26개를 비교하면 s6가 더 약한 설정이 하나 있습니다. `uresourced`가 `/run`에 쓸 수 있습니다(systemd에서는 읽기 전용). 다른 77개는 다르지만 더 약하지는 않으며, 그중 25개는 부팅 때 남은 메모리에 따라 정해지는 프로세스 수 한도입니다. |
 | systemd 줄이기 | 일부만 줄어듭니다. udevd, logind, `systemd --user`는 계속 실행되고(GNOME에 logind와 사용자 매니저가 필요합니다), `systemd` 패키지도 설치된 채로 남습니다. uinitconverter는 `systemd --user`를 대체하지 않습니다([범위](#범위) 참고). |
 
 **systemd와 비교한 비용**
@@ -232,6 +232,34 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 [standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README.md),
 [standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README.md),
 [standalone/uinitconverter-notify](../standalone/uinitconverter-notify/README.md).
+
+### root로 실행되는 것
+
+root가 필요 없는 프로세스는 각자의 전용 사용자로, 권한(capability) 없이 실행됩니다. 사용자는 패키지가
+만듭니다(`/usr/lib/sysusers.d/uinitconverter*.conf`).
+
+| 프로세스 | 사용자 | |
+|---|---|---|
+| `s6-log`: 서비스마다 하나와 s6의 통합 로거 | `uinitconverter-log`(`LOG_USER`) | 서비스가 출력하는 모든 내용을 읽습니다. `LOG_DIR` 아래의 디렉터리들을 소유하며, `LOG_DIR` 자체는 소유하지 않습니다. |
+| `initconvert-journal-relay` | `uinitconverter-relay` | 모든 로컬 사용자가 보내는 내용을 읽습니다. root로 시작해서 소켓을 바인드한 뒤 사용자를 바꿉니다. |
+| `initconvert-fdstore` | `uinitconverter-fdstore` | 위와 같습니다. 소켓은 root만 쓸 수 있습니다. |
+
+사용자가 없으면 그 프로세스는 root로 실행되고 로그에 그 사실을 남깁니다. 로거가 없으면 그 서비스도 시작하지
+못하기 때문입니다. 업데이트하면 로거는 다음에 시작할 때, 통합 로거는 `initconvert init`을 실행하고 다시 부팅한
+뒤에 바뀝니다.
+
+나머지는 root로 실행됩니다.
+
+| 프로세스 | 이유 |
+|---|---|
+| `s6-svscan`, `s6-supervise`, s6-rc와 s6-linux-init 자체의 서비스 | 모든 사용자의 프로세스를 시작하고 시그널을 보내며, s6-rc 변경을 실행합니다. |
+| `initconvertd` | 서비스를 시작하고 멈추며 cgroup을 만듭니다. |
+| `initconvert-runner run` | 스스로 서비스가 되거나, 그때를 기다립니다. cgroup과 샌드박스를 준비하고 `User=`로 바꿉니다. `user@UID`에서는 PAM 세션도 닫습니다. |
+| `initconvert-runner notify-helper` | initconvertd가 믿는 유닛 상태(예: 시그널을 보낼 주 프로세스)를 기록하고, 너무 오래 걸리는 시작을 끝내며, `ExecStartPost=`를 실행합니다. |
+| `initconvert-linkwatch` | s6의 제어 파이프에 쓰고 root 프로세스의 디스크립터를 읽습니다. |
+| `initconvert-timers`, `initconvert-devices` | initconvertd에 유닛 시작을 요청하는데, 이것은 root만 할 수 있습니다. 다른 사용자로 실행하려면 initconvertd에 그 사용자를 위한 권한을 따로 만들어야 하지만, 이 프로그램들은 사용자의 입력을 읽지 않습니다. `path-run`은 root만 읽을 수 있는 디렉터리도 감시합니다. |
+
+udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 사용자로 실행됩니다.
 
 ## 구현된 기능
 
@@ -736,6 +764,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: 저장소(s6.conf의 `repodir`), 생성된 스토어, reload가 커밋하고 설치하는 세트, 그 커밋이 부팅용으로 만드는 번들(`default`).
 - `JOURNAL`: `yes`이면 systemd-journald를 실행하고 서비스 출력을 보냅니다. `no`(규칙 2에 따라 220부부터 기본값이며, 업데이트는 기존 설치에 `JOURNAL=yes`를 적어 journald를 유지합니다)이면 `LOG_DIR` 아래 서비스별 s6-log 디렉터리를 쓰고, s6 `syslog` 서비스가 syslog 데몬(`SYSLOG`)이므로 배포판의 `rsyslog.service`와 `syslog-ng.service`는 제외합니다(`INCLUDE`로 다시 포함할 수 있습니다).
 - `LOG_DIR`: `JOURNAL=no`일 때 s6-log 디렉터리가 들어갈 위치.
+- `LOG_USER`: s6-log 프로세스를 실행할 사용자(기본값 `uinitconverter-log`, 비우면 root).
 - `SYSLOG`: `JOURNAL=no`일 때 s6 `syslog` 서비스가 실행할 데몬, `rsyslog`(기본값) 또는 `syslog-ng`(`initconvert init --syslog=`). 두 경우 모두 배포판의 `rsyslog.service`, `syslog-ng.service`는 제외됩니다. syslog-ng는 `/run/systemd/system`이 있으면(uinitconverter가 `sd_booted()`용으로 만듭니다) `/dev/log`를 직접 열지 않으려 하므로, run 스크립트가 소켓을 열어 `LISTEN_FDS`로 전달합니다.
 - `BUS`: s6 부팅의 시스템 버스, `daemon`(기본값) 또는 `broker`(`initconvert init --bus=`). `dbus` s6 서비스의 run 스크립트가 읽습니다.
 - `RESOLVED`: `yes`이면 systemd-resolved를 실행합니다. `no`(규칙 2에 따라 220부부터 기본값이며, 업데이트는 기존 설치에 `RESOLVED=yes`를 적어 resolved를 유지합니다)이면 그 유닛들을 `INCLUDE`에서 뺍니다(`initconvert init --resolved=no`처럼 `resolv` s6 서비스도 `uinitconverter-sysinit`에 넣어야 DNS가 동작합니다).
