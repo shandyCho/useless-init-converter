@@ -24,6 +24,13 @@ pub(super) struct Lib {
     pub(super) load: unsafe extern "C" fn(*mut c_void) -> c_int,
 }
 
+/// Before a chroot(): the lookup afterwards would be in the new root, which
+/// may have no libseccomp, or one of the service's own. Loaded once, it is
+/// what Lib::open() gets.
+pub fn preload() {
+    let _ = Lib::open();
+}
+
 impl Lib {
     pub(super) fn open() -> Result<Lib, String> {
         let h = unsafe { libc::dlopen(c"libseccomp.so.2".as_ptr(), libc::RTLD_NOW) };

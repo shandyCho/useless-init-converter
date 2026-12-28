@@ -7,6 +7,7 @@
 //! architecture, with the same rules and errnos.
 
 use super::*;
+use crate::sandbox::ProtectHostname;
 
 /// libseccomp's struct scmp_arg_cmp.
 #[repr(C)]
@@ -20,15 +21,16 @@ pub struct ArgCmp {
 
 const SCMP_CMP_NE: c_int = 1;
 const SCMP_CMP_GT: c_int = 6;
-const SCMP_CMP_EQ: c_int = 4;
 const SCMP_CMP_MASKED_EQ: c_int = 7;
 
+/// For an int argument: seccomp sees the whole register, the kernel only its
+/// low 32 bits, so 1 << 32 | AF_PACKET is AF_PACKET to socket().
 fn arg_eq(arg: c_uint, v: u64) -> ArgCmp {
     ArgCmp {
         arg,
-        op: SCMP_CMP_EQ,
-        a: v,
-        b: 0,
+        op: SCMP_CMP_MASKED_EQ,
+        a: 0xffff_ffff,
+        b: v,
     }
 }
 fn arg_ne(arg: c_uint, v: u64) -> ArgCmp {
@@ -299,6 +301,8 @@ pub fn restrictions(unit: &Unit) -> Vec<Restriction> {
             .map(|&p| rule("sched_setscheduler", libc::EPERM, vec![arg_eq(1, p)]))
             .collect();
         rules.push(rule("sched_setscheduler", libc::EPERM, vec![arg_gt(1, 5)]));
+        // The policy is in a struct, which a filter can't read.
+        rules.push(rule("sched_setattr", libc::EPERM, vec![]));
         out.push(Restriction {
             what: "RestrictRealtime=",
             rules,
@@ -373,7 +377,7 @@ pub fn restrictions(unit: &Unit) -> Vec<Restriction> {
         });
     }
     // "private" allows changing the hostname inside the namespace.
-    if on("ProtectHostname") {
+    if crate::sandbox::protect_hostname(unit) == ProtectHostname::Yes {
         out.push(Restriction {
             what: "ProtectHostname=",
             rules: vec![
@@ -440,6 +444,9 @@ impl Restriction {
         } else if std::env::consts::ARCH == "x86_64" {
             // x32 has socket() of its own.
             archs.extend([lib.arch("x32")].into_iter().filter(|&t| t != 0));
+        } else if std::env::consts::ARCH == "aarch64" {
+            // So has 32-bit ARM.
+            archs.extend([lib.arch("arm")].into_iter().filter(|&t| t != 0));
         }
         for arch in archs {
             unsafe {

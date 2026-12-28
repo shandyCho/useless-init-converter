@@ -11,6 +11,7 @@ use crate::loader::Unit;
 mod libseccomp;
 mod restrictions;
 
+pub use libseccomp::preload;
 use libseccomp::*;
 pub use restrictions::*;
 
@@ -598,6 +599,12 @@ mod load_tests {
                 {
                     return 6;
                 }
+                // Its size is in the struct: EPERM comes before it is read.
+                if unsafe { libc::syscall(libc::SYS_sched_setattr, 0, 0, 0) } == 0
+                    || errno() != Some(libc::EPERM)
+                {
+                    return 7;
+                }
                 0
             })();
             unsafe { libc::_exit(code) };
@@ -608,7 +615,52 @@ mod load_tests {
         assert_eq!(
             libc::WEXITSTATUS(st),
             0,
-            "2 apply, 3 AF_INET, 4 AF_UNIX, 5 unshare, 6 SCHED_FIFO"
+            "2 apply, 3 AF_INET, 4 AF_UNIX, 5 unshare, 6 SCHED_FIFO, 7 sched_setattr"
         );
+    }
+
+    /// The kernel takes the low 32 bits of an int argument, so the filters do.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn high_bits_of_an_int_argument_count_for_nothing() {
+        if Lib::open().is_err() {
+            eprintln!("no libseccomp, skipping");
+            return;
+        }
+        let unit =
+            test_unit("[Service]\nRestrictAddressFamilies=~AF_INET\nRestrictNamespaces=net\n");
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let code = (|| {
+                if apply_restrictions(&unit).is_err() {
+                    return 2;
+                }
+                let errno = || std::io::Error::last_os_error().raw_os_error();
+                const HIGH: libc::c_long = 1 << 32;
+                for high in [0, HIGH] {
+                    let inet = high | libc::AF_INET as libc::c_long;
+                    let s = unsafe { libc::syscall(libc::SYS_socket, inet, libc::SOCK_DGRAM, 0) };
+                    if s >= 0 || errno() != Some(libc::EAFNOSUPPORT) {
+                        return 3;
+                    }
+                    // The filter's EPERM, not the kernel's EBADF.
+                    if unsafe { libc::syscall(libc::SYS_setns, -1, high) } == 0
+                        || errno() != Some(libc::EPERM)
+                    {
+                        return 4;
+                    }
+                }
+                if unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_DGRAM, 0) } < 0 {
+                    return 5;
+                }
+                0
+            })();
+            unsafe { libc::_exit(code) };
+        }
+        let mut st = 0;
+        unsafe { libc::waitpid(pid, &mut st, 0) };
+        assert!(libc::WIFEXITED(st), "child died: {st}");
+        let code = libc::WEXITSTATUS(st);
+        assert_eq!(code, 0, "2 apply, 3 AF_INET, 4 setns, 5 AF_UNIX");
     }
 }
