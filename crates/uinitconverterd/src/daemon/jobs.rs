@@ -30,49 +30,6 @@ pub(super) fn apply_markers(
 }
 
 impl Daemon {
-    /// The locks of all `ids`, taken without waiting while holding some: a
-    /// job holding one may be starting a dependency whose lock we'd hold.
-    pub(super) async fn lock_units(
-        &self,
-        ids: &BTreeSet<String>,
-    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
-        loop {
-            let guards: Vec<_> = ids
-                .iter()
-                .map_while(|id| self.unit_lock(id).try_lock_owned().ok())
-                .collect();
-            if guards.len() == ids.len() {
-                return guards;
-            }
-            drop(guards);
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    }
-
-    /// Dynamic instances that are up: longruns whose supervisor says so,
-    /// active oneshots.
-    pub(super) async fn active_dynamic(&self) -> BTreeSet<String> {
-        let all: Vec<(String, Kind, bool)> = self
-            .dynamic
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(n, d)| (n.clone(), d.kind, d.active))
-            .collect();
-        let mut up = BTreeSet::new();
-        for (id, kind, active) in all {
-            let on = if kind == Kind::Oneshot {
-                active
-            } else {
-                self.svstat(&id).await.map(|s| s.up).unwrap_or(false)
-            };
-            if on {
-                up.insert(id);
-            }
-        }
-        up
-    }
-
     pub(super) fn new_job(&self, unit: &str, jtype: &str) -> u32 {
         let id = self.next_job.fetch_add(1, Ordering::SeqCst) + 1;
         self.jobs.lock().unwrap().insert(
@@ -188,7 +145,7 @@ impl Daemon {
         let transient = self.transient.lock().unwrap().contains_key(&id);
         let dynamic = self.dynamic_kind(&id).is_some() || self.can_be_dynamic(&id, &unit);
         if !transient && !dynamic && self.kind_of(&id).is_none() && jtype != "stop" {
-            // Masked in the s6 set by the admin (AUTO_MASK='s leftovers are dynamic).
+            // Masked in the s6 set by the admin.
             if crate::install::set_rx(&self.cfg, &id) == Some("masked") {
                 return Err(err(
                     E_MASKED,
@@ -203,7 +160,6 @@ impl Daemon {
             if allow_reload && !self.cfg.is_excluded(&id) {
                 let _ = self.reload_db().await;
             }
-            // AUTO_MASK='s leftovers are out of the database: on demand.
             if self.kind_of(&id).is_none() && !self.can_be_dynamic(&id, &unit) {
                 let why = if self.cfg.is_excluded(&id) {
                     "excluded by uinitconverter configuration".to_string()

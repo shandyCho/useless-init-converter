@@ -37,9 +37,6 @@ const TITLE: &str = "Fedora (s6 + uinitconverter)";
 const SHARE: &str = "/usr/share/uinitconverter";
 /// The kernel-install plugin, from the uinitconverter package.
 const KI_PLUGIN: &str = "/usr/lib/kernel/install.d/90-uinitconverter.install";
-/// The copy the old setup-fedora.sh put in /etc, which would hide the
-/// packaged one (kernel-install prefers /etc).
-const OLD_KI_PLUGIN: &str = "/etc/kernel/install.d/90-uinitconverter.install";
 const BLS_DIR: &str = "/boot/loader/entries";
 const CORE_PACKAGES: &str =
     "uinitconverter uinitconverter-gen uinitconverter-runner uinitconverter-timers uinitconverterd";
@@ -421,12 +418,7 @@ fn uninstall(ctx: &Ctx, args: &[String]) -> ! {
     ));
     systemd_default(ctx);
     remove_grub_entry(ctx);
-    for f in [
-        OLD_KI_PLUGIN,
-        BOOT_OPTIONS,
-        BOOT_DEFAULT_FILE,
-        BOOT_ONLY_S6_FILE,
-    ] {
+    for f in [BOOT_OPTIONS, BOOT_DEFAULT_FILE, BOOT_ONLY_S6_FILE] {
         if exists(f) {
             ctx.run(&["rm", "-f", f]);
         }
@@ -643,9 +635,7 @@ mod tests {
         assert!(!conf_bool(base, "JOURNAL", false));
         assert!(!conf_bool("JOURNAL=yes\n  JOURNAL= Off\n", "JOURNAL", true));
         assert!(conf_bool("JOURNALX=no\n", "JOURNAL", true));
-        // Both values are written, the default (no) too: the update
-        // scriptlet takes a missing key for an install from before the
-        // default changed and writes yes (work_history part 231).
+        // Both values are written, the default (no) too.
         let off = set_conf_key(base, "JOURNAL", false).unwrap();
         assert_eq!(
             off,
@@ -660,8 +650,7 @@ mod tests {
         assert!(conf_bool(&on, "JOURNAL", false));
         assert_eq!(set_conf_key(&on, "JOURNAL", true), None);
         assert_eq!(set_conf_key(&on, "JOURNAL", false).unwrap(), off);
-        // The laptop's case: init had removed RESOLVED=no, the scriptlet
-        // appended RESOLVED=yes; init --resolved=no writes no back.
+        // init's own yes becomes no, marker and all.
         let appended =
             "# comment\nDEBUG=no\n\n# set by uinitconverter init --resolved=yes\nRESOLVED=yes\n";
         assert_eq!(
@@ -703,12 +692,6 @@ mod tests {
         assert_eq!(
             set_conf_choice(base, "SYSLOG", "syslog", "rsyslog", "rsyslog"),
             None
-        );
-        // The old script's marker is replaced by init's.
-        let old = "A=1\n\n# set by setup-fedora.sh --no-resolved\nRESOLVED=yes\n";
-        assert_eq!(
-            set_conf_key(old, "RESOLVED", false).unwrap(),
-            "A=1\n\n# set by uinitconverter init --resolved=no\nRESOLVED=no\n"
         );
     }
 

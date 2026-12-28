@@ -24,10 +24,6 @@ Requires:       uinitconverter-runner = %{version}-%{release}
 Requires:       uinitconverter-gen = %{version}-%{release}
 # Transient timers (systemd-run --on-calendar) run it.
 Recommends:     uinitconverter-timers = %{version}-%{release}
-# The s6 user manager is gone (user@UID runs systemd --user): updating
-# removes its package, whose %%preun drops the user@ drop-in that
-# `initconvert-user-setup on` wrote.
-Obsoletes:      uinitconverter-user < %{version}-%{release}
 
 %description
 Serves the org.freedesktop.systemd1 D-Bus API on the system bus and on

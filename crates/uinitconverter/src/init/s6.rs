@@ -140,13 +140,6 @@ pub(super) fn configure(ctx: &Ctx, s: &Settings) {
     if let Some(own) = ctx.cfg.extra_source.last() {
         ctx.run(&["mkdir", "-p", &own.display().to_string()]);
     }
-    // The boot bundle "default" is made by s6-rc-set-commit from the
-    // repository set; s6-rc refuses a store that defines one.
-    if exists("/etc/uinitconverter/s6/default") {
-        println!("  removing /etc/uinitconverter/s6/default (the set's commit makes it now)");
-        ctx.backup("/etc/uinitconverter/s6/default");
-        ctx.run(&["rm", "-rf", "/etc/uinitconverter/s6/default"]);
-    }
     // With journald, it owns /dev/log; the s6-only rsyslog is not started.
     // Without it, journal-relay serves journald's client sockets instead.
     // The package ships none of these three members (the directory is

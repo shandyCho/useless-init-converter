@@ -14903,5 +14903,5 @@ Parts 307 and 308 are local, not pushed and not on the real machine, which runs 
 
 ### Next steps
 
-1. The owner's decisions, each of which would make the project smaller: `initconvert-notify` (544 lines, no caller, kept in part 81); upgrades from 0.3.0 (automask, pin_live, reopen_logins); `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended: s6-fdholderd per unit.
+1. The owner's decisions, each of which would make the project smaller: `initconvert-notify` (544 lines; only the sandbox tests call it; part 82 left it open for the owner); upgrades from 0.3.0 (automask, pin_live, reopen_logins); `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended: s6-fdholderd per unit.
 2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".

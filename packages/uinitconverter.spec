@@ -136,21 +136,6 @@ if [ -x /usr/sbin/semodule ]; then
     [ -p /run/service/s6-linux-init-shutdownd/fifo ] && restorecon /run/service/s6-linux-init-shutdownd/fifo || :
 fi
 
-# Defaults that changed (rule 2: RESOLVED=no, JOURNAL=no): an update keeps
-# what an existing install runs, written as `initconvert init --KEY=yes`
-# writes it; init then changes it as asked. A missing key means init hasn't
-# run since the change: init writes KEY=no too, never removes the key
-# (work_history part 231).
-if [ "$1" -ge 2 ] && [ -f %{_sysconfdir}/uinitconverter/uinitconverter.conf ]; then
-    conf=%{_sysconfdir}/uinitconverter/uinitconverter.conf
-    for k in RESOLVED JOURNAL; do
-        if ! grep -q "^[[:space:]]*$k=" "$conf"; then
-            o=$(echo "$k" | tr 'A-Z' 'a-z')
-            printf '\n# set by uinitconverter init --%s=yes\n%s=yes\n' "$o" "$k" >>"$conf" || :
-        fi
-    done
-fi
-
 %posttrans
 # The s6 initramfs (initconvert init --boot-only-s6=yes) holds this package's
 # initramfs scripts: rebuild the images there are, so an update reaches the

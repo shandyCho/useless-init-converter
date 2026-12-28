@@ -479,7 +479,7 @@ impl Config {
                 "HALT_CMD" => cfg.halt_cmd = v,
                 "JOURNAL" => cfg.journal = crate::unit::parse_bool(&v).unwrap_or(JOURNAL_DEFAULT),
                 "SYSLOG" => cfg.syslog = v,
-                // Removed (see automask.rs); a reload undoes what it masked.
+                // Removed.
                 "AUTO_MASK" => {}
                 "RESOLVED" => {
                     cfg.resolved = crate::unit::parse_bool(&v).unwrap_or(RESOLVED_DEFAULT)

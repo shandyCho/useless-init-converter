@@ -99,16 +99,6 @@ pub(super) fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
                 | "--selinux",
                 None,
             ) => return Err(format!("{name} needs a value ({name}=...)")),
-            // The old setup-fedora.sh spellings.
-            (
-                "--no-journal" | "--no-resolved" | "--enforcing" | "--no-grub"
-                | "--no-boot-only-s6",
-                None,
-            ) => {
-                return Err(format!(
-                    "unknown option {a}; see initconvert init --help (it is --NAME=yes|no now)"
-                ))
-            }
             _ => return Err(format!("unknown option {a} (see initconvert init --help)")),
         }
     }
@@ -130,8 +120,7 @@ pub(super) fn conf_bool(text: &str, key: &str, default: bool) -> bool {
     }
 }
 
-/// The marker line above a KEY=yes|no that init (or the package's update
-/// scriptlet) wrote.
+/// The marker line above a KEY=yes|no that init wrote.
 pub(super) fn conf_marker(key: &str, val: bool) -> String {
     format!(
         "# set by uinitconverter init --{}={}",
@@ -147,20 +136,14 @@ fn is_setting(line: &str, key: &str) -> bool {
 }
 
 /// uinitconverter.conf text with KEY=yes|no written under init's marker,
-/// the default too: the package's update scriptlet reads a missing key as
-/// "set up before the default changed" and writes the old default, so a
-/// removed KEY=no came back as KEY=yes at the next upgrade (work_history
-/// part 231). Other lines are kept. None if the last setting already says
-/// so.
+/// the default too, so that a later change of the default leaves an existing
+/// install as it is. Other lines are kept. None if the last setting already
+/// says so.
 pub(super) fn set_conf_key(text: &str, key: &str, val: bool) -> Option<String> {
     if text.lines().any(|l| is_setting(l, key)) && conf_bool(text, key, !val) == val {
         return None;
     }
-    let markers = [
-        conf_marker(key, true),
-        conf_marker(key, false),
-        format!("# set by setup-fedora.sh --no-{}", key.to_ascii_lowercase()),
-    ];
+    let markers = [conf_marker(key, true), conf_marker(key, false)];
     let kept: Vec<&str> = text
         .lines()
         .filter(|l| !is_setting(l, key) && !markers.iter().any(|m| m == l))

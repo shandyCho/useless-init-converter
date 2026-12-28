@@ -67,9 +67,8 @@ pub struct Index {
 impl Index {
     /// The index of the live database (its holder, snapshot.rs), so a
     /// rollback boot (uinitconverter.db=previous) reads the index of the
-    /// database it booted; without a live database (or one generated
-    /// before the holder existed), the newest generated one,
-    /// STATE_DIR/current/index.
+    /// database it booted; without a live database, the newest generated
+    /// one, STATE_DIR/current/index.
     pub fn load(cfg: &Config) -> Index {
         let mut idx = Index::default();
         let path = crate::snapshot::live_holder(cfg)
@@ -97,8 +96,8 @@ impl Index {
                 _ => {}
             }
         }
-        // Masked in the s6 set (by the admin, or left by AUTO_MASK=): not in the
-        // compiled database, whatever the generated store has.
+        // Masked in the s6 set: not in the compiled database, whatever the
+        // generated store has.
         if let Ok(rd) = fs::read_dir(
             cfg.repo_dir
                 .join("sources")

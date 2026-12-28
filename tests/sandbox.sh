@@ -1404,8 +1404,8 @@ echo $! >> "$W/pids"
 "$LINKWATCH" --after 3 --interval 1 --under "$R" >"$W/linkwatch.log" 2>&1 &
 echo $! >> "$W/pids"
 sleep 0.3
-s6-rc-init -c "$W/state/compiled" -l "$R/live" "$W/scan"
-# As rc.init: the firewalls first.
+# As rc.init: the database itself, not the boot link; the firewalls first.
+s6-rc-init -c "$(readlink -f "$W/state/compiled")" -l "$R/live" "$W/scan"
 "$BIN/initconvert" rc start-before-network default 30000 --live "$R/live"
 s6-rc -l "$R/live" -u change default || true
 

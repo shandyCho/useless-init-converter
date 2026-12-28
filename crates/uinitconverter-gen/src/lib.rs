@@ -44,18 +44,10 @@ const FDSTORE_SERVICE: &str = "uinitconverter-fdstore";
 /// its service definitions and installs them as the boot database (and
 /// the live one when `update_live`).
 pub fn regenerate(cfg: &Config, update_live: bool) -> Result<GenResult, String> {
-    regenerate_plan(cfg, plan(cfg), update_live)
-}
-
-/// regenerate() with a plan the caller made (initconvertd, which looks
-/// at the auto-masked list first: auto_masked).
-pub fn regenerate_plan(cfg: &Config, plan: Plan, update_live: bool) -> Result<GenResult, String> {
     // Config::load accepts only config::INITS, which is just "s6" so far;
     // another backend is chosen here by cfg.init.
-    s6::regenerate(cfg, plan, update_live)
+    s6::regenerate(cfg, plan(cfg), update_live)
 }
-
-pub use uinitconverter_install::auto_masked;
 
 pub struct GenResult {
     pub db_dir: PathBuf,

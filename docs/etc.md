@@ -501,7 +501,7 @@ tests/sandbox.sh ~/sdc-sandbox stop
 빠진 옵션은 지난 실행의 선택을 유지합니다. `/etc/uinitconverter/uinitconverter.conf`의
 `JOURNAL=`/`RESOLVED=`, `/etc/uinitconverter/boot-options`의 SELinux 모드,
 `/etc/uinitconverter/boot-only-s6`(명시적 `no`이면 `boot-only-s6.off`, 둘 다 없으면 `auto`), `/etc/uinitconverter/boot-default`를 읽습니다. 그래서 패키지를
-업그레이드한 뒤 `sudo initconvert init`만 실행하면 같은 선택으로 설정을 다시 적용합니다. init은 `JOURNAL=`과 `RESOLVED=`를 값이 `no`여도 항상 씁니다. 키가 없으면 패키지 업데이트는 `no`가 기본값이 되기 전의 설치로 보고 `yes`를 씁니다.
+업그레이드한 뒤 `sudo initconvert init`만 실행하면 같은 선택으로 설정을 다시 적용합니다. init은 `JOURNAL=`과 `RESOLVED=`를 값이 기본값인 `no`여도 항상 씁니다.
 
 journal과 resolved 옵션은 이미 설치된 시스템도 전환합니다. `--resolved=no`이면 s6 oneshot `resolv`가 부팅 때 `/run/NetworkManager/conf.d/99-uinitconverter-no-resolved.conf`(`dns=default`, `rc-manager=symlink`)를 쓰고, `/etc/resolv.conf`가 가리키는 resolved의 stub 파일을 `/run/NetworkManager/resolv.conf`로 연결합니다. 모두 `/run`에 있으므로 systemd 부팅은 계속 resolved를 씁니다. `/etc/NetworkManager`에 `dns=` 설정이 있으면 그것이 우선합니다(NetworkManager는 `/run`을 먼저 읽습니다). `/etc/nsswitch.conf`의 nss-resolve는 resolved가 없으면 `dns`로 넘어갑니다.
 
@@ -657,8 +657,9 @@ GNOME이 쓰는 대로 `systemd --user`를 다시 구현한 것이라 [범위](#
 systemd와 GNOME의 변경을 따라갈 수 없었기 때문입니다. 두 부팅 모두
 `user@UID.service`는 `systemd --user`를 실행합니다.
 
-업데이트하면 이 패키지는 제거되고(`uinitconverterd`가 Obsoletes), 제거될 때 systemd
-부팅에서 `initconvert-user-setup on`이 썼던 `user@` drop-in도 지워집니다.
+0.4.0으로 업데이트하면 이 패키지와, systemd 부팅에서 `initconvert-user-setup on`이 썼던
+`user@` drop-in이 지워집니다. 그 뒤 버전은 0.4.0을 거쳐야만 설치할 수 있습니다
+([업데이트](../README.md#업데이트) 참고).
 `uinitconverter.conf`에 남은 `USER_MANAGER=`, `USER_EXCLUDE=`, `USER_FALLBACK_ON=`과
 커널 명령줄의 `uinitconverter.user_manager=`는 무시됩니다.
 `tests/vm-user-manager.sh`가 두 부팅에서 GNOME 아래의 `systemd --user`를
@@ -690,11 +691,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
   `list-unit-files`는 세트를 보여 줍니다: `always`/`active`는 `enabled`, `usable`은
   `disabled`, `masked`는 `masked`입니다(`static`, `indirect`, `alias`는 systemd가 보는
   그대로입니다).
-- 자동 마스킹(`AUTO_MASK=`)은 없앴습니다. 이전 버전이 마스킹한 서비스
-  (`/var/lib/uinitconverter/auto-masked`)는 다음 reload가 `usable`로 되돌리고, 목록이
-  비면 `auto-masked`와 `auto-masked.keep`을 지웁니다. 그때 동적 서비스로 실행 중인 것은
-  멈췄다가 데이터베이스에서 다시 시작합니다. 되돌리기 전까지는 요청이 오면 지금처럼
-  동적으로 시작합니다. 설정에 남은 `AUTO_MASK=`는 무시됩니다.
+- 설정에 남은 `AUTO_MASK=`(0.2.0에서 삭제)는 무시됩니다.
 - `systemctl daemon-reload`와 `initconvert reload`(패키지가 바뀌면 dnf의 파일 트리거도 실행)는
   스토어를 다시 만들고 저장소를 동기화한 뒤 `current`를 커밋해 부팅 및 live 데이터베이스로
   설치합니다. 커밋 전에 `s6-rc-set-fix -u`를 실행해 `active` 서비스가 의존하는 것을
@@ -739,8 +736,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
   다음 시작 때 씁니다). 다음 부팅까지는 실행 중인 데이터베이스가 이전 것으로 남습니다. 새 데이터베이스에만 있는
   유닛은 시작할 수 없고("it is only in the s6 database for the next boot" 오류로 실패합니다), 이후의 reload도 모두 같은 식으로 미뤄집니다.
   라이브 상태는 실행 중인 데이터베이스를 계속 씁니다. rc.init은 `s6-rc-init`에 부팅 링크가 아니라 데이터베이스
-  디렉터리를 넘기고, 그 전에 부팅한 시스템에서는 reload가 먼저 같은 데이터베이스로 `s6-rc-update`를 실행해(아무것도
-  재시작하지 않음) 라이브 상태를 그 데이터베이스에 고정합니다. 패키지는
+  디렉터리를 넘깁니다. 패키지는
   `initconvert init`이 넣고 빼는 번들 구성원을 하나도 넣지 않으므로, RPM 업데이트가 몰래 번들을 바꾸지 않습니다.
 - `s6 live start/stop`과 `s6 process restart`는 uinitconverter 아래에서 동작합니다. systemd
   작업(job)이 없으므로 유닛의 시작과 중지는 `systemctl`이 낫습니다. `s6 live stop`은
@@ -762,12 +758,12 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 - `DEP_MAP`, `DEP_MAP_ADD`: systemd 유닛 → `EXTRA_SOURCE`의 s6 서비스 대응.
 - `EXTRA_SOURCE`: 생성된 스토어 다음에 저장소에 연결할 직접 작성한 s6-rc 스토어(기본값 `/etc/uinitconverter/s6:/etc/s6/sources`).
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: 저장소(s6.conf의 `repodir`), 생성된 스토어, reload가 커밋하고 설치하는 세트, 그 커밋이 부팅용으로 만드는 번들(`default`).
-- `JOURNAL`: `yes`이면 systemd-journald를 실행하고 서비스 출력을 보냅니다. `no`(규칙 2에 따라 220부부터 기본값이며, 업데이트는 기존 설치에 `JOURNAL=yes`를 적어 journald를 유지합니다)이면 `LOG_DIR` 아래 서비스별 s6-log 디렉터리를 쓰고, s6 `syslog` 서비스가 syslog 데몬(`SYSLOG`)이므로 배포판의 `rsyslog.service`와 `syslog-ng.service`는 제외합니다(`INCLUDE`로 다시 포함할 수 있습니다).
+- `JOURNAL`: `yes`이면 systemd-journald를 실행하고 서비스 출력을 보냅니다. `no`(규칙 2에 따라 220부부터 기본값)이면 `LOG_DIR` 아래 서비스별 s6-log 디렉터리를 쓰고, s6 `syslog` 서비스가 syslog 데몬(`SYSLOG`)이므로 배포판의 `rsyslog.service`와 `syslog-ng.service`는 제외합니다(`INCLUDE`로 다시 포함할 수 있습니다).
 - `LOG_DIR`: `JOURNAL=no`일 때 s6-log 디렉터리가 들어갈 위치.
 - `LOG_USER`: s6-log 프로세스를 실행할 사용자(기본값 `uinitconverter-log`, 비우면 root).
 - `SYSLOG`: `JOURNAL=no`일 때 s6 `syslog` 서비스가 실행할 데몬, `rsyslog`(기본값) 또는 `syslog-ng`(`initconvert init --syslog=`). 두 경우 모두 배포판의 `rsyslog.service`, `syslog-ng.service`는 제외됩니다. syslog-ng는 `/run/systemd/system`이 있으면(uinitconverter가 `sd_booted()`용으로 만듭니다) `/dev/log`를 직접 열지 않으려 하므로, run 스크립트가 소켓을 열어 `LISTEN_FDS`로 전달합니다.
 - `BUS`: s6 부팅의 시스템 버스, `daemon`(기본값) 또는 `broker`(`initconvert init --bus=`). `dbus` s6 서비스의 run 스크립트가 읽습니다.
-- `RESOLVED`: `yes`이면 systemd-resolved를 실행합니다. `no`(규칙 2에 따라 220부부터 기본값이며, 업데이트는 기존 설치에 `RESOLVED=yes`를 적어 resolved를 유지합니다)이면 그 유닛들을 `INCLUDE`에서 뺍니다(`initconvert init --resolved=no`처럼 `resolv` s6 서비스도 `uinitconverter-sysinit`에 넣어야 DNS가 동작합니다).
+- `RESOLVED`: `yes`이면 systemd-resolved를 실행합니다. `no`(규칙 2에 따라 220부부터 기본값)이면 그 유닛들을 `INCLUDE`에서 뺍니다(`initconvert init --resolved=no`처럼 `resolv` s6 서비스도 `uinitconverter-sysinit`에 넣어야 DNS가 동작합니다).
 - `INIT`: 유닛을 변환할 대상 init 시스템. 지금은 `s6`만 있고, 다른 값이면 모든 도구가 설정 오류로 멈춥니다.
 - `TOOLS`: uinitconverter 프로그램이 실행하는 다른 패키지의 프로그램을 이름별로 바꿉니다(`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`). 패키지를 다른 것으로 바꾸거나 다른 위치에 설치했을 때 다시 빌드하지 않아도 됩니다. 목록에 없는 이름은 지금처럼 `PATH`에서 찾습니다. 대상은 s6/s6-rc 도구, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, `initconvert init`이 실행하는 프로그램(`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl` 등), 생성된 로거의 `s6-log`입니다. 서비스 상태는 `s6-svstat`을 실행하지 않고 `supervise/status`(s6 2.15의 형식)에서 읽으므로, `s6-svstat=`은 그 파일의 형식이 다를 때만 쓰입니다. `dist/`의 s6 서비스 정의는 아직 이름으로 실행합니다.
 - `ALLOW_UIDS`: 유닛을 관리할 수 있는 root 외 사용자.
@@ -786,7 +782,6 @@ crates/                    본체 (Cargo 작업공간 하나)
     util.rs                작은 도우미(glob 일치 등). util/: supervise.rs(s6-supervise의 파일),
                            users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: 다른 패키지에서 실행하는 프로그램
-    automask.rs            제거된 AUTO_MASK=가 남긴 것을 정리
     state.rs               유닛별 상태 파일(RUN_DIR/units/<유닛>/)
     index.rs               생성된 데이터베이스의 색인(유닛 → s6-rc 서비스)
     fdstore.rs             fd 저장소 클라이언트와, 데몬이 대신 쓰는 저장소

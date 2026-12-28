@@ -255,24 +255,25 @@ fn settle(path: &Path, key: &str, until: Option<Instant>) -> io::Result<()> {
     Ok(())
 }
 
-/// A PUT request, and the form a store from before <max> was added takes
-/// (still running until the next boot after an upgrade): it answers
-/// BAD_REQUEST to the first and reads the limit from the unit file itself.
-fn put_msgs(key: &str, name: &str, max: usize) -> Result<[String; 2], String> {
-    // NUL separates the fields: "x\0<n>" as a name would turn the second
-    // form into a request with the client's own <max>.
+fn put_request(key: &str, name: &str, max: usize) -> Result<String, String> {
+    // NUL separates the fields.
     if key.contains('\0') || name.contains('\0') {
         return Err("invalid fd store key or name".into());
     }
-    Ok([
-        format!("PUT\0{key}\0{name}\0{max}"),
-        format!("PUT\0{key}\0{name}"),
-    ])
+    Ok(format!("PUT\0{key}\0{name}\0{max}"))
 }
 
-const BAD_REQUEST: &str = "ERR bad request";
+/// A PUT without <max>, for which the store asks its own limit: the tests of
+/// serve_in_turn() have it wait there.
+#[doc(hidden)]
+pub fn ask_limit(path: &Path, key: &str, fd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+    let s = connect_now(path)?;
+    send(&s, format!("PUT\0{key}\0x").as_bytes(), Some(fd))?;
+    Ok(s)
+}
 
-fn put_answer(reply: &[u8]) -> Result<(), String> {
+/// What the store's answer to a PUT says.
+pub fn put_answer(reply: &[u8]) -> Result<(), String> {
     if reply == b"OK" {
         Ok(())
     } else {
@@ -301,23 +302,19 @@ pub fn put_until(
     max: usize,
     until: Option<Instant>,
 ) -> Result<(), String> {
-    let [msg, old] = put_msgs(key, name, max)?;
+    let msg = put_request(key, name, max)?;
     // Nothing may be stored (a unit without FileDescriptorStoreMax=): the
     // store's own answer, without handing it a descriptor to refuse.
     if max == 0 {
         return Err("ERR fd store full".into());
     }
     settle(path, key, until).map_err(why)?;
-    let ask = |fd: Option<BorrowedFd<'_>>| match put_msg(path, &msg, fd, until) {
-        Err(e) if e == BAD_REQUEST => put_msg(path, &old, fd, until),
-        r => r,
-    };
     // Without the descriptor first: once it is sent, the store has to close
     // it, also for a key whose close() calls wait already, and if we are
     // killed meanwhile (the notify helper, when its service ends) that one is
     // the last.
-    match ask(None) {
-        Err(e) if e == "ERR no fd" => ask(Some(fd)),
+    match put_msg(path, &msg, None, until) {
+        Err(e) if e == "ERR no fd" => put_msg(path, &msg, fd, until),
         r => r,
     }
 }
@@ -444,17 +441,15 @@ pub fn del_now(path: &Path, key: &str) -> io::Result<OwnedFd> {
 }
 
 /// Client: store one fd without waiting, as del_now(). A removal owed for the
-/// key is the caller's to send first (send_owed_del()). `old`: in the form for
-/// an older store, once put_answered() asked for it.
+/// key is the caller's to send first (send_owed_del()).
 pub fn put_now(
     path: &Path,
     key: &str,
     name: &str,
     fd: BorrowedFd<'_>,
     max: usize,
-    old: bool,
 ) -> io::Result<OwnedFd> {
-    put_by(path, key, name, |s, msg| send(s, msg, Some(fd)), max, old)
+    put_by(path, key, name, |s, msg| send(s, msg, Some(fd)), max)
 }
 
 /// put_now() of an fd that another process has: `send` has it sent over the
@@ -465,17 +460,11 @@ pub fn put_by(
     name: &str,
     send: impl FnOnce(BorrowedFd<'_>, &[u8]) -> io::Result<()>,
     max: usize,
-    old: bool,
 ) -> io::Result<OwnedFd> {
-    let msgs = put_msgs(key, name, max).map_err(io::Error::other)?;
+    let msg = put_request(key, name, max).map_err(io::Error::other)?;
     let s = connect_now(path)?;
-    send(s.as_fd(), msgs[usize::from(old)].as_bytes())?;
+    send(s.as_fd(), msg.as_bytes())?;
     Ok(s)
-}
-
-/// What the store's answer to put_now() says; None: send it again with `old`.
-pub fn put_answered(reply: &[u8]) -> Option<Result<(), String>> {
-    Some(put_answer(reply)).filter(|r| !matches!(r, Err(e) if e == BAD_REQUEST))
 }
 
 /// Drop stored fds whose other end hung up, as systemd does with FDSTORE=
@@ -888,17 +877,17 @@ mod tests {
             poll(&mut p, None).unwrap();
             assert_eq!(answer_now(&sock).unwrap(), b"OK", "{server}");
         };
-        done(put_now(sock, "c.service", "x", fd, 2, false).unwrap());
+        done(put_now(sock, "c.service", "x", fd, 2).unwrap());
         assert_eq!(names("c.service"), ["x"], "{server}");
         done(del_now(sock, "c.service").unwrap());
-        done(put_now(sock, "c.service", "y", fd, 2, false).unwrap());
+        done(put_now(sock, "c.service", "y", fd, 2).unwrap());
         assert_eq!(names("c.service"), ["y"], "{server}");
         drop(del_now(sock, "c.service").unwrap());
         let t = Instant::now();
         while !names("c.service").is_empty() {
             assert!(t.elapsed() < Duration::from_secs(5), "{server}");
         }
-        done(put_now(sock, "c.service", "y", fd, 2, false).unwrap());
+        done(put_now(sock, "c.service", "y", fd, 2).unwrap());
         owe_del(sock, "c.service").unwrap();
         assert!(names("c.service").is_empty(), "{server}");
         // Errors.
@@ -1070,7 +1059,7 @@ mod tests {
             .unwrap();
         let f = std::fs::File::open("/dev/null").unwrap();
         put(&sock, "a.service", "old", f.as_fd(), 9).unwrap();
-        drop(put_now(&sock, "stuck", "x", f.as_fd(), 9, true).unwrap());
+        drop(ask_limit(&sock, "stuck", f.as_fd()).unwrap());
         // Taken from the queue, which has the room of one more until then.
         stuck.recv().unwrap();
         (dir, sock, go)
@@ -1099,7 +1088,7 @@ mod tests {
         let waited = t.elapsed();
         assert!(waited < Duration::from_secs(2), "{waited:?}");
         // put_until() gave up before it sent its fd; this one is sent.
-        drop(put_now(&sock, "a.service", "newer", f.as_fd(), 9, false).unwrap());
+        drop(put_now(&sock, "a.service", "newer", f.as_fd(), 9).unwrap());
         drop(go);
         // The removal took the old one, not what came after it.
         assert_eq!(names(&sock, "a.service"), ["newer"]);
@@ -1116,7 +1105,7 @@ mod tests {
             .count();
         assert!(sent < 1000);
         full(del_now(&sock, "a.service").unwrap_err());
-        full(put_now(&sock, "a.service", "x", f.as_fd(), 9, false).unwrap_err());
+        full(put_now(&sock, "a.service", "x", f.as_fd(), 9).unwrap_err());
         // Not taken for a store that is gone.
         assert!(is_served(&sock));
         owe_del(&sock, "a.service").unwrap();

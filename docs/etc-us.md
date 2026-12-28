@@ -565,7 +565,7 @@ An option left out keeps what the last run set: `JOURNAL=`/`RESOLVED=` in
 `/etc/uinitconverter/uinitconverter.conf`, the SELinux mode in
 `/etc/uinitconverter/boot-options`, `/etc/uinitconverter/boot-only-s6` (or `boot-only-s6.off` for an explicit `no`; neither: `auto`) and
 `/etc/uinitconverter/boot-default`. So a plain `sudo initconvert init` after a package
-upgrade redoes the setup with the same choices. init writes `JOURNAL=` and `RESOLVED=` with either value, `no` too: a key that is missing is what the package's update takes for an install from before `no` became the default, and it writes `yes`.
+upgrade redoes the setup with the same choices. init writes `JOURNAL=` and `RESOLVED=` with either value, the default `no` too.
 
 The journal and resolved options also switch an existing install. With `--resolved=no`, the s6 oneshot `resolv` writes `/run/NetworkManager/conf.d/99-uinitconverter-no-resolved.conf` (`dns=default`, `rc-manager=symlink`) at boot and points the resolved stub file that `/etc/resolv.conf` links to at `/run/NetworkManager/resolv.conf`. Everything is in `/run`, so the systemd boot keeps using resolved. A `dns=` setting in `/etc/NetworkManager` overrides it (NetworkManager reads `/run` first). nss-resolve in `/etc/nsswitch.conf` finds no resolved and falls through to `dns`.
 
@@ -748,9 +748,9 @@ it reimplemented `systemd --user` as GNOME uses it, which is outside the
 [scope](#scope), and it couldn't be kept in step with systemd's and GNOME's
 changes. `user@UID.service` runs `systemd --user` on both boots.
 
-Updating removes the package (`uinitconverterd` Obsoletes it), and its
-removal deletes the `user@` drop-in that `initconvert-user-setup on` wrote
-on a systemd boot. `USER_MANAGER=`, `USER_EXCLUDE=` and `USER_FALLBACK_ON=`
+The update to 0.4.0 removes the package and the `user@` drop-in that
+`initconvert-user-setup on` wrote on a systemd boot; later versions can only
+be installed after it (see [Update](../README-us.md#update)). `USER_MANAGER=`, `USER_EXCLUDE=` and `USER_FALLBACK_ON=`
 left in `uinitconverter.conf` are ignored, and so is
 `uinitconverter.user_manager=` on the kernel command line.
 `tests/vm-user-manager.sh` checks `systemd --user` under GNOME on both
@@ -785,13 +785,7 @@ How it fits together:
   show the set: `enabled` for `always`/`active`, `disabled` for `usable`,
   `masked` for `masked` (`static`, `indirect` and `alias` stay as systemd
   has them).
-- Automatic masking (`AUTO_MASK=`) is gone. The services an earlier
-  version masked (`/var/lib/uinitconverter/auto-masked`) go back to
-  `usable` at the next reload, and `auto-masked` and `auto-masked.keep`
-  are removed once the list is empty; one running as a dynamic service
-  then is stopped and started again from the database. Until then they
-  are still started dynamically on request. `AUTO_MASK=` left in the
-  configuration is ignored.
+- `AUTO_MASK=` (removed in 0.2.0) left in the configuration is ignored.
 - `systemctl daemon-reload` and `initconvert reload` (also run by dnf's file
   triggers when packages change) regenerate the store, sync the repository,
   then commit `current` and install it as the boot and live database. Before
@@ -847,10 +841,8 @@ Notes:
   one has can't be started (its start fails with "it is only in the s6
   database for the next boot"), and every later reload is held back the
   same way. The live state keeps the database it runs:
-  rc.init gives `s6-rc-init` the database's directory, not the boot link,
-  and on a system booted before that, the reload first points the live
-  state at its database with an `s6-rc-update` to that same database (which
-  restarts nothing). The package ships none of the bundle members
+  rc.init gives `s6-rc-init` the database's directory, not the boot link.
+  The package ships none of the bundle members
   `initconvert init` adds or removes, so an RPM update doesn't change the
   bundle behind its back.
 - `s6 live start/stop` and `s6 process restart` act below uinitconverter: there is
@@ -875,12 +867,12 @@ and defaults). The most important keys:
 - `DEP_MAP`, `DEP_MAP_ADD`: systemd unit → s6 service from `EXTRA_SOURCE`.
 - `EXTRA_SOURCE`: hand-written s6-rc stores linked into the repository after the generated one (default `/etc/uinitconverter/s6:/etc/s6/sources`).
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: the repository (s6.conf's `repodir`), the generated store, the set a reload commits and installs, and the bundle its commit makes for the boot (`default`).
-- `JOURNAL`: `yes` runs systemd-journald and sends service output to it; `no` (the default since rule 2, part 220; an update keeps an existing install's journald with `JOURNAL=yes`) uses per-service s6-log directories under `LOG_DIR` and excludes the distribution's `rsyslog.service` and `syslog-ng.service`, since the s6 `syslog` service is the syslog daemon (`SYSLOG`; `INCLUDE` brings them back).
+- `JOURNAL`: `yes` runs systemd-journald and sends service output to it; `no` (the default since rule 2, part 220) uses per-service s6-log directories under `LOG_DIR` and excludes the distribution's `rsyslog.service` and `syslog-ng.service`, since the s6 `syslog` service is the syslog daemon (`SYSLOG`; `INCLUDE` brings them back).
 - `LOG_DIR`: where those s6-log directories go when `JOURNAL=no`.
 - `LOG_USER`: the user the s6-log processes run as (default `uinitconverter-log`; empty: root).
 - `SYSLOG`: the daemon the s6 `syslog` service runs with `JOURNAL=no`: `rsyslog` (default) or `syslog-ng` (`initconvert init --syslog=`). Either way the distribution's `rsyslog.service` and `syslog-ng.service` are excluded. syslog-ng won't open `/dev/log` itself when `/run/systemd/system` exists (uinitconverter creates it for `sd_booted()`), so the run script binds it and passes it in `LISTEN_FDS`.
 - `BUS`: `daemon` (default) or `broker`, the system bus of the s6 boot (`initconvert init --bus=`); read by the `dbus` s6 service (`initconvert svc dbus`).
-- `RESOLVED`: `yes` runs systemd-resolved; `no` (the default since rule 2, part 220; an update keeps an existing install's resolved with `RESOLVED=yes`) leaves its units out of `INCLUDE` (put the `resolv` s6 service into `uinitconverter-sysinit` too, as `initconvert init --resolved=no` does, or DNS breaks).
+- `RESOLVED`: `yes` runs systemd-resolved; `no` (the default since rule 2, part 220) leaves its units out of `INCLUDE` (put the `resolv` s6 service into `uinitconverter-sysinit` too, as `initconvert init --resolved=no` does, or DNS breaks).
 - `INIT`: the init system units are translated for. Only `s6` exists yet; any other value stops every tool with a configuration error.
 - `TOOLS`: replaces, by name, the programs from other packages that uinitconverter's programs run (`TOOLS="s6-svc=/opt/s6/bin/s6-svc mount=/usr/local/bin/mount"`), so a package can be swapped or installed elsewhere without a rebuild. Names not listed are looked up in `PATH` as before. It covers the s6/s6-rc tools, `mount`/`umount`/`swapon`/`swapoff`, `useradd`, `journalctl`, the programs `initconvert init` runs (`restorecon`, `semanage`, `semodule`, `grub2-editenv`, `systemctl`, …) and `s6-log` in generated loggers. A service's state is read from its `supervise/status` (s6 2.15's format) without starting `s6-svstat`, so `s6-svstat=` only applies when that file has another format. The s6 service definitions in `dist/` still run them by name.
 - `ALLOW_UIDS`: non-root users allowed to manage units.
@@ -899,7 +891,6 @@ crates/                    the core (one Cargo workspace)
     util.rs                small helpers (glob matching, ...); util/: supervise.rs (s6-supervise's
                            files), users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: the programs run from other packages
-    automask.rs            cleans up what the removed AUTO_MASK= left behind
     state.rs               per-unit state files (RUN_DIR/units/<unit>/)
     index.rs               the generated database's index (unit → s6-rc service)
     fdstore.rs             fd store client and the daemon's fallback store

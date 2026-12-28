@@ -11,9 +11,8 @@
 #   tests/vm-s6-boot.sh DIR old-config  # USER_MANAGER=s6 left in uinitconverter.conf (as
 #                                       # 0.3.0's s6 user manager wrote it): ignored,
 #                                       # user@ runs systemd --user
-#   tests/vm-s6-boot.sh DIR upgrade     # the previous release (OLD_RPMS; 0.3.0 with its s6
-#                                       # user manager on), booted with s6; `dnf upgrade` to
-#                                       # these RPMs and
+#   tests/vm-s6-boot.sh DIR upgrade     # the previous release (OLD_RPMS), booted with s6;
+#                                       # `dnf upgrade` to these RPMs and
 #                                       # `initconvert init --yes` there, as the README
 #                                       # updates; checks, then a reboot and the same checks
 #   tests/vm-s6-boot.sh DIR rollback    # a new unit enabled and daemon-reload (a second
@@ -33,9 +32,8 @@
 # DIR/rpmbuild/standalone/rpms (the newest build of each package);
 # SKARNET_RPMS: default ~/rpmbuild-skarnet/rpms (devel packages left out).
 # OLD_RPMS (upgrade): the previous release's core RPMs, default
-# DIR/rpmbuild/core-0.5.1; DIR/rpmbuild/core-0.4.0 has no uinitconverter-devices
-# yet, and DIR/rpmbuild/core-0.3.0 (uinitconverter-user among them) checks the
-# s6 user manager's removal too.
+# DIR/rpmbuild/core-0.5.1; DIR/rpmbuild/core-0.4.0, the oldest release that can
+# be updated directly, has no uinitconverter-devices yet.
 # UPGRADE_HOOK=FILE (upgrade): a script run as root in the VM between the
 # `dnf upgrade` and `initconvert init --yes`, to look at that mixed state.
 # SELINUX=permissive|enforcing (default enforcing) is init's --selinux=.
@@ -85,11 +83,9 @@ for p in "${core[@]}"; do
 done
 if [ "$MODE" = upgrade ]; then
     # The old release's packages: before 0.5.0 no uinitconverter-devices (the
-    # daemon watched udev itself); 0.3.0's also the s6 user manager.
+    # daemon watched udev itself).
     old=(uinitconverter uinitconverterd uinitconverter-gen uinitconverter-runner uinitconverter-timers)
-    for p in uinitconverter-devices uinitconverter-user; do
-        [ -z "$(newest "$OLD" $p)" ] || old+=("$p")
-    done
+    [ -z "$(newest "$OLD" uinitconverter-devices)" ] || old+=(uinitconverter-devices)
     for p in "${old[@]}"; do
         f=$(newest "$OLD" $p)
         [ -n "$f" ] || { echo "no $p RPM in $OLD (the old release's)" >&2; exit 1; }
@@ -125,15 +121,10 @@ dconf update
 if [ "$1" = old-config ]; then
     printf 'USER_MANAGER=s6\nUSER_FALLBACK_ON=gnome-session-shutdown.target\n' >>/etc/uinitconverter/uinitconverter.conf
 fi
-# 0.3.0 (mode upgrade): its s6 user manager on.
-if [ "$1" = upgrade ] && command -v initconvert-user-setup >/dev/null; then
-    initconvert-user-setup on
-fi
 if [ "${5:-rsyslog}" = syslog-ng ]; then
     dnf -y -q install syslog-ng || { dnf clean metadata && dnf -y -q install --refresh syslog-ng; }
 fi
-# Options only when they aren't the default: auto is the default, and
-# 0.3.0's init (mode upgrade) knows only yes and no.
+# Options only when they aren't the default.
 opts=()
 [ "${3:-auto}" = auto ] || opts+=("--boot-only-s6=$3")
 [ "${4:-daemon}" = daemon ] || opts+=("--bus=$4")
@@ -368,7 +359,7 @@ cat >"$S/upgrade.sh" <<'EOS'
 #!/bin/bash
 # As root in the VM, on the old release's s6 boot (mode upgrade). $1...: the
 # new core RPMs' file names in ~tester/in. The README's update: dnf upgrade,
-# init. 0.3.0 adds the checks of its s6 user manager's removal.
+# init.
 set -uo pipefail
 pass=0 fail=0
 ok() { pass=$((pass + 1)); echo "PASS $*"; }
@@ -384,11 +375,7 @@ c=$(cat /proc/1/comm)
 [ "$c" = s6-svscan ] && ok "PID 1 is s6-svscan" || bad "PID 1 is $c"
 main=$(systemctl show -p MainPID --value "user@$u.service")
 echo "   user@$u.service: $(systemctl is-active "user@$u.service"), PID $main: $(tr '\0' ' ' <"/proc/$main/cmdline" 2>/dev/null)"
-if [ "${ov%.*}" = 0.3 ]; then
-    rpm -q uinitconverter-user >/dev/null && ok "uinitconverter-user is installed" || bad "no uinitconverter-user"
-    [ -e /etc/systemd/system/user@.service.d/90-uinitconverter.conf ] && ok "initconvert-user-setup's drop-in is there" || bad "no drop-in"
-    [ -e /run/s6-rc/servicedirs/uinitconverter-units ] && bad "0.3.0's database has the holder" || ok "0.3.0's database has no holder"
-elif [ "${ov%.*}" = 0.4 ]; then
+if [ "${ov%.*}" = 0.4 ]; then
     rpm -q uinitconverter-devices >/dev/null && bad "$ov has uinitconverter-devices" || ok "$ov has no uinitconverter-devices"
 else
     rpm -q uinitconverter-devices >/dev/null && ok "$ov has uinitconverter-devices" || bad "$ov has no uinitconverter-devices"
@@ -419,19 +406,11 @@ timeout 900 dnf -y -q upgrade --nogpgcheck "$@" 2>&1 | tail -20 | sed 's/^/   /'
 echo "   dnf took $(($(date +%s) - t0)) s"
 rpm -qa 'uinitconverter*' | sort | sed 's/^/   /'
 rpm -q uinitconverter-devices >/dev/null && ok "uinitconverter-devices is installed" || bad "no uinitconverter-devices"
-if [ "${ov%.*}" = 0.3 ]; then
-    rpm -q uinitconverter-user >/dev/null && bad "uinitconverter-user is still installed" || ok "uinitconverter-user is gone (Obsoletes)"
-    [ -e /etc/systemd/system/user@.service.d/90-uinitconverter.conf ] && bad "the drop-in is still there" || ok "the drop-in is gone"
-    # RESOLVED's default became no in 0.4.0: the update keeps this install's resolved.
-    grep -q '^RESOLVED=yes' /etc/uinitconverter/uinitconverter.conf && ok "the update kept RESOLVED=yes" || bad "no RESOLVED=yes after the update"
-else
-    c=$(grep -E '^(JOURNAL|RESOLVED)=' /etc/uinitconverter/uinitconverter.conf | sort)
-    [ "$c" = "$conf0" ] && ok "the update kept JOURNAL= and RESOLVED= ($(echo $c))" || bad "JOURNAL=/RESOLVED= were '$(echo $conf0)', now '$(echo $c)'"
-fi
+c=$(grep -E '^(JOURNAL|RESOLVED)=' /etc/uinitconverter/uinitconverter.conf | sort)
+[ "$c" = "$conf0" ] && ok "the update kept JOURNAL= and RESOLVED= ($(echo $c))" || bad "JOURNAL=/RESOLVED= were '$(echo $conf0)', now '$(echo $c)'"
 echo "-- right after dnf, before init:"
 daemon
-# The old packages' scriptlets reloaded (0.3.0's %preun: the drop-in was
-# there): the daemon must have stayed up and on the bus through it.
+# The daemon must have stayed up and on the bus through any reload.
 o=$(timeout 10 busctl status org.freedesktop.systemd1 2>/dev/null | sed -n 's/^PID=//p')
 [ -n "$o" ] && [ "$o" = "$(pgrep -x initconvertd)" ] && ok "initconvertd stayed on the bus" || bad "initconvertd off the bus: $(s6-svstat /run/service/uinitconverterd 2>&1)"
 for m in syslog journal-relay; do
@@ -455,9 +434,7 @@ daemon
 s=$(timeout 30 systemctl is-system-running 2>&1)
 case $s in running | degraded) ok "is-system-running: $s" ;; *) bad "is-system-running: $s" ;; esac
 echo "   holder in the live database: $([ -e /run/s6-rc/servicedirs/uinitconverter-units ] && echo yes || echo no)"
-# 0.3.0's database had systemd-user-sessions.service; the update removes
-# it, its stop writes /run/nologin, and gen opens the logins again. From
-# 0.4.0 nothing may close them either.
+# Nothing in the update may close the logins.
 [ ! -e /run/nologin ] && ok "logins stay open after the update" || bad "/run/nologin after the update: $(cat /run/nologin)"
 s=$(systemctl is-active sshd.service)
 [ "$s" = active ] && ok "sshd.service is active" || bad "sshd.service: $s"
@@ -932,8 +909,7 @@ if [ "$MODE" = upgrade ]; then
     new=()
     for f in "$S"/new/*; do new+=("./$(basename "$f")"); done
     timeout 2400 "$VM" ssh "$D" sudo bash in/upgrade.sh "${new[@]}" || rc=$?
-    # Still booted by the old release's rc.init (the live state on the boot link): a
-    # deferred install must pin it first.
+    # Still booted by the old release's rc.init.
     timeout 600 "$VM" ssh "$D" sudo bash in/rollback.sh essential || rc=$?
     echo "== reboot after the upgrade"
     reboot_vm || exit 1

@@ -382,8 +382,7 @@ pub fn set_rx(cfg: &Config, name: &str) -> Option<&'static str> {
 /// After a service's first prescription the set decides what boots, not
 /// the [Install] links (`systemctl disable` leaves the set alone), so for a
 /// unit the set lists, enabled and disabled come from the set. static,
-/// indirect, alias and the others are about the unit file and stay. A
-/// service the removed AUTO_MASK= left masked is disabled.
+/// indirect, alias and the others are about the unit file and stay.
 pub fn set_file_state(cfg: &Config, name: &str, state: String) -> String {
     if !matches!(state.as_str(), "enabled" | "enabled-runtime" | "disabled") {
         return state;
@@ -391,8 +390,6 @@ pub fn set_file_state(cfg: &Config, name: &str, state: String) -> String {
     match set_rx(cfg, name) {
         Some("always" | "active") if state == "disabled" => "enabled".into(),
         Some("usable") => "disabled".into(),
-        // Left masked by AUTO_MASK=: still started on demand, as a disabled unit.
-        Some("masked") if uinitconverter_base::automask::is_masked(cfg, name) => "disabled".into(),
         Some("masked") => "masked".into(),
         _ => state,
     }
@@ -599,17 +596,6 @@ pub fn set_default_target(cfg: &Config, name: &str) -> Result<Vec<Change>, Strin
         &mut changes,
     )?;
     Ok(changes)
-}
-
-/// The services AUTO_MASK= (removed) masked that are still masked in the
-/// set: each reload puts them back in the database. initconvertd holds
-/// their jobs during the reload, and stops those running as dynamic
-/// instances first (see gen's undo_auto_mask).
-pub fn auto_masked(cfg: &Config) -> BTreeSet<String> {
-    uinitconverter_base::automask::masked(cfg)
-        .into_iter()
-        .filter(|n| set_rx(cfg, n) == Some("masked"))
-        .collect()
 }
 
 #[cfg(test)]

@@ -1606,36 +1606,6 @@ call StartUnit ss repo-fresh.service replace
 expect_state repo-fresh.service active/running
 expect_eq "a new unit started without a reload is in the set" "$(rx repo-fresh.service)" "usable"
 call StopUnit ss repo-fresh.service replace
-# What the removed AUTO_MASK= masked (listed in STATE_DIR/auto-masked) is
-# started on demand until a reload puts it back in the database; one
-# running then is stopped and started from the database. To get there:
-# masked and listed while marked dynamic, so the reload leaves them out.
-printf '[Service]\nExecStart=/bin/sleep 1000\n' > "$W/units/repo-busy.service"
-printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' > "$W/units/repo-once.service"
-call Reload
-s6-rc-set-change -r "$W/repo" -p current masked repo-busy.service repo-once.service 2>/dev/null
-printf '%s\n' repo-busy.service repo-once.service > "$W/state/auto-masked"
-echo repo-lazy.service > "$W/state/auto-masked.keep"
-mkdir -p "$R/run/dyn/repo-busy.service" "$R/run/dyn-oneshot"
-: > "$R/run/dyn-oneshot/repo-once.service"
-call Reload
-expect_eq "a running one stays masked" "$(rx repo-busy.service)" "masked"
-rm -rf "$R/run/dyn/repo-busy.service" "$R/run/dyn-oneshot/repo-once.service"
-expect_eq "UnitFileState of a leftover" "$(prop repo-busy.service Unit UnitFileState)" "static"
-call StartUnit ss repo-busy.service replace
-expect_state repo-busy.service active/running
-[ -d "$R/run/dyn/repo-busy.service" ] && ok "a leftover runs as a dynamic instance" || bad "repo-busy.service not in RUN_DIR/dyn"
-call StartUnit ss repo-once.service replace
-expect_state repo-once.service active/exited
-call Reload
-expect_eq "a reload unmasks the leftovers" "$(rx repo-busy.service)/$(rx repo-once.service)" "usable/usable"
-[ ! -e "$W/state/auto-masked" ] && [ ! -e "$W/state/auto-masked.keep" ] && ok "and removes the lists" || bad "auto-masked lists left"
-expect_state repo-busy.service active/running
-[ -d "$R/run/dyn/repo-busy.service" ] && bad "repo-busy.service still dynamic" || ok "a running leftover is started from the database"
-expect_state repo-once.service active/exited
-[ -e "$R/run/dyn-oneshot/repo-once.service" ] && bad "repo-once.service still marked dynamic" || ok "an active leftover oneshot too"
-call StopUnit ss repo-busy.service replace
-call StopUnit ss repo-once.service replace
 in_default repo-new.service && ok "the default bundle has it" || bad "repo-new.service not in the default bundle"
 s6-rc-set-change -r "$W/repo" current usable hello.service 2>/dev/null
 call Reload

@@ -464,32 +464,6 @@ impl Daemon {
     async fn reload_db(&self) -> Result<(), String> {
         self.emit(MANAGER_PATH, MANAGER_IFACE, "Reloading", &(true,))
             .await;
-        let moving = crate::install::auto_masked(&self.cfg);
-        // What AUTO_MASK= masked goes back into the database: no job runs
-        // on them until the new database and index are in place (a start
-        // from the old database would be stopped by s6-rc-update, a dynamic
-        // instance would meet the database's service of the same name).
-        // Taken before s6.lock, as jobs do.
-        let unit_guards = self.lock_units(&moving).await;
-        // A dynamic instance of one going back to the database: stop it now
-        // and start it from the database after the update.
-        let mut restart = Vec::new();
-        for id in &moving {
-            if self.dynamic_kind(id).is_none() {
-                continue;
-            }
-            let before = self.active_dynamic().await;
-            let (_, unit) = self.load_unit(id);
-            self.dyn_stop(id, &unit).await;
-            let after = self.active_dynamic().await;
-            restart.extend(before.difference(&after).cloned());
-        }
-        if !restart.is_empty() {
-            eprintln!(
-                "initconvertd: {}: back to the database, restarted from it",
-                restart.join(" ")
-            );
-        }
         let res = {
             let _guard = self.s6.lock.lock().await;
             // No start beside the update (s6.rs, beside_allowed()).
@@ -497,12 +471,11 @@ impl Daemon {
             // s6-rc-update must see those units as up, or it keeps them down.
             self.reconcile_beside_locked().await;
             let res = self.run_gen_reload().await;
-            // Before s6.lock and the units' locks go: a job must find each
-            // unit where the new database has it.
+            // Before s6.lock goes: a job must find each unit where the new
+            // database has it.
             *self.index.write().unwrap() = Index::load(&self.cfg);
             res
         };
-        drop(unit_guards);
         if let Ok(r) = &res {
             eprintln!(
                 "initconvertd: reloaded: {} units, database {}",
@@ -516,12 +489,6 @@ impl Daemon {
         self.refresh_runtime_snapshots();
         self.invalidate_caches();
         self.s6.database_changed();
-        for id in &restart {
-            let r = self.start_any(id).await;
-            if r != "done" {
-                eprintln!("initconvertd: {id}: start from the database: {r}");
-            }
-        }
         self.emit(MANAGER_PATH, MANAGER_IFACE, "Reloading", &(false,))
             .await;
         res.map(|_| ())

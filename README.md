@@ -214,6 +214,11 @@ sudo initconvert init --yes
 s6 부팅에서는 `init`이 `initconvertd`를 다시 시작해 새 빌드로 바꿉니다. 업데이트를 마치려면 재부팅하세요.
 s6 패키지는 `dist/skarnet.versions`가 바뀌었을 때만 다시 빌드합니다.
 
+**0.3.0 이하에서 올릴 때**는 먼저
+[0.4.0](https://github.com/shandyCho/useless-init-converter/releases/tag/v0.4.0)으로
+업데이트하고(`dnf upgrade`, `initconvert init --yes`, 재부팅) 그다음 이 버전으로 올리세요. 그런 설치를
+정리하는 단계는 이후 버전에 없습니다. 바로 올리면 다시 부팅할 때까지 로그인이 막힐 수 있습니다.
+
 ### 제거
 
 일반 systemd 부팅에서 실행하세요.

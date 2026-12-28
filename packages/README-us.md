@@ -10,7 +10,7 @@ executables, so they are used only to build and are not packaged.
 | Package | Contains | Needs at run time (`Requires`) |
 |---|---|---|
 | `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. Recommends `uinitconverterd` (`OnFailure=`/`OnSuccess=` units are started through the daemon) |
-| `uinitconverterd` | `initconvertd`, the D-Bus policy (`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen` (a reload runs it). Recommends `uinitconverter-timers` (`systemd-run --on-calendar`). Obsoletes `uinitconverter-user` (the s6 user manager, removed after 0.3.0; see the docs/etc pair) |
+| `uinitconverterd` | `initconvertd`, the D-Bus policy (`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen` (a reload runs it). Recommends `uinitconverter-timers` (`systemd-run --on-calendar`). |
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (timers start units through the daemon) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (the units devices want are started through the daemon) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (the generated services run them) |
@@ -173,52 +173,12 @@ time a service starts, and initconvert-gen at the next `initconvert reload`
 (`systemctl daemon-reload` runs initconvertd's copy, so it changes once the
 daemon restarts). Nothing is regenerated at boot.
 
-Moving from a version without the s6-rc repository (before the `s6 set`
-change): rerun `sudo initconvert init`. It removes `/etc/uinitconverter/s6/default`
-(the set's commit makes the `default` bundle now; a reload refuses to run
-while it exists), writes the new `/etc/s6.conf`, creates `/etc/s6/sources`,
-loads the new SELinux module and creates the repository with the set
-`current` from systemd's enable state.
-
 The s6-linux-init skeleton (`rc.init`, `rc.shutdown`, `rc.shutdown.final`)
 is different: the package installs the copy init works from, but the boot
 uses `/etc/s6-linux-init/current`, which `s6-linux-init-maker` makes from it.
 When an upgrade changes the skeleton, rerun `sudo initconvert init` (it keeps the
 choices of the last run) to rebuild it; `early` and the rest take effect at
 the next boot without that.
-
-### Moving to the initconvert commands
-
-The commands were renamed from `uinitconverter*` to `initconvert*`:
-`initconvert` (`/usr/bin/initconvert`), `initconvertd`, `initconvert-gen`,
-`initconvert-runner`, `initconvert-timers`, `initconvert-user-manager` in
-`/usr/libexec/uinitconverter/`, and the standalone `initconvert-fdstore`,
-`initconvert-notify`, `initconvert-journal-relay` and `initconvert-linkwatch`.
-Everything else keeps its name: the packages, `/etc/uinitconverter`,
-`/var/lib/uinitconverter`, `/run/uinitconverter`, the s6 services
-(`uinitconverterd`, `uinitconverter-fdstore`, ...), the SELinux module, the
-D-Bus interface, the kernel options and `UINITCONVERTER_*` variables. There is
-no automatic migration. The s6-rc database and the s6-linux-init tree name
-the programs by path, so after the upgrade they are made again. From the
-**normal systemd boot**:
-
-```sh
-sudo dnf upgrade ~/rpmbuild-uinitconverter/rpms/*.rpm \
-    ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # or a release's RPMs
-sudo initconvert init          # same choices as the last run: regenerates
-                               # the database, rebuilds the s6-linux-init tree
-```
-
-If you edited a service under `/etc/uinitconverter/s6` (it is
-`%config(noreplace)`), dnf keeps your copy, which still names the old
-path, and puts the new one beside it as `.rpmnew`: carry the new path over
-before running `initconvert init`
-(`sudo find /etc/uinitconverter -name '*.rpmnew'`).
-
-Then boot the s6 entry. Scripts of your own that call `uinitconverter`,
-`uinitconverterd` or another old name need the new one; settings and the
-s6-rc set are kept. Don't upgrade on a running s6 boot: until `initconvert init`
-has run, a service that (re)starts still runs the old path, which is gone.
 
 ### Moving from sdcompat
 

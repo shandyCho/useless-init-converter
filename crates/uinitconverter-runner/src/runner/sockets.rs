@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(socks.len(), 1);
         // Stuck from here on, until `go` is dropped.
         let null = fs::File::open("/dev/null").unwrap();
-        drop(crate::fdstore::put_now(&store, "stuck", "x", null.as_fd(), 9, true).unwrap());
+        drop(crate::fdstore::ask_limit(&store, "stuck", null.as_fd()).unwrap());
 
         let t = Instant::now();
         let soon = || Some(Instant::now() + Duration::from_millis(200));

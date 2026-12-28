@@ -35,9 +35,8 @@ fn write(path: PathBuf, content: &str, exec: bool) -> std::io::Result<()> {
 }
 
 impl Daemon {
-    /// Instances of templates, transient units and the units the removed
-    /// AUTO_MASK= left masked (until a reload puts them back) are created
-    /// on demand; other units come from the compiled database.
+    /// Instances of templates and transient units are created on demand;
+    /// other units come from the compiled database.
     pub(super) fn can_be_dynamic(&self, id: &str, unit: &Unit) -> bool {
         if !unit.is_loaded() || self.kind_of(id).is_some() {
             return false;
@@ -45,13 +44,6 @@ impl Daemon {
         // Transient units from systemd-run.
         if self.is_transient_file(unit) {
             return matches!(unit.utype(), "service" | "timer" | "path");
-        }
-        // Masked in the set by the generator, not by the admin.
-        if crate::install::set_rx(&self.cfg, id) == Some("masked")
-            && uinitconverter_base::automask::is_masked(&self.cfg, id)
-        {
-            return matches!(unit.utype(), "service" | "timer" | "path")
-                && !self.cfg.is_excluded(id);
         }
         unit.utype() == "service"
             && loader::parse_name(id)

@@ -3,40 +3,6 @@
 
 use super::*;
 
-/// Point the live state at the database it runs rather than at the boot
-/// link (rc.init before part 215 gave s6-rc-init the link), so that
-/// switching the link for the next boot doesn't switch it under the live
-/// state: an s6-rc-update to that same database, which restarts nothing.
-pub(super) fn pin_live(cfg: &Config) -> Result<(), String> {
-    let link = cfg.live_dir.join("compiled");
-    let db = fs::canonicalize(&link).map_err(|e| format!("{}: {e}", link.display()))?;
-    if fs::read_link(&link).ok().as_deref() == Some(db.as_path()) {
-        return Ok(());
-    }
-    run(private(&mut Command::new(tools::path("s6-rc-update")))
-        .arg("-b")
-        .arg("-l")
-        .arg(&cfg.live_dir)
-        .arg(&db))
-    .map(|_| ())
-}
-
-pub(super) const USER_SESSIONS: &str = "systemd-user-sessions.service";
-
-/// After an update that took systemd-user-sessions.service out of the
-/// running database: logins open again (its stop wrote /run/nologin), unless
-/// the system is going down.
-pub(super) fn reopen_logins(cfg: &Config, changes: &mut Vec<String>) {
-    if cfg.shutting_down() {
-        return;
-    }
-    if fs::remove_file("/run/nologin").is_ok() {
-        changes.push(format!(
-            "{USER_SESSIONS} left the database; its stop wrote /run/nologin, removed (logins stay open)"
-        ));
-    }
-}
-
 /// The services that are up and that installing the set's compiled
 /// database live would stop: s6-rc-update's dry run (its down transition,
 /// as s6-rc-dryrun prints it) against s6-rc's list of the live services.

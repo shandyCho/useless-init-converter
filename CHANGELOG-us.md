@@ -481,7 +481,7 @@ Changes since 0.2.2. Details per step in `work_history.md`, parts 130-199.
   `initconvert-fdstore`, `-notify`, `-journal-relay`, `-linkwatch`. Packages,
   paths, s6 services, the SELinux module, the D-Bus interface, kernel options
   and variables keep the `uinitconverter` names. Moving an installed system:
-  [Moving to the initconvert commands](packages/README-us.md#moving-to-the-initconvert-commands).
+  [Moving to the initconvert commands](https://github.com/shandyCho/useless-init-converter/blob/v0.3.0/packages/README-us.md#moving-to-the-initconvert-commands).
 - Job side effects as with systemd: units that list a starting unit in
   `Conflicts=` are stopped; stopping a unit stops the running units with
   `PartOf=`, `BindsTo=` or `Requires=` on it, restarting it restarts those with

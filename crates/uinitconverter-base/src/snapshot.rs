@@ -222,8 +222,8 @@ fn parse_stamp(t: &str) -> Option<Option<(i64, u32)>> {
     Some(Some((sec.parse().ok()?, nsec.parse().ok()?)))
 }
 
-/// The live database's holder service directory, when the live database
-/// has one (one generated before the holder existed has none).
+/// The live database's holder service directory; None without a live
+/// database.
 pub fn live_holder(cfg: &Config) -> Option<PathBuf> {
     let h = cfg.live_dir.join("servicedirs").join(HOLDER);
     h.join(HOLDER_INDEX).is_file().then_some(h)
@@ -252,9 +252,7 @@ impl Snapshot {
 /// `data/unit`, the holder's `data/units/`), then those the daemon loaded
 /// at run time (runtime_file). A unit in none of them is not found: the
 /// unit files on disk are not read behind the database's back. Without a
-/// live database with a holder (no s6 boot, `initconvert plan`, or a
-/// database generated before the holder existed) the unit files are read,
-/// as before.
+/// live database (no s6 boot, `initconvert plan`) the unit files are read.
 pub struct Units<'a> {
     cfg: &'a Config,
     holder: Option<PathBuf>,
@@ -369,7 +367,7 @@ impl<'a> Units<'a> {
 }
 
 /// Unit `id` (canonical) in the live database or the daemon's runtime
-/// files, None when the live database has no holder or doesn't carry it.
+/// files, None without a live database or when it doesn't carry it.
 /// The daemon's lookup; the tools go through Units.
 pub fn find_live(cfg: &Config, id: &str) -> Option<Snapshot> {
     find_in(cfg, &live_holder(cfg)?, id)

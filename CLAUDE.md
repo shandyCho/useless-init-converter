@@ -51,7 +51,8 @@ if they turned out to be wrong.
   built from one workspace tarball by `packages/build-rpms.sh`), and they
   depend on each other with `Requires`; the library crates are not packaged.
   `user@UID.service` runs `systemd --user`; the s6 user manager
-  (`uinitconverter-user`) was removed and `uinitconverterd` Obsoletes it.
+  (`uinitconverter-user`) was removed. The oldest release that can be updated
+  directly is 0.4.0 (work_history part 309).
   The `uinitconverter` package holds the boot setup (`dist/`) and requires the tools.
   The version is `[workspace.package] version` in Cargo.toml and the release
   is generated per build; the specs carry neither, so build them only with

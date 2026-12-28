@@ -404,7 +404,7 @@ getty의 설정. 자세한 내용은 `work_history.md` 242-260부에 있습니�
   `initconvert-gen`, `initconvert-runner`, `initconvert-timers`, `initconvert-user-manager`, 그리고
   독립 도구 `initconvert-fdstore`, `-notify`, `-journal-relay`, `-linkwatch`. 패키지, 경로, s6 서비스,
   SELinux 모듈, D-Bus 인터페이스, 커널 옵션, 변수는 `uinitconverter` 이름을 유지합니다. 설치된 시스템의
-  이전: [initconvert 명령으로 이전하기](packages/README.md#initconvert-명령으로-이전하기).
+  이전: [initconvert 명령으로 이전하기](https://github.com/shandyCho/useless-init-converter/blob/v0.3.0/packages/README.md#initconvert-명령으로-이전하기).
 - systemd와 같은 작업 부수 효과: 시작하는 유닛을 `Conflicts=`에 적은 유닛을 멈추고, 유닛을 멈추면
   `PartOf=`, `BindsTo=`, `Requires=`로 그 유닛을 가리키는 실행 중 유닛도 멈추며, 재시작하면 `PartOf=`인
   유닛도 재시작합니다. `StopWhenUnneeded=`를 따르고, 타깃의 상태는 타깃 자신의 것이며, `STOPPING=1`을

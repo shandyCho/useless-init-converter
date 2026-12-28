@@ -86,12 +86,6 @@ pub(super) fn add_grub_entry(ctx: &Ctx, s: &Settings) {
     if let Some(why) = &s.boot_only_s6_why {
         println!("  The s6 entries keep Fedora's initramfs: {why} (--boot-only-s6=auto).");
     }
-    // An old setup-fedora.sh copy in /etc would hide the packaged plugin.
-    if exists(OLD_KI_PLUGIN) {
-        println!("  removing {OLD_KI_PLUGIN} (the package's {KI_PLUGIN} is used)");
-        ctx.backup(OLD_KI_PLUGIN);
-        ctx.run(&["rm", "-f", OLD_KI_PLUGIN]);
-    }
     if Path::new(BLS_DIR).is_dir() || ctx.dry {
         // The kernel-install plugin copies the BLS entry for each kernel,
         // now and on every future kernel update.

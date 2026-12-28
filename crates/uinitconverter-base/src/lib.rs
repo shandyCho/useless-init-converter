@@ -3,7 +3,6 @@
 //! and the fd store protocol.
 
 pub mod acceptspec;
-pub mod automask;
 pub mod calendar;
 pub mod config;
 pub mod envfile;

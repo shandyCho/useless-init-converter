@@ -15,7 +15,6 @@ use uinitconverter_base::servicedir::{command_line, refs, script, tool_words};
 use uinitconverter_base::snapshot::{self, Snapshot};
 
 use super::*;
-use uinitconverter_base::automask;
 
 mod live;
 mod set;
@@ -136,7 +135,6 @@ fn commit_and_install(
     // service's old directory, which kills it.
     match running_restarts(cfg) {
         Ok(up) if !up.is_empty() => {
-            pin_live(cfg)?;
             install(&["--no-update"])?;
             changes.push(format!(
                 "not applied to the running system: the update would restart {}; \
@@ -260,24 +258,9 @@ pub fn regenerate(cfg: &Config, plan: Plan, update_live: bool) -> Result<GenResu
     let old_boot = fs::canonicalize(cfg.boot_db()).ok();
     swap_symlink(&source_abs, &store)?;
     let mut set_changes = Vec::new();
-    // systemd-user-sessions.service in the live database (0.3.0 included it;
-    // it is replaced since, rule 2): an update that removes it stops it, and
-    // its ExecStop= writes /run/nologin, which shuts out every non-root
-    // login until the next boot.
-    // Asked of the live s6-rc itself: the index files can be newer than
-    // the live database after an install for the next boot only.
-    let user_sessions_live = update_live
-        && run(Command::new(tools::path("s6-rc"))
-            .arg("-b")
-            .arg("-l")
-            .arg(&cfg.live_dir)
-            .arg("-a")
-            .arg("list"))
-        .is_ok_and(|out| out.lines().any(|l| l.trim() == USER_SESSIONS));
     let res = repo_sync(cfg)
         .and_then(|_| sync_essentials(cfg, &mut set_changes))
         .and_then(|_| sync_loggers(cfg, &mut set_changes))
-        .and_then(|_| undo_auto_mask(cfg, &plan, &mut set_changes))
         .and_then(|_| sync_stop_atoms(cfg, &mut set_changes))
         .and_then(|_| sync_holder(cfg, &mut set_changes))
         .and_then(|_| commit_and_install(cfg, update_live, &mut set_changes));
@@ -285,9 +268,6 @@ pub fn regenerate(cfg: &Config, plan: Plan, update_live: bool) -> Result<GenResu
         Ok(r) => {
             if r {
                 wait_supervised(&cfg.live_dir);
-            }
-            if r && user_sessions_live && !plan.units.contains_key(USER_SESSIONS) {
-                reopen_logins(cfg, &mut set_changes);
             }
             r
         }

@@ -221,6 +221,12 @@ sudo initconvert init --yes
 On the s6 boot, `init` restarts `initconvertd` so the new build takes over; reboot
 to finish the update. Rebuild the s6 packages only if `dist/skarnet.versions` changed.
 
+**From 0.3.0 or older**, update to
+[0.4.0](https://github.com/shandyCho/useless-init-converter/releases/tag/v0.4.0)
+first (`dnf upgrade`, `initconvert init --yes`, reboot), then to this version. The steps
+that prepare such an install are no longer in later versions: a direct update can
+lock users out until the next reboot.
+
 ### Remove
 
 Do this from the normal systemd boot:

@@ -10,7 +10,7 @@
 | 패키지 | 들어 있는 것 | 실행할 때 필요한 패키지 (`Requires`) |
 |---|---|---|
 | `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. `uinitconverterd`는 권장(`OnFailure=`/`OnSuccess=` 유닛을 데몬으로 시작) |
-| `uinitconverterd` | `initconvertd`, D-Bus 정책(`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen`(reload가 실행합니다). `uinitconverter-timers`는 권장(`systemd-run --on-calendar`). `uinitconverter-user`(0.3.0 뒤에 삭제된 s6 사용자 매니저, docs/etc 참고)를 Obsoletes |
+| `uinitconverterd` | `initconvertd`, D-Bus 정책(`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen`(reload가 실행합니다). `uinitconverter-timers`는 권장(`systemd-run --on-calendar`). |
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (타이머가 유닛을 데몬으로 시작) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (장치가 요청하는 유닛을 데몬으로 시작) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (생성된 서비스가 실행) |
@@ -162,44 +162,11 @@ initconvert-gen은 다음 `initconvert reload` 때 적용됩니다(`systemctl da
 들어 있는 사본을 쓰므로, 데몬이 다시 시작된 뒤에 바뀝니다). 부팅 때는 아무것도 다시 만들지
 않습니다.
 
-s6-rc 저장소가 없던 버전(`s6 set` 변경 이전)에서 이전할 때는 `sudo initconvert init`을 다시
-실행하세요. `/etc/uinitconverter/s6/default`를 지우고(이제 세트의 커밋이 `default` 번들을 만듭니다.
-이것이 있으면 reload가 실행을 거부합니다), 새 `/etc/s6.conf`를 쓰고, `/etc/s6/sources`를
-만들고, 새 SELinux 모듈을 불러오고, systemd의 활성화 상태에서 시작하는 세트 `current`와 함께
-저장소를 만듭니다.
-
 s6-linux-init 골격(`rc.init`, `rc.shutdown`, `rc.shutdown.final`)은
 다릅니다. 패키지는 init이 쓰는 원본을 설치할 뿐이고, 부팅에 쓰이는 것은
 `s6-linux-init-maker`가 그것으로 만든 `/etc/s6-linux-init/current`입니다.
 업그레이드로 골격이 바뀌면 `sudo initconvert init`을 다시 실행해(지난 실행의 선택을
 유지합니다) 새로 만드세요. `early`와 나머지는 그러지 않아도 다음 부팅부터 적용됩니다.
-
-### initconvert 명령으로 이전하기
-
-명령의 이름이 `uinitconverter*`에서 `initconvert*`로 바뀌었습니다. `initconvert`(`/usr/bin/initconvert`),
-`/usr/libexec/uinitconverter/`의 `initconvertd`, `initconvert-gen`, `initconvert-runner`,
-`initconvert-timers`, `initconvert-user-manager`, 그리고 독립 도구 `initconvert-fdstore`,
-`initconvert-notify`, `initconvert-journal-relay`, `initconvert-linkwatch`입니다. 나머지는 이름이 그대로입니다.
-패키지, `/etc/uinitconverter`, `/var/lib/uinitconverter`, `/run/uinitconverter`, s6 서비스
-(`uinitconverterd`, `uinitconverter-fdstore` 등), SELinux 모듈, D-Bus 인터페이스, 커널 옵션,
-`UINITCONVERTER_*` 변수. 자동 이전은 없습니다. s6-rc 데이터베이스와 s6-linux-init 트리는 프로그램을
-경로로 가리키므로, 업그레이드한 뒤 다시 만들어야 합니다. **일반 systemd 부팅**에서:
-
-```sh
-sudo dnf upgrade ~/rpmbuild-uinitconverter/rpms/*.rpm \
-    ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # 또는 릴리스의 RPM
-sudo initconvert init          # 지난 실행과 같은 선택으로: 데이터베이스를 다시 만들고
-                               # s6-linux-init 트리를 다시 빌드합니다
-```
-
-`/etc/uinitconverter/s6` 아래의 서비스를 고친 적이 있다면(`%config(noreplace)`입니다), dnf는 옛 경로를
-담은 그 사본을 두고 새 파일을 `.rpmnew`로 옆에 놓습니다. `initconvert init`을 실행하기 전에 새 경로를
-옮겨 적으세요(`sudo find /etc/uinitconverter -name '*.rpmnew'`).
-
-그다음 s6 항목으로 부팅하세요. `uinitconverter`, `uinitconverterd` 등 옛 이름을 부르는 직접 만든
-스크립트는 새 이름으로 고쳐야 합니다. 설정과 s6-rc 세트는 그대로 유지됩니다. s6로 부팅한 상태에서
-업그레이드하지 마세요. `initconvert init`을 실행하기 전까지는 (다시) 시작하는 서비스가 사라진 옛 경로를
-실행합니다.
 
 ### sdcompat에서 이전하기
 

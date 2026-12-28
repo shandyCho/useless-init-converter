@@ -92,21 +92,15 @@ impl State {
         if let Ok(Some(sock)) = owed {
             self.answer(sock, until).await;
         }
-        let mut old = false;
-        loop {
-            let sock = with_room(until, || fdstore::put_by(store, key, name, &send, max, old))
-                .await
-                .map_err(|e| {
-                    self.note(e.kind() == ErrorKind::WouldBlock);
-                    fdstore::why(e)
-                })?;
-            let Some(reply) = self.answer(sock, until).await else {
-                return Ok(());
-            };
-            match fdstore::put_answered(&reply.map_err(fdstore::why)?) {
-                None if !old => old = true,
-                r => return r.unwrap_or_else(|| Err("fd store: bad request".into())),
-            }
+        let sock = with_room(until, || fdstore::put_by(store, key, name, &send, max))
+            .await
+            .map_err(|e| {
+                self.note(e.kind() == ErrorKind::WouldBlock);
+                fdstore::why(e)
+            })?;
+        match self.answer(sock, until).await {
+            Some(reply) => fdstore::put_answer(&reply.map_err(fdstore::why)?),
+            None => Ok(()),
         }
     }
 
@@ -288,7 +282,7 @@ mod tests {
         let st = State::default();
         st.put(&sock, "a.service", "x", sends(&f), 9).await.unwrap();
         st.put(&sock, "b.service", "x", sends(&f), 9).await.unwrap();
-        drop(fdstore::put_now(&sock, "stuck", "x", f.as_fd(), 9, true).unwrap());
+        drop(fdstore::ask_limit(&sock, "stuck", f.as_fd()).unwrap());
 
         let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let t2 = ticks.clone();
