@@ -37,7 +37,7 @@ usage: initconvert-runner [--config PATH] COMMAND [--config PATH] [--mainpid N] 
                s6-ipcserverd, which runs `connection` for each client
   connection   one instance of the socket's template for the client on
                stdin/stdout (internal, run by s6-ipcserverd)
-  confine UNIT -- COMMAND [ARGS]
+  confine UNIT [-- COMMAND [ARGS]]
                exec COMMAND with UNIT's cgroup, limits, sandbox and user (for
                what s6 starts itself, as the system bus; not stdio)
   notify-helper ...

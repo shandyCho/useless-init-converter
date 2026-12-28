@@ -53,7 +53,7 @@ add() {
 # The system's own programs, not a wrapper that comes first in the caller's PATH.
 for p in bash sh cat sed grep awk cut seq readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod chown cp ln \
     tail logger mountpoint rsyslogd earlyoom udevadm s6-svscan s6-supervise s6-svstat s6-svc \
-    s6-notifyoncheck execlineb; do
+    s6-notifyoncheck s6-svdt execlineb; do
     add "$(PATH=/usr/bin:/usr/sbin:$PATH type -P "$p")"
 done
 add /usr/lib/systemd/systemd-udevd /usr/lib/systemd/systemd-coredump
@@ -358,21 +358,20 @@ wait_for '[ "$(cores)" = 1 ]' && ok "coredump: a crash's core file is kept" || b
 is "coredump: same manager after the crash" "$(s6-svstat -p /service/coredump)" "$c"
 
 echo '--- udevd fallback'
-is "udevd: one try" "$(cut -d' ' -f1 /run/uinitconverter/udevd-tries)" 1
-# A restart after a while is not a failure to start.
-read -r _ last </run/uinitconverter/udevd-tries
-echo "3 $((last - 120))" >/run/uinitconverter/udevd-tries
+# s6-supervise counts them.
+deaths() { s6-svdt /service/udevd | grep -c .; }
+is "udevd: no deaths" "$(deaths)" 0
 kill -9 "$u"
-wait_for 'udevd_changed && [ "$(cut -d" " -f1 /run/uinitconverter/udevd-tries)" = 1 ]' || bad "udevd: no restart, tries $(cat /run/uinitconverter/udevd-tries)"
+wait_for 'udevd_changed && [ "$(deaths)" = 1 ]' || bad "udevd: no restart, deaths: $(s6-svdt /service/udevd)"
 u=$(s6-svstat -p /service/udevd)
 is "udevd: restarted with its sandbox" "$(status "$u" Seccomp)" 2
 # Now a sandbox that can't be applied.
 rm /usr/lib/systemd/system/systemd-udevd.service
 kill -9 "$u"
-wait_for '[ "$(cut -d" " -f1 /run/uinitconverter/udevd-tries)" = 4 ] && udevd_changed' || bad "udevd: no fallback, tries $(cat /run/uinitconverter/udevd-tries)"
+wait_for '[ "$(deaths)" = 3 ] && udevd_changed' || bad "udevd: no fallback, deaths: $(s6-svdt /service/udevd)"
 u=$(s6-svstat -p /service/udevd)
 is "udevd: fallback runs it without seccomp" "$(status "$u" Seccomp)" 0
-is "udevd: fallback tries" "$(cut -d' ' -f1 /run/uinitconverter/udevd-tries)" 4
+is "udevd: fallback after three deaths" "$(deaths)" 3
 is "udevd: fallback OOM score" "$(cat "/proc/$u/oom_score_adj")" -1000
 wait_for 's6-svstat /service/udevd | grep -q ready' && ok "udevd: fallback ready" || bad "udevd: fallback not ready"
 

@@ -119,6 +119,15 @@ pub(super) fn ensure_system_user(name: &str) -> Result<UserInfo, String> {
     util::lookup_user(name).ok_or_else(|| format!("user {name} still missing after useradd"))
 }
 
+/// A command's arguments with the variables of `env` in them.
+fn expanded(cmd: &ExecCommand, env: &[(String, String)]) -> Vec<String> {
+    if cmd.no_env_expand {
+        return cmd.argv.clone();
+    }
+    let lookup = |k: &str| env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.clone());
+    execcmd::expand_argv(&cmd.argv, &lookup)
+}
+
 impl Runner {
     /// Apply everything systemd applies to a service process, then exec().
     /// Only returns on failure, with the exit code to use.
@@ -270,12 +279,7 @@ impl Runner {
         if let Some(log) = runner_log {
             skipped.iter().for_each(|msg| log(self.id(), msg));
         }
-        let lookup = |k: &str| env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.clone());
-        let argv = if cmd.no_env_expand {
-            cmd.argv.clone()
-        } else {
-            execcmd::expand_argv(&cmd.argv, &lookup)
-        };
+        let argv = expanded(cmd, &env);
         let Some(path) = execcmd::resolve_path(&cmd.path) else {
             return (EXIT_EXEC, format!("exec {}: command not found", cmd.path));
         };
@@ -377,16 +381,26 @@ impl Runner {
     }
 
     /// `confine`: the unit's cgroup, limits, sandbox and user on this process,
-    /// then exec() ARGV with the environment and file descriptors it was given (a
-    /// run script's readiness pipe). Only returns on failure.
+    /// then exec() ARGV, or the unit's ExecStart= without one, with the
+    /// environment and file descriptors it was given (a run script's readiness
+    /// pipe). Only returns on failure.
     pub fn cmd_confine(&mut self, argv: &[String]) -> i32 {
-        if argv.is_empty() {
-            eprintln!("initconvert-runner: confine: no command");
-            return 1;
-        }
-        let Err(e) = self.confine(argv);
+        let argv = match argv {
+            [] => self.own_command(),
+            _ => Ok(argv.to_vec()),
+        };
+        let Err(e) = argv.and_then(|argv| self.confine(&argv));
         log(self.id(), &format!("confine: {e}"));
         1
+    }
+
+    fn own_command(&self) -> Result<Vec<String>, String> {
+        let cmd = self.main_command()?;
+        let (env, _) = self.unit_env(&[], &[])?;
+        let mut argv = expanded(&cmd, &env);
+        // confine() runs argv[0]; "@" gives another one.
+        argv[0] = cmd.path;
+        Ok(argv)
     }
 
     pub(super) fn confine(&mut self, argv: &[String]) -> Result<std::convert::Infallible, String> {

@@ -3,15 +3,15 @@
 //! `run` is now `exec initconvert svc NAME`). Every path ends in an exec, so
 //! s6-supervise keeps supervising the program itself; skarnet's tools stay
 //! in the chain where they did (s6-ipcserver-socketbinder binds a socket,
-//! s6-notifyoncheck reports udevd's readiness, s6-pause idles).
+//! s6-notifyoncheck reports udevd's readiness, s6-svdt says how often it died).
 
-use std::ffi::CString;
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{exit, Command};
 
 use uinitconverter_base::config::{Config, DEFAULT_CONFIG as CONF, DEFAULT_RUN_DIR, LIBEXEC};
+use uinitconverter_base::util::recent_deaths;
 
 fn say(name: &str, msg: &str) {
     eprintln!("{name}: {msg}");
@@ -77,31 +77,27 @@ fn oom_score_adj(v: i32) {
     let _ = fs::write("/proc/self/oom_score_adj", v.to_string());
 }
 
-/// A try counter in RUN_DIR: how many starts in a row (within `window`
-/// seconds of the last, if given) the service has had in this boot.
-fn count_try(file: &str, window: Option<i64>) -> u32 {
-    let _ = fs::create_dir_all(DEFAULT_RUN_DIR);
-    let up = fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|s| s.split('.').next().and_then(|n| n.parse::<i64>().ok()))
-        .unwrap_or(0);
-    let old = fs::read_to_string(file).unwrap_or_default();
-    let mut w = old.split_whitespace();
-    let mut n: u32 = w.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    // Signed, as the shell's arithmetic was: a hand-made "N -100" counts.
-    let last: i64 = w.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    if window.is_some_and(|win| up - last > win) {
-        n = 0;
-    }
-    n += 1;
-    let _ = fs::write(
-        file,
-        match window {
-            Some(_) => format!("{n} {up}\n"),
-            None => format!("{n}\n"),
-        },
-    );
-    n
+/// s6-ipcserver-socketbinder's command line to bind SOCKET for everyone and run
+/// PROG with it as systemd's socket activation passes it: on fd 3, with
+/// LISTEN_FDS=1 and LISTEN_PID (getpid's, which PROG becomes), and /dev/null
+/// as stdin. FIRST runs once it is bound: a block of execline's, whose words
+/// begin with a blank when they are arguments, and which an empty one ends.
+fn activated<'a>(
+    options: &[&'a str],
+    socket: &'a str,
+    first: &[&'a str],
+    prog: &[&'a str],
+) -> Vec<&'a str> {
+    [
+        &["s6-ipcserver-socketbinder"],
+        options,
+        &["-a", "0666", socket, "foreground"],
+        first,
+        &["", "fdmove", "3", "0", "redirfd", "-r", "0", "/dev/null"],
+        &["export", "LISTEN_FDS", "1", "getpid", "LISTEN_PID"],
+        prog,
+    ]
+    .concat()
 }
 
 /// The system bus. BUS= in uinitconverter.conf (initconvert init --bus=)
@@ -125,13 +121,12 @@ fn dbus() -> ! {
     if bus.as_deref() == Some("broker") {
         // A launcher that keeps exiting (s6 runs this again each time) gives
         // way to dbus-daemon after three tries in this boot.
-        let n = count_try(&format!("{DEFAULT_RUN_DIR}/dbus-broker-tries"), None);
+        let died = recent_deaths(u64::MAX).unwrap_or(0);
         let why = if !has("dbus-broker-launch") {
             Some("dbus-broker is not installed".to_string())
-        } else if n > 3 {
+        } else if died >= 3 {
             Some(format!(
-                "dbus-broker-launch exited {} times in this boot",
-                n - 1
+                "dbus-broker-launch exited {died} times in this boot"
             ))
         } else {
             // dbus-broker-launch exits at once without journald's socket
@@ -157,21 +152,13 @@ fn dbus() -> ! {
                 oom_score_adj(-900);
                 runner_confine(
                     "dbus-broker.service",
-                    &[
-                        "s6-ipcserver-socketbinder",
-                        "-a",
-                        "0666",
+                    &activated(
+                        &[],
                         "/run/dbus/system_bus_socket",
-                        &format!("{LIBEXEC}/initconvert"),
-                        "svc",
-                        "listen-exec",
-                        "--ready",
-                        "--",
-                        "dbus-broker-launch",
-                        "--scope",
-                        "system",
-                        "--audit",
-                    ],
+                        // Ready.
+                        &[" fdmove", " 1", " 3", " echo"],
+                        &["dbus-broker-launch", "--scope", "system", "--audit"],
+                    ),
                 );
             }
             Some(why) => say(
@@ -232,23 +219,10 @@ fn syslog() -> ! {
             let ng = ["-F", "-f", "/etc/uinitconverter/syslog-ng.conf"];
             if Path::new("/run/systemd/system").is_dir() {
                 std::env::set_var("UINITCONVERTER_DEVLOG", "systemd-syslog()");
-                let initconvert = format!("{LIBEXEC}/initconvert");
-                let mut a = vec![
-                    "-m",
-                    "-b0",
-                    "-a",
-                    "0666",
-                    "/dev/log",
-                    &initconvert,
-                    "svc",
-                    "listen-exec",
-                    "--restorecon",
-                    "/dev/log",
-                    "--",
-                    "syslog-ng",
-                ];
-                a.extend_from_slice(&ng);
-                exec("s6-ipcserver-socketbinder", &a);
+                let relabel = [" restorecon", " /dev/log"];
+                let prog = [&["syslog-ng"], &ng[..]].concat();
+                let a = activated(&["-m", "-b0"], "/dev/log", &relabel, &prog);
+                exec(a[0], &a[1..]);
             }
             std::env::set_var("UINITCONVERTER_DEVLOG", "unix-dgram(\"/dev/log\")");
             exec("syslog-ng", &ng)
@@ -267,18 +241,18 @@ fn syslog() -> ! {
 /// systemd-udevd runs fine without systemd as PID 1. s6-notifyoncheck execs
 /// into it (so s6's stop signal reaches udevd itself) and signals readiness
 /// once the control socket exists. It runs with systemd-udevd.service's
-/// cgroup, sandbox and filters. The boot needs udevd, so three starts within
-/// a minute of each other, or uinitconverter.udev=plain on the kernel command
-/// line, run it without them. A later restart (a systemd update) starts
-/// counting again.
+/// cgroup, sandbox and filters. The boot needs udevd, so after three deaths
+/// within two minutes, or with uinitconverter.udev=plain on the kernel command
+/// line, it runs without them. A later restart (a systemd update) has the
+/// sandbox again.
 fn udevd() -> ! {
     let mut plain = cmdline()
         .split_whitespace()
         .any(|w| w == "uinitconverter.udev=plain")
         .then(|| "uinitconverter.udev=plain".to_string());
-    let n = count_try(&format!("{DEFAULT_RUN_DIR}/udevd-tries"), Some(60));
-    if n > 3 {
-        plain = Some(format!("udevd exited {} times in a row", n - 1));
+    let died = recent_deaths(120_000_000).unwrap_or(0);
+    if died >= 3 {
+        plain = Some(format!("udevd exited {died} times within two minutes"));
     }
     // OOMScoreAdjust= of systemd-udevd.service; set here for both ways of starting.
     oom_score_adj(-1000);
@@ -365,79 +339,12 @@ fn register_core_pattern(sock: &str) -> ! {
     exit(0)
 }
 
-/// Words of a shell value as `eval "set -- $VALUE"` gives them for what
-/// /etc/default files hold: blanks separate, single and double quotes group
-/// (dropped), a backslash escapes the next character outside single quotes.
-fn shell_words(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut have = false;
-    let mut chars = s.chars();
-    let mut q: Option<char> = None;
-    while let Some(c) = chars.next() {
-        match (q, c) {
-            (Some('\''), '\'') | (Some('"'), '"') => q = None,
-            (Some('"'), '\\') | (None, '\\') => {
-                if let Some(n) = chars.next() {
-                    cur.push(n);
-                    have = true;
-                }
-            }
-            (Some(_), c) => cur.push(c),
-            (None, '\'' | '"') => {
-                q = Some(c);
-                have = true;
-            }
-            (None, c) if c.is_whitespace() => {
-                if have {
-                    out.push(std::mem::take(&mut cur));
-                    have = false;
-                }
-            }
-            (None, c) => {
-                cur.push(c);
-                have = true;
-            }
-        }
-    }
-    if have {
-        out.push(cur);
-    }
-    out
-}
-
-/// earlyoom replaces systemd-oomd under s6 (same settings file as
-/// earlyoom.service), with earlyoom.service's user, capabilities, sandbox,
-/// Nice= and OOMScoreAdjust=. If they can't be applied it doesn't start, and
-/// s6 tries again.
+/// earlyoom replaces systemd-oomd under s6: earlyoom.service's own command
+/// (with /etc/default/earlyoom), user, capabilities, sandbox, Nice= and
+/// OOMScoreAdjust=. If they can't be applied it doesn't start, and s6 tries
+/// again.
 fn earlyoom() -> ! {
-    let text = fs::read_to_string("/etc/default/earlyoom").unwrap_or_default();
-    // EARLYOOM_ARGS is split with quote removal, as systemd does for
-    // $EARLYOOM_ARGS: Fedora's default has quoted regexes with spaces
-    // ('^(Web Content|Isolated Web Co)$').
-    let raw = text
-        .lines()
-        .filter_map(|l| l.trim_start().strip_prefix("EARLYOOM_ARGS="))
-        .last()
-        .unwrap_or("");
-    // The assignment's own quotes, then the words inside it.
-    let args = shell_words(&raw_inner(raw));
-    let mut cmd = vec!["/usr/bin/earlyoom"];
-    cmd.extend(args.iter().map(String::as_str));
-    runner_confine("earlyoom.service", &cmd)
-}
-
-/// The text an assignment's value holds, its outer quotes removed but the
-/// quotes inside kept (for `eval "set -- $VALUE"`): "a 'b c'" -> a 'b c'.
-fn raw_inner(v: &str) -> String {
-    let v = v.trim();
-    if v.len() >= 2
-        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
-    {
-        v[1..v.len() - 1].to_string()
-    } else {
-        v.to_string()
-    }
+    runner_confine("earlyoom.service", &[])
 }
 
 /// Ready on fd 3, then idle: an optional standalone tool that isn't there.
@@ -446,7 +353,7 @@ fn ready_and_pause(name: &str, msg: &str, ready: bool) -> ! {
     if ready {
         notify_ready();
     }
-    exec("s6-pause", &[])
+    exec("sleep", &["infinity"])
 }
 
 fn notify_ready() {
@@ -512,64 +419,8 @@ fn linkwatch() -> ! {
     exec(&bin, &[])
 }
 
-/// `svc listen-exec [--ready] [--restorecon PATH] -- PROG ARGS`, run by
-/// s6-ipcserver-socketbinder with the bound socket on fd 0: report ready on
-/// fd 3 (--ready), then hand the socket over as systemd's socket activation
-/// does (fd 3, LISTEN_FDS=1, LISTEN_PID of this process, which PROG becomes)
-/// with /dev/null as stdin.
-fn listen_exec(args: &[String]) -> ! {
-    let mut ready = false;
-    let mut relabel = None;
-    let mut i = 0;
-    while i < args.len() && args[i] != "--" {
-        match args[i].as_str() {
-            "--ready" => ready = true,
-            "--restorecon" => {
-                i += 1;
-                relabel = args.get(i).cloned();
-            }
-            a => {
-                eprintln!("initconvert svc listen-exec: unknown option {a}");
-                exit(100);
-            }
-        }
-        i += 1;
-    }
-    let cmd = &args[(i + 1).min(args.len())..];
-    let Some(prog) = cmd.first() else {
-        eprintln!("usage: initconvert svc listen-exec [--ready] [--restorecon PATH] -- PROG ARGS");
-        exit(100)
-    };
-    if let Some(p) = relabel {
-        restorecon(&p);
-    }
-    if ready {
-        notify_ready();
-    }
-    let null = CString::new("/dev/null").unwrap();
-    // SAFETY: plain fd calls on this process's own descriptors.
-    unsafe {
-        if libc::dup2(0, 3) < 0 {
-            eprintln!(
-                "initconvert svc listen-exec: dup2: {}",
-                std::io::Error::last_os_error()
-            );
-            exit(111);
-        }
-        let n = libc::open(null.as_ptr(), libc::O_RDONLY);
-        if n >= 0 && n != 0 {
-            libc::dup2(n, 0);
-            libc::close(n);
-        }
-    }
-    std::env::set_var("LISTEN_FDS", "1");
-    std::env::set_var("LISTEN_PID", std::process::id().to_string());
-    let rest: Vec<&str> = cmd[1..].iter().map(String::as_str).collect();
-    exec(prog, &rest)
-}
-
 const USAGE: &str =
-    "usage: initconvert svc dbus|syslog|udevd|coredump|earlyoom|journal-relay|fdstore|linkwatch|listen-exec";
+    "usage: initconvert svc dbus|syslog|udevd|coredump|earlyoom|journal-relay|fdstore|linkwatch";
 
 pub fn main(args: &[String]) -> ! {
     match args.first().map(String::as_str).unwrap_or("") {
@@ -581,7 +432,6 @@ pub fn main(args: &[String]) -> ! {
         "journal-relay" => journal_relay(),
         "fdstore" => fdstore(),
         "linkwatch" => linkwatch(),
-        "listen-exec" => listen_exec(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             exit(100)
@@ -605,26 +455,37 @@ mod tests {
         );
     }
 
+    /// The execline words do what socket activation needs: the socket on fd 3,
+    /// /dev/null on 0, FIRST run before with the old fd 3 still there.
     #[test]
-    fn earlyoom_args_as_the_shell_splits_them() {
-        // Fedora's /etc/default/earlyoom.
-        let line = r#"EARLYOOM_ARGS="-r 0 -m 4 -M 409600 --prefer '^(Web Content|Isolated Web Co)$' --avoid '^(dnf|rpm-ostree)$'""#;
-        let raw = line.strip_prefix("EARLYOOM_ARGS=").unwrap();
-        assert_eq!(
-            shell_words(&raw_inner(raw)),
-            [
-                "-r",
-                "0",
-                "-m",
-                "4",
-                "-M",
-                "409600",
-                "--prefer",
-                "^(Web Content|Isolated Web Co)$",
-                "--avoid",
-                "^(dnf|rpm-ostree)$"
-            ]
+    fn a_socket_is_passed_as_systemd_does() {
+        if !has("s6-ipcserver-socketbinder") || !has("getpid") {
+            eprintln!("skipped: no s6 or execline");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("uinitconverter-act-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let sock = d.join("s").to_string_lossy().into_owned();
+        let show = r#"[ "$LISTEN_PID" = $$ ] && echo "$LISTEN_FDS"; readlink /proc/$$/fd/0 /proc/$$/fd/3; cat ready"#;
+        let a = activated(
+            &[],
+            &sock,
+            &[" fdmove", " 1", " 3", " echo", " bound"],
+            &["sh", "-c", show],
         );
-        assert_eq!(shell_words(r#"a\ b "c\"d" ''"#), ["a b", "c\"d", ""]);
+        // fd 3 is a file here, a pipe under s6-supervise.
+        let out = Command::new("sh")
+            .args(["-c", r#"exec 3>ready; exec "$@""#, "sh"])
+            .args(a)
+            .current_dir(&d)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let l: Vec<&str> = text.lines().collect();
+        assert_eq!(l.len(), 4, "{out:?}");
+        assert_eq!((l[0], l[1], l[3]), ("1", "/dev/null", "bound"));
+        assert!(l[2].starts_with("socket:"), "{text}");
+        let _ = fs::remove_dir_all(&d);
     }
 }

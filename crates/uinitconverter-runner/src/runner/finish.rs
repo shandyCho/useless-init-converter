@@ -128,7 +128,7 @@ impl Runner {
             // reset-failed` clears the tally (s6-svdt-clear).
             let limited = interval > 0 && burst > 0;
             let deaths = if limited {
-                crate::supervisor::recent_deaths(interval).unwrap_or(0)
+                uinitconverter_base::util::recent_deaths(interval).unwrap_or(0)
             } else {
                 0
             };

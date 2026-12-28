@@ -328,7 +328,8 @@ PYT
 # Not started: for `initconvert-runner confine` (as the system bus's unit).
 cat > "$U/confined.service" <<EOF
 [Service]
-ExecStart=/bin/true
+Environment="WORDS=one '^(two words|x)\$' three"
+ExecStart=/usr/bin/printf "[%%s]" \$WORDS
 LimitNOFILE=512:512
 RestrictRealtime=yes
 ProtectSystem=full

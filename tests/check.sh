@@ -249,8 +249,8 @@ expect_eq "confine: runs the command with the unit's limits and filters, keeps i
 expect_eq "confine: keeps its file descriptors" "$(cat "$R/confine.fd" 2>/dev/null)" "fd"
 "$RN" --config "$CF" confine no-such.service -- true 2>/dev/null
 expect_eq "confine: fails for a unit that doesn't load" "$?" "1"
-"$RN" --config "$CF" confine confined.service -- 2>/dev/null
-expect_eq "confine: fails without a command" "$?" "1"
+expect_eq "confine: without a command, the unit's own, a variable split as systemd does" \
+    "$("$RN" --config "$CF" confine confined.service)" '[one][^(two words|x)$][three]'
 if unshare -Urm true 2>/dev/null; then
     # shellcheck disable=SC2016  # expanded by the inner shell
     unshare -Urm "$RN" --config "$CF" confine confined.service -- sh -c '

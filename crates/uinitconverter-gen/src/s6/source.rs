@@ -141,8 +141,7 @@ fn write_holder(plan: &Plan, ld: &Loader, hdir: &Path, idx: &Index) -> std::io::
     let units = hdir.join(snapshot::HOLDER_UNITS);
     fs::create_dir_all(&units)?;
     write_file(&hdir.join("type"), "longrun\n", false)?;
-    let pause = tools::path("s6-pause");
-    write_file(&hdir.join("run"), &script(&[&pause]), true)?;
+    write_file(&hdir.join("run"), &script(&["sleep", "infinity"]), true)?;
     write_file(&hdir.join(snapshot::HOLDER_INDEX), &idx.render(), false)?;
     for (id, u) in &plan.loaded {
         let own = plan.units.get(id).is_some_and(|p| p.kind == Kind::Longrun);

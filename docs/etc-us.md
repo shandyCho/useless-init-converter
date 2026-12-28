@@ -641,9 +641,9 @@ install, add `uinitconverter.db=previous` to the kernel command line. Nothing is
 regenerated at boot. `uinitconverter.bus=daemon` (or `=broker`) picks the system
 bus for one boot, over `BUS=`. udevd runs with the sandbox of
 `systemd-udevd.service`; `uinitconverter.udev=plain` runs it without for one
-boot, and it also falls back by itself after three failed starts in a row.
-rsyslog and earlyoom run with their units' sandboxes too, with no fallback: if
-one can't be applied, the service stays down and s6 keeps trying.
+boot, and it also falls back by itself when udevd has exited three times within
+two minutes. rsyslog and earlyoom run with their units' sandboxes too, with no
+fallback: if one can't be applied, the service stays down and s6 keeps trying.
 
 With `JOURNAL=no`, services' output is in `/var/log/uinitconverter`, readable by
 root and the `wheel` group only (0750), like the journal.

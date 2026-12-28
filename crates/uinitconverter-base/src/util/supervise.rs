@@ -144,6 +144,45 @@ pub fn s6_control(fifo: &Path, cmd: &[u8]) -> CtlWrite {
     }
 }
 
+/// How many times the service died in the `interval_usec` before its latest
+/// death, that one included: s6-supervise's death tally of the current
+/// directory, as `s6-svdt` prints it (finish runs in the service dir, after
+/// s6-supervise has recorded the death; so does run). None when there is no
+/// tally.
+pub fn recent_deaths(interval_usec: u64) -> Option<usize> {
+    let out = std::process::Command::new(crate::tools::path("s6-svdt"))
+        .arg(".")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| count_recent(&String::from_utf8_lossy(&out.stdout), interval_usec))
+}
+
+/// s6-svdt's lines are `TAI64N signal NAME` or `TAI64N exitcode N`. The
+/// stamps are compared with each other, so no clock is converted.
+fn count_recent(tally: &str, interval_usec: u64) -> usize {
+    let stamps: Vec<u64> = tally
+        .lines()
+        .filter_map(|l| tai64n_usec(l.split_whitespace().next()?))
+        .collect();
+    let Some(&last) = stamps.iter().max() else {
+        return 0;
+    };
+    stamps.iter().filter(|&&t| last - t < interval_usec).count()
+}
+
+/// A TAI64N label (`@`, 16 hex digits of seconds, 8 of nanoseconds) in µs.
+fn tai64n_usec(label: &str) -> Option<u64> {
+    let hex = label.strip_prefix('@')?;
+    if hex.len() != 24 || !hex.is_ascii() {
+        return None;
+    }
+    let secs = u64::from_str_radix(&hex[..16], 16).ok()? & ((1 << 62) - 1);
+    let nanos = u64::from_str_radix(&hex[16..], 16).ok()?;
+    secs.checked_mul(1_000_000)?.checked_add(nanos / 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +292,21 @@ mod tests {
         unsafe { libc::waitpid(pid, &mut st, 0) };
         assert_eq!(libc::WEXITSTATUS(st), 0);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deaths_in_the_interval_before_the_last_one() {
+        // 0 s, 3 s, 9.5 s and 12 s after 4000000069136c00.
+        let tally = "@4000000069136c0000000000 exitcode 1\n\
+                     @4000000069136c0300000000 signal SIGSEGV\n\
+                     @4000000069136c091dcd6500 exitcode 0\n\
+                     @4000000069136c0c00000000 exitcode 1\n";
+        assert_eq!(count_recent(tally, 10_000_000), 3);
+        assert_eq!(count_recent(tally, 1_000_000), 1);
+        assert_eq!(count_recent(tally, 13_000_000), 4);
+        assert_eq!(count_recent("", 10_000_000), 0);
+        assert_eq!(count_recent("garbage line\n", 10_000_000), 0);
+        assert_eq!(tai64n_usec("@400000000000000100000000"), Some(1_000_000));
+        assert_eq!(tai64n_usec("4000000000000001"), None);
     }
 }
