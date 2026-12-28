@@ -14634,3 +14634,48 @@ No code change. main was pushed up to ef452bb before this entry.
 2. The low findings: the local report.
 3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 298: the low findings of part 294's review
+
+The owner asked for the 91 low findings too. 78 are fixed here, 9 already were (by parts 294 and 295's fixes), 4 stay as they are. Not pushed. What each finding is stays in the local report until after the next release, as with part 294; the messages below say what changed.
+
+**Commits**, on top of 45a84d7
+- Runner and sandbox: cfc0137 `PrivateTmp=disconnected`, what `DynamicUser=` implies, and four gaps; 8406e33 seccomp's int arguments; 7fa5100 no start outside the unit's cgroup; ff0f939 only the process that is meant is signalled and trusted.
+- gen: f884fd9 confinement that doesn't reach the service is reported.
+- Daemon: a0ca5c3 jobs that wait for each other; 6c85248 rights are checked for the unit a call acts on; 120e3f7 limits for each user.
+- 7fbe604 conditions; 60f5345 snapshots for root only; 4f918d2 names in `[Install]`; 9d5f39e `initconvert log`, syslog-ng, rsyslog.
+- Standalone: fd098ed journal-relay; aa4ebc8 fdstore (and the core's own store); 6fdd14d linkwatch.
+- Tests, packages, docs: 6715b38, e225ae2, 1af7000, bbc44e3, and d982475.
+
+**Decisions**
+- A job knows the units it has taken on (`held.rs`, task-local), and the daemon knows who waits for whom. A job that would close a circle goes on without the lock instead of failing: units that need each other start, as with systemd.
+- `SetUnitProperties` refuses only what confines or limits a unit. The weights are still accepted and ignored: uresourced sets them and expects success.
+- An implicit reload (a start of a unit newer than the database) needs the right to reload. dbus-broker's launcher never gets it for its callers, any user can make it start a service.
+- 256 calls in progress for each user but root and the daemon's own; no limit on their rate.
+- `Conditions`/`Asserts` show the last start's results, as systemd does; a unit that was never started shows 0.
+- The relay counts by user, not by process: 5000 messages in 30 s, 1024 of the 4096 streams, 3584 for all but root.
+- **Left as recorded before:** the per-file methods, `ListUnitsByNames` and property reads without the unit's SELinux check (as systemd 262, where the checks were ported); `/run` writable under `ProtectSystem=strict` (measured on a systemd 262 boot); `STOPPING=1` stops what requires the service (part 139), but no longer holds up the watcher.
+
+**Bugs of this part, found by its tests**
+- `%check` first got its temporary directory in the build tree. The path was too long for the tests' sockets, and three standalone RPMs didn't build. `--test` skips `%check`, so the core's builds hid it. Now `mktemp -d`; run a build with `%check` after changing it.
+- The runner's test of the notify socket's path had a directory name so long that `mktemp -d`'s path reached the limit where the socket becomes an abstract one. Shorter name.
+- The relay kept an empty entry for each user it refused.
+- Checks that counted processes by command line saw those of the other sandboxes running at the same time (`own_procs` now).
+- "a firewall that hangs" failed once (`SANDBOX_FDSTORE=no`): the change is refused when something reads s6-rc's state at that moment. Reproduced by holding that lock; most likely initconvertd, which doesn't run yet at that point of the boot. The check tries again.
+
+**Tests:** unit 270/0; standalone fdstore 12, journal-relay 13, notify 10, linkwatch 10; sandbox 660/0, `SANDBOX_JOURNAL=no` 674/0, `SANDBOX_FDSTORE=no` 658/0, `SANDBOX_BUS=broker` 661/0; tests/confine-vm.sh as real root 155/0; memtest-check.sh 92/0, hardencompare-check.sh 49/0. dist/syslog-ng.conf in a Fedora 45 container (syslog-ng 4.12.0): a message with escape codes and a newline arrives as one line with `?`. RPMs with `%check`: all ten build (0.5.2-1.20261228124538.gbbc44e3.dirty: that commit with d982475's changes).
+VM (bbc44e3's core RPMs, SELinux enforcing, two VMs at a time), 0 failed: `default`, `rollback`, `upgrade` from 0.5.1, `old-config`, `update`, vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. `stuck`: 128/1, then twice 129/0. The one failure: `stopping user-runtime-dir@1000.service took 2.1 s`, in the reboot during the boot's own change. That time includes `user@1000`'s stop (part 168), and the line was seen with older builds too (parts 167 and 286); RPMs were being built beside that run. The cause wasn't established.
+Not run: this build on the real machine, `BUS=broker` and `SYSLOG=syslog-ng` in the VM.
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 295's build; the changes of parts 296 and 298 are on main, not on that machine, and nothing since part 297's push is on GitHub.
+
+### Next steps
+
+1. Owner: push main.
+2. Parts 296 and 298 in the next build for the real machine, then the next release (core, fdstore, journal-relay and linkwatch; the standalone versions need a bump). After the update, a reboot.
+3. After that release: the details of parts 294, 295 and 298 in the changelog pair.
+4. If `stopping user-runtime-dir@1000.service took` comes again, also without a build running: find what in `user@1000`'s stop takes the time.
+5. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
