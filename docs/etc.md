@@ -106,7 +106,7 @@ s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
 
 | 항목 | systemd와 비교한 s6의 결과 |
 |---|---|
-| 메모리 | 거의 같습니다. 중앙값(total - available) 1154 대 1176 MiB(-23 MiB, 스냅숏 s6 21개와 systemd 6개)로, 부팅마다 생기는 20-25 MiB의 차이와 비슷합니다. |
+| 메모리 | 거의 같습니다. VM에서 잰 중앙값(total - available)이 1222 대 1226 MiB입니다(각각 6번 부팅). s6 부팅은 자체 프로세스 때문에 약 80 MiB를 더 쓰고, systemd 부팅은 initramfs 약 94 MiB가 메모리에 남습니다. [메모리 벤치마크](#메모리-벤치마크)를 참고하세요. |
 | 부팅 속도 | 더 빠를 수도 있지만 통제된 시험으로 확인하지는 않았습니다. 커널 시작부터 로그인 화면의 세션이 열릴 때까지 로그상 중앙값은 약 19초 대 28초입니다(s6 23번과 systemd 11번 부팅, 펌웨어와 부트 로더 제외). 이 부팅들은 날짜, 빌드, initramfs가 서로 다르고, 세션은 로그인 화면이 나타나기 전에 열립니다. |
 | 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스 약 37개가 root로 실행되고, 최근 28개 서비스의 강화 설정 비교에서 s6가 더 약한 설정은 없습니다(다른 설정은 98개). bolt의 seccomp 필터 수(9 대 11)는 계속 표시되는데, systemd는 ABI마다 필터를 하나씩 올리고 여기서는 필터 하나가 세 ABI를 모두 다루기 때문입니다. |
 | systemd 줄이기 | 일부만 줄어듭니다. udevd, logind, `systemd --user`는 계속 실행되고(GNOME에 logind와 사용자 매니저가 필요합니다), `systemd` 패키지도 설치된 채로 남습니다. uinitconverter는 `systemd --user`를 대체하지 않습니다([범위](#범위) 참고). |
@@ -125,6 +125,45 @@ s6를 PID 1로 두고 s6의 도구로 관리하면서 Fedora와 GNOME을 쓸 수
   `/var/log/uinitconverter`의 서비스 로그는 root와 `wheel` 그룹이 읽을 수 있습니다.
 - **유지 보수 부담:** Rust 코드가 약 29,000줄이고 그중 상당 부분이 root로 실행되며, skarnet
   패키지는 직접 빌드해야 합니다.
+
+### 메모리 벤치마크
+
+릴리스 0.5.3과 순정 Fedora Workstation 45(systemd 262, 커널 7.2.11)를 2026-12-28에
+메모리 3 GiB, CPU 4개의 VM에서 비교했습니다. 아무것도 열지 않은 GNOME 데스크톱을 부팅
+420초 뒤에 쟀고, 같은 기본 이미지에서 셋을 동시에 각각 6번 부팅했습니다. 단위는 MiB이고,
+중앙값 뒤의 괄호는 최솟값과 최댓값입니다.
+
+| | systemd | s6 기본 설정 | s6, Fedora의 데몬 |
+|---|---|---|---|
+| **사용 중인 메모리**(total - available) | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) |
+| 캐시를 모두 뺀 사용량(total - free - cache) | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) |
+| 해제되지 않고 남은 initramfs | 95 | 2 | 2 |
+| init과 감독(PSS) | 12 | 69 | 54 |
+| 로그(PSS) | 13 | 11 | 15 |
+| 커널: 회수할 수 없는 slab, 스택, 페이지 테이블 | 119 | 162 | 143 |
+| 프로세스 수 | 114 | 483 | 314 |
+
+"Fedora의 데몬"은 `--journal=yes --resolved=yes --bus=broker`입니다.
+
+- **uinitconverter가 systemd보다 가볍지는 않습니다.** 서비스와 로거마다 하나씩 있는
+  `s6-supervise`, 서비스마다 있는 러너, `initconvertd`가 systemd의 PID 1보다 57 MiB를 더
+  쓰고(기본 설정), 늘어난 프로세스 때문에 커널도 43 MiB를 더 씁니다. 캐시를 빼면 s6 부팅이
+  78 MiB를 더 씁니다.
+- **전체가 같은 것은 initramfs 때문입니다.** systemd 부팅에서는 약 94 MiB가 해제할 수 없는
+  상태로 메모리에 남습니다. Fedora의 initramfs를 풀었을 때의 크기(94.7 MiB)와 같고, 캐시를
+  비워도 줄지 않습니다. 왜 남는지는 조사하지 않았습니다. uinitconverter 자체의
+  initramfs(38 MiB)는 해제됩니다. Fedora의 initramfs를 쓰는 s6 부팅(`--boot-only-s6=no`)은
+  재지 않았고, systemd 쪽 initramfs가 작으면 이 차이도 줄어듭니다.
+- **Fedora의 데몬을 쓰면 기본 설정보다 적게 씁니다**(여기서는 33 MiB). journald를 쓰면
+  서비스마다 `s6-log`와 그것을 감독하는 `s6-supervise`가 필요 없기 때문입니다.
+- **s6 부팅은 실행하는 것이 조금 적습니다.** systemd-oomd, -homed, -machined, -userdbd와
+  여기서는 gssproxy가 실행되지 않으며, 모두 합해 약 9 MiB입니다.
+- 앞의 두 구성의 차이는 같은 구성을 두 번 부팅했을 때의 차이(최대 32 MiB)보다 작습니다.
+  절대 수치는 이 VM의 것이라 실제 하드웨어와 사용하는 앱에 따라 다릅니다. 이전에 개발
+  머신에서 잰 값(2026년 11월, 옛 빌드, 로그인 화면)은 s6 1154, systemd 1176이었습니다.
+
+다시 실행하려면 `tests/vm-memory-bench.sh`를 쓰세요. [TESTING.md](../TESTING.md)에
+설명이 있습니다.
 
 ## 구성 요소
 
@@ -754,7 +793,7 @@ packages/                  본체 도구의 RPM spec(도구마다 하나), 빌�
 dist/rpm/                  dist/skarnet.versions에 있는 skarnet 패키지의 spec과 빌드 스크립트
 tests/                     비특권 샌드박스, 시나리오 검사, systemctl 래퍼,
                            root/QEMU 검사(bpf-root, linkwatch-check, initramfs, confine-vm),
-                           진단 수집, 메모리와 강화 설정 비교,
+                           진단 수집, 메모리와 강화 설정 비교, 메모리 벤치마크(VM),
                            update-syscall-groups
 ```
 

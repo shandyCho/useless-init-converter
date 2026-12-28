@@ -504,7 +504,7 @@ that user's account (or `memtest.sh --owner USER`). Then, on either boot:
 tests/memcompare.sh compare ~/uinitconverter-mem/mem-systemd-*.tsv ~/uinitconverter-mem/mem-s6-*.tsv
 ```
 
-It prints the system totals (as `free`), memory per group (init and
+It prints the system totals, memory per group (init and
 supervision, logging, user manager, everything else) and the commands whose
 memory differs most. With root it compares PSS (shared pages split between
 the processes that use them); without root it falls back to private
@@ -538,6 +538,21 @@ snapshot by hand; `sudo tests/memtest.sh uninstall` removes the service
 snapshots; its log is `/var/lib/uinitconverter-memtest/log`. It runs copies of
 the scripts: run `install` again after updating them.
 `tests/memtest-check.sh` checks the script itself, unprivileged.
+
+**Or run the benchmark in the VM.** It needs no reboot of your machine: three
+VMs at a time (3 GiB each, `VM_MEM=`) boot the stock systemd, the s6 boot and the
+s6 boot with Fedora's journal, resolver and bus, and are measured at the idle GNOME
+desktop, 420 s after boot:
+
+```sh
+tests/vm-memory-bench.sh ~/uinitconverter-vm prepare   # the three disk images, ~4 min
+tests/vm-memory-bench.sh ~/uinitconverter-vm run 6     # 6 rounds, ~45 min; prints the report
+tests/vm-memory-bench.sh ~/uinitconverter-vm report    # the report again
+```
+
+It uses the VM of `tests/gnome-vm.sh` and the same RPM directories as
+`tests/vm-s6-boot.sh`. The images and results are in `DIR/bench`. The last
+results are in ["Memory benchmark"](docs/etc-us.md#memory-benchmark).
 
 **Optional: compare service hardening.** Whether the sandboxing of the
 systemd units (`NoNewPrivileges=`, `ProtectSystem=`,

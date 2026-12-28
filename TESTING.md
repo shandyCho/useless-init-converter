@@ -453,7 +453,7 @@ sudo tests/memcompare.sh snap        # 부팅 후 5분이 될 때까지 기다�
 tests/memcompare.sh compare ~/uinitconverter-mem/mem-systemd-*.tsv ~/uinitconverter-mem/mem-s6-*.tsv
 ```
 
-시스템 전체 수치(`free`와 같은 방식), 그룹별 메모리(init과 감독, 로그, 사용자
+시스템 전체 수치, 그룹별 메모리(init과 감독, 로그, 사용자
 매니저, 나머지), 메모리 차이가 가장 큰 명령들을 보여 줍니다. root로 실행하면
 PSS(공유 페이지를 쓰는 프로세스들에 나눠 계산한 값)를 비교하고, root가 아니면
 개인 익명 메모리로 비교합니다.
@@ -485,6 +485,20 @@ uninstall`은 서비스를 제거합니다(스냅샷은 남습니다). 서비스
 스냅샷에서 빠지며, 로그는 `/var/lib/uinitconverter-memtest/log`입니다. 서비스는 설치할 때
 복사한 스크립트를 실행하므로, 스크립트를 업데이트한 뒤에는 `install`을 다시 실행하세요.
 `tests/memtest-check.sh`는 스크립트 자체를 root 없이 검사합니다.
+
+**또는 VM에서 벤치마크를 실행하세요.** 이 컴퓨터를 재부팅할 필요가 없습니다. VM 세 대를
+동시에(각각 3 GiB, `VM_MEM=`) 순정 systemd, s6, 그리고 Fedora의 저널·DNS 리졸버·버스를 쓰는
+s6로 부팅하고, 아무것도 열지 않은 GNOME 데스크톱을 부팅 420초 뒤에 잽니다.
+
+```sh
+tests/vm-memory-bench.sh ~/uinitconverter-vm prepare   # 디스크 이미지 세 개, 약 4분
+tests/vm-memory-bench.sh ~/uinitconverter-vm run 6     # 6회, 약 45분. 끝나면 보고서 출력
+tests/vm-memory-bench.sh ~/uinitconverter-vm report    # 보고서를 다시
+```
+
+`tests/gnome-vm.sh`의 VM과 `tests/vm-s6-boot.sh`와 같은 RPM 디렉터리를 씁니다. 이미지와
+결과는 `DIR/bench`에 있습니다. 최근 결과는 ["메모리 벤치마크"](docs/etc.md#메모리-벤치마크)에
+있습니다.
 
 **선택: 서비스 강화 설정 비교.** systemd 유닛의 샌드박스 설정
 (`NoNewPrivileges=`, `ProtectSystem=`, `CapabilityBoundingSet=`,

@@ -116,7 +116,7 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
 
 | Area | Result on s6 compared with systemd |
 |---|---|
-| Memory | About the same: the median (total - available) is 1154 vs 1176 MiB (-23 MiB; 21 s6 and 6 systemd snapshots), about the normal 20-25 MiB variation between boots. |
+| Memory | About the same: the median (total - available) is 1222 vs 1226 MiB in a VM (6 boots each). The s6 boot's own processes need about 80 MiB more; the systemd boot keeps about 94 MiB of its initramfs. See [Memory benchmark](#memory-benchmark). |
 | Boot speed | Perhaps faster, but not shown by a controlled test: from kernel start to the login screen's session opening, the median in the logs is about 19 vs 28 s (23 s6 and 11 systemd boots, excluding firmware and boot loader). Those boots ran on different days, with different builds and initramfs images, and the session opens before the login screen appears. |
 | Security | Not better overall. PID 1 is smaller, but `initconvertd` and about 37 helper processes run as root, and the latest hardening comparison of 28 services shows no setting weaker on s6 (98 differ). It still flags bolt's seccomp filter count (9 vs 11): one filter here covers the three ABIs where systemd loads one per ABI. |
 | Less systemd | Only partly. udevd, logind and `systemd --user` still run (GNOME needs logind and a user manager), and the `systemd` package stays installed. uinitconverter doesn't replace `systemd --user` (see [Scope](#scope)). |
@@ -139,6 +139,48 @@ Workstation machine. The systemd numbers are from boots up to 2026-10-31.
   are readable by root and the `wheel` group.
 - **More to maintain:** about 29,000 lines of Rust, much of it running as
   root, plus the skarnet packages you have to build yourself.
+
+### Memory benchmark
+
+Release 0.5.3 against the stock Fedora Workstation 45 (systemd 262, kernel
+7.2.11) in a VM with 3 GiB and 4 CPUs, on 2026-12-28: the idle GNOME desktop, 420 s
+after boot, 6 boots of each, all three at the same time, from the same base
+image. Medians in MiB, with the lowest and highest in parentheses:
+
+| | systemd | s6, the defaults | s6, Fedora's daemons |
+|---|---|---|---|
+| **Memory in use** (total - available) | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) |
+| In use without any cache (total - free - cache) | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) |
+| Left of the initramfs, never freed | 95 | 2 | 2 |
+| Init and supervision (PSS) | 12 | 69 | 54 |
+| Logging (PSS) | 13 | 11 | 15 |
+| Kernel: unreclaimable slab, stacks, page tables | 119 | 162 | 143 |
+| Processes | 114 | 483 | 314 |
+
+"Fedora's daemons" is `--journal=yes --resolved=yes --bus=broker`.
+
+- **uinitconverter is not lighter than systemd.** One `s6-supervise` per service
+  and per logger, a runner per service and `initconvertd` take 57 MiB more than
+  PID 1 of systemd (the defaults), and that many more processes cost the kernel
+  another 43 MiB. Without the cache, the s6 boot uses 78 MiB more.
+- **The total is the same because of the initramfs.** On the systemd boot about 94 MiB
+  stay in memory that nothing can free, as much as Fedora's initramfs
+  takes unpacked (94.7 MiB), and dropping the caches doesn't help. Why it stays
+  wasn't looked into. uinitconverter's own initramfs (38 MiB) is freed.
+  An s6 boot with Fedora's initramfs (`--boot-only-s6=no`) wasn't measured,
+  and a smaller systemd initramfs would shrink this difference.
+- **Fedora's daemons need less than the defaults** (33 MiB here): with journald there
+  is no `s6-log` with its own `s6-supervise` for each service.
+- **The s6 boot runs a little less:** no systemd-oomd, -homed, -machined and
+  -userdbd, and no gssproxy here, about 9 MiB together.
+- The first two differ by less than two boots of the same kind do (up to
+  32 MiB). The absolute numbers are this VM's: on real
+  hardware, with your apps, they differ. An earlier measurement on the
+  development machine (November 2026, older builds, at the login screen)
+  gave 1154 for s6 and 1176 for systemd.
+
+To run it again: `tests/vm-memory-bench.sh`, see
+[TESTING-us.md](../TESTING-us.md).
 
 ## Components
 
@@ -863,7 +905,7 @@ packages/                  RPM specs for the core tools (one per tool), their bu
 dist/rpm/                  specs and build script for the skarnet packages in dist/skarnet.versions
 tests/                     unprivileged sandbox, scenario checks, systemctl wrapper,
                            root/QEMU checks (bpf-root, linkwatch-check, initramfs, confine-vm),
-                           diagnostics, memory and hardening comparison,
+                           diagnostics, memory and hardening comparison, memory benchmark (VM),
                            update-syscall-groups
 ```
 
