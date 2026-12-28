@@ -19,3 +19,6 @@ tokio.workspace = true
 futures-util.workspace = true
 libc.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true

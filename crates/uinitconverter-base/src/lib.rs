@@ -6,6 +6,8 @@ pub mod acceptspec;
 pub mod calendar;
 pub mod config;
 pub mod envfile;
+#[cfg(test)]
+mod fake_store;
 pub mod fdstore;
 pub mod genout;
 pub mod index;

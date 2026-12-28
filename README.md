@@ -32,16 +32,17 @@ D-Bus 클라이언트가 계속 동작하므로 dnf, SELinux enforcing, GNOME도
 | 본체 | `uinitconverter`, `uinitconverterd`, `uinitconverter-gen`, `uinitconverter-runner`, `uinitconverter-timers`, `uinitconverter-devices` | 필수 | 릴리스 또는 소스(3단계) |
 | 독립 도구 | 아래 네 가지 | 선택 | 릴리스 또는 소스(3단계) |
 
-독립 도구는 별도 프로젝트입니다. 각각 따로 빌드, 설치, 실행할 수 있고 본체는 이들 없이도
-동작하지만, 마지막 열의 내용을 감수해야 합니다.
+독립 도구는 별도 프로젝트입니다. 각각 따로 빌드, 설치, 실행할 수 있습니다. `initconvert init`에는
+`uinitconverter-fdstore`나 [같은 규약](docs/fdstore-protocol.md)을 지키는 다른 서버가 꼭 필요하고, 나머지는 없어도
+동작하지만 마지막 열의 내용을 감수해야 합니다.
 
 | 도구 | 하는 일 | 없을 때 |
 |---|---|---|
-| [`uinitconverter-linkwatch`](standalone/uinitconverter-linkwatch/README.md) | s6 경쟁 상태로 멈춘 daemon-reload나 그 직후의 시작을 풀어 줍니다 | 멈춘 `s6-rc-update`를 죽일 때까지 그 reload와 이후의 모든 s6-rc 명령이 멈춥니다. 멈춘 시작은 유닛의 시작 타임아웃까지 s6-rc의 잠금을 잡고 있습니다 |
-| [`uinitconverter-fdstore`](standalone/uinitconverter-fdstore/README.md) | 서비스가 저장한 파일 디스크립터와 수신 소켓을 보관합니다 | `initconvertd`가 재시작할 때 사라지고, 요청 시 시작하는 서비스가 부팅 때 시작됩니다 |
+| [`uinitconverter-linkwatch`](standalone/uinitconverter-linkwatch/README.md) | s6 경쟁 상태로 멈춘 daemon-reload나 그 직후의 시작을 풀어 줍니다 | 멈춘 `s6-rc-update`를 죽일 때까지 그 reload와 이후의 모든 s6-rc 명령이 멈춥니다(`initconvert init`이 경고합니다). 멈춘 시작은 유닛의 시작 타임아웃까지 s6-rc의 잠금을 잡고 있습니다 |
+| [`uinitconverter-fdstore`](standalone/uinitconverter-fdstore/README.md) | 서비스가 저장한 파일 디스크립터와 수신 소켓을 보관합니다 | `initconvert init`이 설치 방법을 알려 주고 끝납니다 |
 | [`uinitconverter-journal-relay`](standalone/uinitconverter-journal-relay/README.md) | journald가 없을 때(기본값) journald의 클라이언트 소켓을 대신합니다 | `--journal=yes`(journald)만 쓸 수 있습니다 |
 
-네 가지를 모두 설치하는 것이 가장 간단하며, 3단계도 그렇게 합니다.
+세 가지를 모두 설치하는 것이 가장 간단하며, 3단계도 그렇게 합니다.
 
 ## 필요한 것
 
@@ -118,7 +119,7 @@ sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 ### 3. uinitconverter와 독립 도구 설치
 
 하나를 고르세요. 어느 쪽이든 본체와 독립 도구 세 가지를 모두 설치합니다. 빼고 싶은 독립
-도구가 있으면 `dnf install` 줄을 실행하기 전에 그 `.rpm` 파일을 지우세요.
+도구가 있으면(`uinitconverter-fdstore`는 다른 서버가 있을 때만) `dnf install` 줄을 실행하기 전에 그 `.rpm` 파일을 지우세요.
 
 **방법 A: 릴리스에서 설치 (Fedora 45, x86_64)**
 

@@ -74,7 +74,7 @@ fn main() {
     raise_fd_limit();
     let user = user::target(name.as_deref(), USER).unwrap_or_else(|e| die(&e));
     let st = store::Store::run_as(user);
-    if let Err(e) = st.serve(&socket, |key| store::key_limit(key).unwrap_or(0)) {
+    if let Err(e) = st.serve(&socket) {
         die(&e);
     }
     if let Some(fd) = ready_fd {
@@ -136,7 +136,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        Store::default().serve(&sock, |_| 0).unwrap();
+        Store::default().serve(&sock).unwrap();
         let mode = std::fs::metadata(&sock).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let silent = connect(&sock);
@@ -204,7 +204,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        Store::default().serve(&sock, |_| 0).unwrap();
+        Store::default().serve(&sock).unwrap();
         let (a, a_peer) = lingering();
         let (b, b_peer) = lingering();
         let (c, c_peer) = lingering();
@@ -235,7 +235,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        Store::default().serve(&sock, |_| 0).unwrap();
+        Store::default().serve(&sock).unwrap();
         let mut peers = Vec::new();
         for i in 0..40 {
             let (a, peer) = lingering();
@@ -273,18 +273,14 @@ mod tests {
             std::env::temp_dir().join(format!("uinitconverter-fdstore-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        Store::default()
-            .serve(&sock, |k| store::key_limit(k).unwrap_or(0))
-            .unwrap();
+        Store::default().serve(&sock).unwrap();
         let file = std::fs::File::open("/dev/null").unwrap();
         let fd = Some(file.as_fd());
 
-        // A unit's key without <max>: the store knows no unit files, so 0.
-        assert_eq!(
-            request(&sock, "PUT\0a.service\0x", fd)[0],
-            b"ERR fd store full"
-        );
-        // With <max> from the client.
+        // <max> comes from the client: the store knows no unit files.
+        for bad in ["PUT\0a.service\0x", "PUT\0a.service\0x\0many"] {
+            assert_eq!(request(&sock, bad, fd)[0], b"ERR bad request");
+        }
         assert_eq!(request(&sock, "PUT\0a.service\0x\x001", fd)[0], b"OK");
         // The same open file again is stored once (systemd's same_fd()).
         assert_eq!(request(&sock, "PUT\0a.service\0x\x001", fd)[0], b"OK");
@@ -293,8 +289,6 @@ mod tests {
             request(&sock, "PUT\0a.service\0y\x001", Some(other.as_fd()))[0],
             b"ERR fd store full"
         );
-        // Held sockets have their own limit.
-        assert_eq!(request(&sock, "PUT\0a.service#sockets\0s", fd)[0], b"OK");
 
         let got = request(&sock, "GET\0a.service", None);
         assert_eq!(got.len(), 2);
@@ -311,9 +305,7 @@ mod tests {
             std::env::temp_dir().join(format!("uinitconverter-fdstore-hup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        Store::default()
-            .serve(&sock, |k| store::key_limit(k).unwrap_or(0))
-            .unwrap();
+        Store::default().serve(&sock).unwrap();
         // A journald stream whose other end is closed: dropped, as systemd
         // drops FDSTORE= fds on POLLHUP, so the key has room again.
         let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -331,7 +323,7 @@ mod tests {
         // Held sockets and stdio ("#" keys) stay.
         let (c, d) = std::os::unix::net::UnixStream::pair().unwrap();
         assert_eq!(
-            request(&sock, "PUT\0j.service#stdio\0stdin", Some(c.as_fd()))[0],
+            request(&sock, "PUT\0j.service#stdio\0stdin\x003", Some(c.as_fd()))[0],
             b"OK"
         );
         drop(d);
@@ -339,11 +331,11 @@ mod tests {
         // One socket as both stdin and stdout keeps both names.
         let (e, _f) = std::os::unix::net::UnixStream::pair().unwrap();
         assert_eq!(
-            request(&sock, "PUT\0k.service#stdio\0stdin", Some(e.as_fd()))[0],
+            request(&sock, "PUT\0k.service#stdio\0stdin\x003", Some(e.as_fd()))[0],
             b"OK"
         );
         assert_eq!(
-            request(&sock, "PUT\0k.service#stdio\0stdout", Some(e.as_fd()))[0],
+            request(&sock, "PUT\0k.service#stdio\0stdout\x003", Some(e.as_fd()))[0],
             b"OK"
         );
         assert_eq!(request(&sock, "GET\0k.service#stdio", None).len(), 3);

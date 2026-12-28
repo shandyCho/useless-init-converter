@@ -103,6 +103,12 @@ standalone_test() {
     cargo test --manifest-path "standalone/$1/Cargo.toml"
 }
 
+fdstore_test() {
+    cargo build --manifest-path standalone/uinitconverter-fdstore/Cargo.toml || return 1
+    UINITCONVERTER_FDSTORE_BIN=$PWD/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore \
+        cargo test -p uinitconverter-base --test fdstore_server -- --nocapture
+}
+
 fast_tests() {
     local d
     step shell check_shell
@@ -111,6 +117,7 @@ fast_tests() {
         d=${d%/}
         step "${d##*/}" standalone_test "${d##*/}"
     done
+    step "fd store protocol" fdstore_test
     step hardencompare-check tests/hardencompare-check.sh
     step memtest-check tests/memtest-check.sh
     if ! cargo build --quiet; then
@@ -120,7 +127,6 @@ fast_tests() {
     fi
     step "sandbox" sandbox_suite
     step "sandbox JOURNAL=no" sandbox_with SANDBOX_JOURNAL=no
-    step "sandbox FDSTORE=no" sandbox_with SANDBOX_FDSTORE=no
     step "sandbox BUS=broker" sandbox_with SANDBOX_BUS=broker
 }
 

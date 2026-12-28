@@ -46,24 +46,10 @@ root만(root로 시작하지 않았으면 서버를 실행한 사용자도) 사�
 상대만 사용할 수 있습니다(uinitconverter에서는 유일한 클라이언트인 initconvertd와 러너의 도메인
 `init_t`. 제한된 root 데몬 상당수가 `init_t`의 소켓에 연결할 수 있기 때문입니다).
 uinitconverter와 함께 쓸 때는
-`/etc/uinitconverter/s6/uinitconverter-fdstore` s6 서비스가 이것을 실행합니다. 이 도구가
-없으면 그 서비스는 아무것도 하지 않고, initconvertd의 자식 프로세스가 fd를 보관합니다.
+`/etc/uinitconverter/s6/uinitconverter-fdstore` s6 서비스가 이것을 실행합니다. `initconvert init`이
+이 서버나 같은 규약의 다른 서버를 확인합니다.
 
-## 프로토콜
+## 규약
 
-`SOCK_SEQPACKET` 소켓, 메시지마다 fd 하나(SCM_RIGHTS):
-
-| 요청 | 응답 |
-|---|---|
-| `PUT\0<키>\0<이름>\0<최대>` + fd | `OK` 또는 `ERR <메시지>` |
-| `GET\0<키>` | fd마다 `FD\0<이름>` + fd, 마지막에 `END` |
-| `DEL\0<키>[\0<이름>]` | `OK` |
-
-`<최대>`는 그 키가 가질 수 있는 fd 수입니다(서비스의 `FileDescriptorStoreMax=`).
-서버가 유닛 파일을 읽지 않도록 클라이언트가 보냅니다. 없으면 `<유닛>#sockets`(1024개)와
-`<유닛>#stdio`(3개) 키만 허용합니다.
-
-디스크립터를 닫는 일은 그것을 맡긴 서비스가 원하는 만큼 오래 걸릴 수 있으므로 요청마다
-스레드를 따로 씁니다. 한 키의 요청 16개가 기다리고 있으면 그 키의 다음 요청에는
-`ERR fd store busy`로 답합니다. 키 전체의 `DEL`과 fd가 딸린 `PUT`은 예외입니다. 그래서
-클라이언트는 `PUT`을 먼저 fd 없이 보내고, `ERR no fd`라는 답을 받은 뒤에만 fd와 함께 보냅니다.
+[fd 저장소 규약 버전 1](../../docs/fdstore-protocol.md)을 구현합니다. 다른 서버를 만들어 이 도구 대신 쓸
+수도 있습니다. 이 서버는 요청마다 스레드를 따로 쓰고, 한 키에서 최대 16개의 요청이 기다릴 수 있습니다.

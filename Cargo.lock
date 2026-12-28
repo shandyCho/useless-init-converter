@@ -732,6 +732,7 @@ name = "uinitconverter-runner"
 version = "0.5.3"
 dependencies = [
  "libc",
+ "rustix",
  "tokio",
  "uinitconverter-base",
  "uinitconverter-client",
@@ -765,6 +766,7 @@ version = "0.5.3"
 dependencies = [
  "futures-util",
  "libc",
+ "rustix",
  "serde",
  "tokio",
  "uinitconverter-base",

@@ -5,23 +5,17 @@
 //! thread there), so the next one is sent after the answer to the last. One
 //! left unanswered is still done: it had its turn long before the unit's next
 //! run asks for something.
-//!
-//! And the store itself, when the uinitconverter-fdstore service doesn't serve
-//! it (serve_own()).
 
 use std::io::{self, ErrorKind};
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::io::unix::AsyncFd;
-use tokio::io::{AsyncReadExt, Interest};
-use tokio::process::{Child, Command};
-use tokio::time::{sleep, timeout, timeout_at, Instant};
+use tokio::io::Interest;
+use tokio::time::{sleep, timeout_at, Instant};
 
-use crate::config::Config;
 use crate::fdstore;
 
 /// How long a request waits for the store, which answers within
@@ -155,63 +149,6 @@ fn drop_later(store: &Path, key: &str) -> io::Result<OwnedFd> {
     r
 }
 
-/// initconvertd's command for the process that serve_own() starts.
-pub const OWN_STORE: &str = "fdstore";
-
-/// Serve the store in a process of its own, which ends with us, and what it
-/// holds with it. Not in this one: services choose what they store (journald a
-/// stream for each user's program that connects to it), and it could fill our
-/// table. And every process we fork first closes its copies of what is in that,
-/// which may never end (a file on a FUSE mount): no keeper would answer
-/// (received.rs), and the bus wouldn't be read.
-pub async fn serve_own(cfg: &Config) -> Option<Child> {
-    let start = async {
-        // Ourselves, also when an upgrade has replaced the file.
-        let mut c = Command::new("/proc/self/exe");
-        c.arg0("initconvertd");
-        if let Some(path) = cfg.runner_args().strip_prefix(" --config ") {
-            c.args(["--config", path]);
-        }
-        let mut store = c
-            .arg(OWN_STORE)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        // It says when it listens. If not, it ends as `store` is dropped.
-        store.stdout.take().unwrap().read_u8().await?;
-        Ok(store)
-    };
-    let r = timeout(ANSWER_MAX, start).await;
-    r.unwrap_or_else(|e| Err(e.into()))
-        .map_err(|e: io::Error| eprintln!("initconvertd: fd store unavailable: {e}"))
-        .ok()
-}
-
-/// What that process does, until its stdin closes.
-pub fn own_store(cfg: Config) -> Result<(), String> {
-    use std::io::{Read, Write};
-    // Not taken for the daemon (pgrep -x).
-    unsafe { libc::prctl(libc::PR_SET_NAME, c"initconvertd-st".as_ptr()) };
-    // As initconvert-fdstore: journald's streams alone can be more than the
-    // usual soft limit.
-    unsafe {
-        let mut lim: libc::rlimit = std::mem::zeroed();
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
-            lim.rlim_cur = lim.rlim_max;
-            libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
-        }
-    }
-    let path = cfg.run_dir.join("fdstore");
-    let listener = fdstore::Store::default().serve(&path, move |key| fdstore::limit(&cfg, key))?;
-    let mut out = io::stdout();
-    let _ = out.write_all(b"\n").and_then(|()| out.flush());
-    let _ = io::stdin().read_to_end(&mut Vec::new());
-    // A close() that hangs also keeps this process, and with it the socket. The
-    // next daemon must not take that for a store.
-    unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) };
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,12 +165,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
         let (go, stop) = std::sync::mpsc::channel();
-        fdstore::Store::default()
-            .serve_in_turn(&sock, move |_| {
-                let _ = stop.recv();
-                0
-            })
-            .unwrap();
+        crate::fake_store::serve(&sock, move || {
+            let _ = stop.recv();
+        });
         (dir, sock, go)
     }
 
@@ -282,7 +216,7 @@ mod tests {
         let st = State::default();
         st.put(&sock, "a.service", "x", sends(&f), 9).await.unwrap();
         st.put(&sock, "b.service", "x", sends(&f), 9).await.unwrap();
-        drop(fdstore::ask_limit(&sock, "stuck", f.as_fd()).unwrap());
+        drop(fdstore::del_now(&sock, "stuck").unwrap());
 
         let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let t2 = ticks.clone();

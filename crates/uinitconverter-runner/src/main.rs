@@ -14,6 +14,9 @@ pub(crate) use uinitconverter_exec::{
 };
 pub(crate) use uinitconverter_install as install;
 
+#[cfg(test)]
+#[path = "../../uinitconverter-base/src/fake_store.rs"]
+mod fake_store;
 mod runner;
 mod supervisor;
 

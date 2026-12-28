@@ -32,7 +32,7 @@ Each other command is handled by one uinitconverter tool (in /usr/libexec/uinitc
   initconvertd           daemon
   initconvert-runner     run, finish, up, down, stop-exec, reload-exec
   initconvert-timers     timer-run, path-run
-  initconvert-fdstore    fdstore           (standalone, optional)
+  initconvert-fdstore    fdstore           (standalone)
   initconvert-journal-relay  journal-relay (standalone, optional)
   initconvert-linkwatch  linkwatch         (standalone, optional)
 
@@ -104,7 +104,7 @@ fn version_report() -> (Vec<String>, bool) {
         if path.is_file() {
             lines.push(format!("  {tool} installed (standalone)"));
         } else {
-            lines.push(format!("  {tool} not installed (standalone, optional)"));
+            lines.push(format!("  {tool} not installed (standalone)"));
         }
     }
     (lines, ok)

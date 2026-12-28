@@ -162,15 +162,9 @@ expect_eq "UnitFileState enabled" "$(prop hello.service Unit UnitFileState)" "en
 expect_eq "preset disabled" "$(prop failing.service Unit UnitFilePreset)" "disabled"
 
 # sock.socket is enabled, sock.service is not: listening, not started.
-# Without initconvert-fdstore nothing holds the sockets before the
-# daemon is up, so the runner starts it at once.
-if [ -e "$W/fdstore.log" ]; then
-    expect_state sock.service inactive/dead
-    [ -S "$R/test.sock" ] && ok "sock.socket listens at boot" || bad "no $R/test.sock at boot"
-    [ ! -e "$R/sock.out" ] && ok "sock.service not started at boot (on demand)" || bad "sock.service ran at boot"
-else
-    expect_state sock.service active/running
-fi
+expect_state sock.service inactive/dead
+[ -S "$R/test.sock" ] && ok "sock.socket listens at boot" || bad "no $R/test.sock at boot"
+[ ! -e "$R/sock.out" ] && ok "sock.service not started at boot (on demand)" || bad "sock.service ran at boot"
 
 section "start jobs (in parallel)"
 for u in dep.service failing.service flappy.service cond.service sock.service forking.service reloadable.service; do
@@ -925,10 +919,6 @@ n=$(lines "$R/fdkeep.out")
 call RestartUnit ss fdkeep.service replace
 sleep 1
 expect_eq "FDSTORE=1 fd handed back after restart" "$(last_new "$R/fdkeep.out" "$n")" "start names=kept"
-# Once first: started at boot before the daemon served the store
-# (SANDBOX_FDSTORE=no), its socket was not held yet.
-call RestartUnit ss sock.service replace
-sleep 1
 i1=$(stat -c %i "$R/test.sock")
 call RestartUnit ss sock.service replace
 sleep 1
@@ -1067,30 +1057,24 @@ in_s6rc react2.service && bad "react2 still up in s6-rc after stop" || ok "react
 $L -b -d change hold4.service
 
 section "on-demand services"
-if [ -e "$W/fdstore.log" ]; then
-    expect_state lazy.service inactive/dead
-    expect_state lazydep.service inactive/dead
-    [ ! -e "$R/lazy.out" ] && [ ! -e "$R/lazydep.out" ] && ok "lazy and lazydep not started at boot" || bad "on-demand services ran at boot"
-    python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' "$R/lazy.sock"
-    expect_state lazy.service active/running
-    expect_eq "first connection started lazy.service with its socket" "$(cat "$R/lazy.out" 2>/dev/null)" "fds=1"
-    expect_state lazydep.service active/running
-    expect_eq "and the on-demand service it requires" "$(cat "$R/lazydep.out" 2>/dev/null)" "started"
-    # Restarted by a job, not stopped: starts again without activity.
-    call RestartUnit ss lazy.service replace
-    expect_state lazy.service active/running
-    expect_eq "restart runs it at once" "$(lines "$R/lazy.out")" "2"
-    call StopUnit ss lazy.service replace
-    expect_state lazy.service inactive/dead
-    # Stopped, a start by a job does not wait for a connection.
-    call StartUnit ss lazy.service replace
-    expect_state lazy.service active/running
-    expect_eq "StartUnit after stop runs it at once" "$(lines "$R/lazy.out")" "3"
-else
-    # No store before the daemon: started at boot instead.
-    expect_state lazy.service active/running
-    expect_state lazydep.service active/running
-fi
+expect_state lazy.service inactive/dead
+expect_state lazydep.service inactive/dead
+[ ! -e "$R/lazy.out" ] && [ ! -e "$R/lazydep.out" ] && ok "lazy and lazydep not started at boot" || bad "on-demand services ran at boot"
+python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' "$R/lazy.sock"
+expect_state lazy.service active/running
+expect_eq "first connection started lazy.service with its socket" "$(cat "$R/lazy.out" 2>/dev/null)" "fds=1"
+expect_state lazydep.service active/running
+expect_eq "and the on-demand service it requires" "$(cat "$R/lazydep.out" 2>/dev/null)" "started"
+# Restarted by a job, not stopped: starts again without activity.
+call RestartUnit ss lazy.service replace
+expect_state lazy.service active/running
+expect_eq "restart runs it at once" "$(lines "$R/lazy.out")" "2"
+call StopUnit ss lazy.service replace
+expect_state lazy.service inactive/dead
+# Stopped, a start by a job does not wait for a connection.
+call StartUnit ss lazy.service replace
+expect_state lazy.service active/running
+expect_eq "StartUnit after stop runs it at once" "$(lines "$R/lazy.out")" "3"
 call StopUnit ss lazy.service replace
 call StopUnit ss lazydep.service replace
 
@@ -1277,22 +1261,14 @@ restart_daemon "$W/uinitconverter.conf"
 # Stopping the oneshot stops the longrun bound to it: the daemon knows both.
 call StopUnit ss prep@b.service replace
 expect_state inst@b.service inactive/dead
-# With initconvert-fdstore the store is its own process: what units stored
-# survived both daemon swaps. Without it (SANDBOX_FDSTORE=no) the daemon
-# held them, so they went with it and the socket was bound anew.
+# The store is its own process: what units stored survived both daemon swaps.
 n=$(lines "$R/fdkeep.out")
 call RestartUnit ss fdkeep.service replace
 sleep 1
 call RestartUnit ss sock.service replace
 sleep 1
-if [ -e "$W/fdstore.log" ]; then
-    expect_eq "FDSTORE=1 fd kept across daemon restarts" "$(last_new "$R/fdkeep.out" "$n")" "start names=kept"
-    expect_eq "listening socket kept across daemon restarts" "$(stat -c %i "$R/test.sock")" "$i1"
-else
-    expect_eq "FDSTORE=1 fd gone with the daemon (no initconvert-fdstore)" "$(last_new "$R/fdkeep.out" "$n")" "start names="
-    [ "$(stat -c %i "$R/test.sock")" != "$i1" ] && ok "listening socket bound anew (no initconvert-fdstore)" \
-        || bad "listening socket kept without initconvert-fdstore"
-fi
+expect_eq "FDSTORE=1 fd kept across daemon restarts" "$(last_new "$R/fdkeep.out" "$n")" "start names=kept"
+expect_eq "listening socket kept across daemon restarts" "$(stat -c %i "$R/test.sock")" "$i1"
 expect_state prep@b.service inactive/dead
 [ ! -e "$R/run/dyn/inst@b.service" ] && ok "inst@b's service directory removed" || bad "inst@b's service directory left"
 if [ $kscope = yes ]; then
@@ -1465,106 +1441,6 @@ os._exit(0)' "unix:path=$R/bus" "$(cat "$W/daemon.pid")" "$n" 2>&1)
 expect_eq "the daemon closes nothing of them itself" "$r" "answers ends"
 restart_daemon "$W/uinitconverter.conf"
 expect_state hello.service active/running
-
-if [ ! -e "$W/fdstore.log" ]; then
-    section "the fd store without initconvert-fdstore"
-    # Services choose what they store: more than the daemon may have open, or a
-    # file whose close() never ends. The daemon still reads the messages that
-    # bring descriptors. With the usual limit, whatever this shell's is.
-    # shellcheck disable=SC3045 # dash has -S as well
-    (ulimit -Sn 1024; restart_daemon "$W/uinitconverter.conf")
-    d=$(cat "$W/daemon.pid")
-    cat > "$W/store-client.py" <<'PYT'
-import ctypes, os, socket, struct, sys
-what, path = sys.argv[1:]
-def ask(request, *fds):
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    s.settimeout(5)
-    s.connect(path)
-    socket.send_fds(s, [request.encode()], fds)
-    return s
-def put(key, fd):
-    return ask("PUT\0%s\0x\0004224" % key, fd).recv(100) == b"OK"
-if what == "many":
-    n = 0
-    for _ in range(1500):
-        with open("/dev/null") as f: n += put("many.service", f.fileno())
-    print(n)
-elif what == "count":
-    s, n = ask("GET\0many.service"), 0
-    while s.recv(100).startswith(b"FD"): n += 1
-    print(n)
-elif what == "hang":
-    # This file, served from here, without an answer to any FLUSH. The waits for
-    # one end with this process, which must not have the file open itself.
-    fuse = os.open("/dev/fuse", os.O_RDWR)
-    options = "fd=%d,rootmode=100000,user_id=0,group_id=0" % fuse
-    if ctypes.CDLL(None).mount(b"fuse", __file__.encode(), b"fuse", 0, options.encode()):
-        print("no FUSE mount")
-        sys.exit()
-    if not os.fork():
-        os.close(fuse)
-        ok = put("hang.service", os.open(__file__, os.O_RDONLY))
-        ask("DEL\0hang.service")
-        print("stored" if ok else "refused", flush=True)
-        os._exit(0)
-    INIT, OPEN, GETATTR = 26, 14, 3
-    FLUSH, RELEASE, INTERRUPT = 25, 18, 36
-    answers = {
-        INIT: struct.pack("IIIIHHII", 7, 31, 0, 0, 0, 0, 4096, 1).ljust(64, b"\0"),
-        OPEN: bytes(16),
-        GETATTR: struct.pack("QQ6Q10I", 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0o100644, 1, 0, 0, 0, 512, 0),
-    }
-    while True:
-        op, unique = struct.unpack_from("4xIQ", os.read(fuse, 1 << 18))
-        if op not in (FLUSH, RELEASE, INTERRUPT):
-            answer = answers.get(op, b"")
-            os.write(fuse, struct.pack("IiQ", 16 + len(answer), 0 if answer else -38, unique) + answer)
-PYT
-    store_client() { python3 "$W/store-client.py" "$1" "$R/run/fdstore" 2>&1; }
-    own_store() { pgrep -x -P "$(cat "$W/daemon.pid")" initconvertd-st; }
-    # A call with a descriptor is read, and answered.
-    expect_read() {
-        x=$($B --timeout=15 call $MGR GetUnitByPIDFD h 3 3</dev/null 2>&1)
-        case $x in
-        *"Not a pidfd"*) ok "$1" ;;
-        *) bad "$1: $x" ;;
-        esac
-    }
-    expect_eq "the store takes more than 1024 descriptors" "$(store_client many)" 1500
-    n=$(find "/proc/$d/fd" -type l | wc -l)
-    [ "$n" -lt 100 ] && ok "the daemon has none of them open" || bad "the daemon has $n open files"
-    expect_eq "the daemon's own limit, which its children get, is as before" \
-        "$(awk '/^Max open files/ { print $4 }' "/proc/$d/limits")" 1024
-    expect_read "the daemon reads on while the store is full"
-    unshare -Urm python3 "$W/store-client.py" hang "$R/run/fdstore" >"$W/hang.out" 2>&1 &
-    fuse=$!
-    tries=50
-    while [ $tries -gt 0 ] && [ ! -s "$W/hang.out" ]; do tries=$((tries - 1)); sleep 0.2; done
-    r=$(head -1 "$W/hang.out")
-    if [ "$r" = stored ]; then
-        expect_read "the daemon reads on while a close() hangs in the store"
-    else
-        echo "SKIP a close() that hangs in the store ($r)"
-    fi
-    # The store goes with the daemon, however that ends, and one that hangs is
-    # not in the next one's way.
-    s=$(own_store)
-    kill -KILL "$d"
-    restart_daemon "$W/uinitconverter.conf"
-    if [ "$r" = stored ]; then
-        [ -e "/proc/$s" ] && ok "the last daemon's store still hangs" || bad "the close() in the store didn't hang"
-    fi
-    expect_eq "the next daemon has a store of its own" "$(store_client count)" 0
-    expect_read "the next daemon reads on"
-    kill "$fuse" 2>/dev/null
-    sleep 1
-    [ -e "/proc/$s" ] && bad "the last daemon's store still runs" || ok "the last daemon's store has ended"
-    # Killed alone, it is started again.
-    s=$(own_store) && kill -KILL "$s"
-    sleep 7
-    expect_eq "the daemon starts its store again" "$(own_store | grep -cvx "$s") $(store_client count)" "1 0"
-fi
 
 section "s6-rc repository"
 # The translated units are a store in an s6-rc repository; the set

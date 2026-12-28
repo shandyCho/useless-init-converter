@@ -40,7 +40,11 @@ if they turned out to be wrong.
   on each other. `standalone/*` are separate projects (each its own
   `[workspace]`, Cargo.lock, README pair and spec) and must not depend on the
   core or on each other: no path dependencies, no shared code. The core must
-  keep working without them.
+  keep working without them, except for an fd store server: `initconvert
+  init` tries it and ends without one. The core knows it only by its protocol
+  (`docs/fdstore-protocol.md`, which anyone may implement;
+  `tests/fdstore_server.rs` in `uinitconverter-base` checks a server). Change
+  the protocol only with its version.
 - Names: the commands are `initconvert*` (`initconvert`, `initconvertd`,
   `initconvert-gen`, ..., the standalone `initconvert-fdstore`, ...);
   everything else stays `uinitconverter*`: packages, crates, project
@@ -60,8 +64,8 @@ if they turned out to be wrong.
 - Build and test: `cargo build`, `cargo test`; for each standalone project
   `cargo test --manifest-path standalone/NAME/Cargo.toml`; then the sandbox
   suite: `tests/sandbox.sh DIR && tests/check.sh DIR; tests/sandbox.sh DIR stop`
-  (it builds the standalone tools), also with `SANDBOX_JOURNAL=no` and
-  `SANDBOX_FDSTORE=no` in front of both scripts when touching those parts.
+  (it builds the standalone tools), also with `SANDBOX_JOURNAL=no`
+  in front of both scripts when touching that part.
   `SANDBOX_S6NET_BIN=~/rpmbuild-skarnet/sysroot/usr/bin` (after
   `dist/rpm/build-skarnet-rpms.sh`) runs the `Accept=yes` TCP checks instead
   of skipping them. GNOME under `systemd --user` is checked in the VM:
@@ -88,7 +92,8 @@ if they turned out to be wrong.
   leave the decision to the owner.
 - Contracts between the tools (the `result` values, the runner's and the
   timers' commands, the fd store protocol, the config keys, the index): each
-  has one definition in `uinitconverter-base` and tests on every side; see
+  has one definition in `uinitconverter-base` (the fd store protocol: in its
+  docs pair) and tests on every side; see
   "Contracts between the tools" in the docs/etc pair. Use the constants,
   never literals, and change a definition together with its tests.
 - Shell scripts must pass `bash -n` and `shellcheck -S warning`.

@@ -128,9 +128,9 @@ uinitconverter의 SELinux 모듈이 설치된 머신에서는 `/usr/bin/s6-rc-up
 수 없으므로, `sandbox.sh`는 `s6-rc-update`와 `s6-rc-format-upgrade`를 `WORKDIR/bin`에 복사하고
 (복사본은 그 디렉터리의 레이블을 가집니다), 두 스크립트 모두 그 디렉터리를 `PATH` 맨 앞에 둡니다.
 
-본체가 독립 도구 `initconvert-fdstore` 없이 동작하는지 보려면 `SANDBOX_FDSTORE=no`를 앞에 붙여
-`sandbox.sh`와 `check.sh`를 실행하세요. 그러면 데몬의 자식 프로세스가 fd를 보관하므로, 데몬을 다시 시작한
-뒤 fd가 사라졌는지를 확인합니다. 독립 도구는 `tests/sandbox.sh`가 `standalone/`에서 빌드합니다.
+`initconvert-fdstore` 대신 다른 fd 저장소 서버([규약](docs/fdstore-protocol.md))로 실행하려면
+`sandbox.sh` 앞에 `SANDBOX_FDSTORE_BIN=프로그램`을 붙이세요. 독립 도구는 `tests/sandbox.sh`가
+`standalone/`에서 빌드합니다.
 
 `Accept=yes` TCP 검사에는 `s6-tcpserverd`가 필요합니다. `PATH`에 없으면 `check.sh`는 TCP 소켓을
 건너뛰었는지만 확인하고 SKIP 줄을 출력합니다. 실행하려면 두 스크립트 앞에
@@ -195,8 +195,8 @@ tests/container.sh build   # 한 번만. podman과 skarnet RPM이 필요합니�
 tests/all.sh               # 약 10분
 ```
 
-`tests/all.sh`는 `cargo test`, 독립 프로젝트의 테스트, `hardencompare-check`, `memtest-check`, 모든 셸
-스크립트의 `bash -n`과 `shellcheck`, 그리고 기본 설정, `SANDBOX_JOURNAL=no`, `SANDBOX_FDSTORE=no`,
+`tests/all.sh`는 `cargo test`, 독립 프로젝트의 테스트, fd 저장소 규약 검사, `hardencompare-check`, `memtest-check`, 모든 셸
+스크립트의 `bash -n`과 `shellcheck`, 그리고 기본 설정, `SANDBOX_JOURNAL=no`,
 `SANDBOX_BUS=broker`로 샌드박스 스위트를 실행합니다. 이것들은 커밋하지 않은 변경까지 포함한 이 트리의 복사본으로,
 깨끗한 rootless podman 컨테이너 안에서 실행합니다. 그다음 호스트의 커널과 프로그램을 쓰는
 `tests/confine-vm.sh`를 호스트에서 실행합니다.

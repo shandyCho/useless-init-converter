@@ -22,7 +22,8 @@
   (`= 버전-릴리스`) 묶여 있습니다.
 - 독립 도구(`standalone/`)는 여기에 없습니다. 각 디렉터리에 자체 spec과
   `build-rpm.sh`(결과: `~/rpmbuild-uinitconverter-standalone/rpms`)가 있고,
-  `uinitconverter`는 이들을 `Recommends`/`Suggests`로만 가리킵니다.
+  `uinitconverter`는 이들을 `Recommends`/`Suggests`로만 가리킵니다. fd 저장소는 `initconvert init`이
+  확인합니다([규약](../docs/fdstore-protocol.md)을 지키는 다른 서버도 됩니다).
 
 ## 빌드
 
@@ -143,7 +144,7 @@ spec에는 아직 `License: TBD`라고 되어 있습니다. 공개하기 전에 
 ```sh
 sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm      # skarnet 도구 (dist/rpm/build-skarnet-rpms.sh)
 sudo dnf install ~/rpmbuild-uinitconverter/rpms/*.rpm
-sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # 선택 (standalone/*/build-rpm.sh)
+sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # init에 fd 저장소가 필요 (standalone/*/build-rpm.sh)
 sudo initconvert init
 ```
 

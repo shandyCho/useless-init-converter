@@ -15,6 +15,9 @@ pub(crate) use uinitconverter_exec::{cgroup, conditions, execcmd, socket};
 pub(crate) use uinitconverter_install as install;
 
 mod daemon;
+#[cfg(test)]
+#[path = "../../uinitconverter-base/src/fake_store.rs"]
+mod fake_store;
 
 use config::Config;
 
@@ -107,7 +110,6 @@ fn main() {
     let rest = if args.is_empty() { &[][..] } else { &args[1..] };
     let code = match cmd.as_str() {
         "daemon" => serve(cfg, rest),
-        daemon::OWN_STORE => daemon::own_store(cfg).map_or_else(|e| die(&e), |()| 0),
         o if o.starts_with("--") => serve(cfg, &args),
         other => die(&format!("unknown command {other} (see initconvertd help)")),
     };

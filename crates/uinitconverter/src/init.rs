@@ -42,6 +42,9 @@ const CORE_PACKAGES: &str =
     "uinitconverter uinitconverter-gen uinitconverter-runner uinitconverter-timers uinitconverterd";
 /// Where the packages Fedora does not have come from.
 const RELEASES: &str = "https://github.com/shandyCho/useless-init-converter/releases";
+/// The protocol of the fd store server, for those who write their own.
+const FDSTORE_DOC: &str =
+    "https://github.com/shandyCho/useless-init-converter/blob/main/docs/fdstore-protocol-us.md";
 /// The packages init may ask for that Fedora does not have: built with
 /// dist/rpm/build-skarnet-rpms.sh, or in a release.
 const SKARNET_PACKAGES: [&str; 2] = ["s6-linux-init", "mdevd"];
@@ -481,6 +484,7 @@ pub fn main(args: &[String]) -> ! {
     print!("{}", plan(&s, &ctx.backup));
     println!();
     check_programs(&ctx, &s);
+    check_fd_store(&ctx);
     check_luks(&ctx);
     check_root_stack(&ctx, &s);
     ctx.confirm("Continue?");

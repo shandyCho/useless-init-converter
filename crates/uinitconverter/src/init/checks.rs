@@ -89,9 +89,42 @@ pub(super) fn check_programs(ctx: &Ctx, s: &Settings) {
             die(&msg);
         }
     }
+    if !exists(&format!("{LIBEXEC}/initconvert-linkwatch")) {
+        warn(
+            "uinitconverter-linkwatch is not installed: an s6 race can then hang a daemon-reload,",
+        );
+        warn("  and every s6-rc command after it, until the stuck s6-rc-update is killed.");
+        warn(&format!("  It is an RPM in {RELEASES}"));
+    }
     if !rpm_installed("gdm") || !rpm_installed("gnome-shell") {
         warn("gdm/gnome-shell are not installed. For a full desktop run:");
         warn("  dnf group install workstation-product-environment");
+    }
+}
+
+/// A server for the fd store: ours, or any other that keeps to
+/// docs/fdstore-protocol.md. The package only recommends one, so a machine
+/// without it ends here, before anything has changed.
+pub(super) fn check_fd_store(ctx: &Ctx) {
+    let bin = format!("{LIBEXEC}/initconvert-fdstore");
+    let why = if !exists(&bin) {
+        "not installed".into()
+    } else if ctx.dry {
+        println!("  + try {bin}");
+        return;
+    } else {
+        match uinitconverter_base::fdstore::try_server(Path::new(&bin)) {
+            Ok(()) => return,
+            Err(e) => e,
+        }
+    };
+    let msg = format!(
+        "no fd store server that works: {bin}: {why}. It holds services' sockets and file descriptors. Install uinitconverter-fdstore (an RPM in {RELEASES}), or a server of your own there ({FDSTORE_DOC}), and run init again; nothing was changed"
+    );
+    if ctx.dry {
+        warn(&msg);
+    } else {
+        die(&msg);
     }
 }
 

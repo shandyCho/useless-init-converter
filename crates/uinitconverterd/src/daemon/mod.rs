@@ -69,7 +69,6 @@ use manager::*;
 use received::{Arrived, Brought, Handles};
 #[cfg(test)]
 use scopes::*;
-pub use stored::{own_store, OWN_STORE};
 
 pub struct Job {
     pub id: u32,
@@ -663,15 +662,6 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         }
     }
 
-    // The uinitconverter-fdstore service keeps the fds across our own restarts;
-    // without it, a process of ours serves the store (they then go with the
-    // daemon).
-    let store_path = daemon.cfg.run_dir.join("fdstore");
-    let mut own_store = None;
-    if !crate::fdstore::is_served(&store_path) {
-        own_store = stored::serve_own(&daemon.cfg).await;
-    }
-
     if let Some(sock) = daemon.cfg.private_socket.clone() {
         tokio::spawn(private::listen(daemon.clone(), sock));
     }
@@ -714,19 +704,11 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
     });
 
     let gc = daemon.clone();
+    let store_path = daemon.cfg.run_dir.join("fdstore");
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             gc.gc_scopes().await;
-            // Ours was killed, and no other one has come since.
-            if own_store
-                .as_mut()
-                .is_some_and(|s| !matches!(s.try_wait(), Ok(None)))
-                && !crate::fdstore::is_served(&store_path)
-            {
-                eprintln!("initconvertd: the fd store has ended, starting it again");
-                own_store = stored::serve_own(&gc.cfg).await.or(own_store);
-            }
             crate::fdstore::send_owed_dels(&store_path);
             received::keepers();
         }

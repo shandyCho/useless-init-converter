@@ -284,7 +284,6 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::fd::AsFd;
     use std::time::{Duration, Instant};
 
     /// A Type=notify start has no limit in s6-rc, whose lock it holds: the
@@ -316,18 +315,14 @@ mod tests {
         cfg.state_dir = tmp.join("state");
         let store = cfg.run_dir.join("fdstore");
         let (go, stop) = std::sync::mpsc::channel::<()>();
-        crate::fdstore::Store::default()
-            .serve_in_turn(&store, move |_| {
-                let _ = stop.recv();
-                0
-            })
-            .unwrap();
+        crate::fake_store::serve(&store, move || {
+            let _ = stop.recv();
+        });
         let mut r = Runner::new(cfg, "a.service", true).unwrap();
         let socks = r.socket_units();
         assert_eq!(socks.len(), 1);
         // Stuck from here on, until `go` is dropped.
-        let null = fs::File::open("/dev/null").unwrap();
-        drop(crate::fdstore::ask_limit(&store, "stuck", null.as_fd()).unwrap());
+        drop(crate::fdstore::del_now(&store, "stuck").unwrap());
 
         let t = Instant::now();
         let soon = || Some(Instant::now() + Duration::from_millis(200));
@@ -371,9 +366,7 @@ mod tests {
         cfg.live_dir = tmp.join("live");
         cfg.state_dir = tmp.join("state");
         let store = cfg.run_dir.join("fdstore");
-        crate::fdstore::Store::default()
-            .serve_in_turn(&store, |_| 0)
-            .unwrap();
+        crate::fake_store::serve(&store, || ());
         let held = || crate::fdstore::get(&store, "w.service#sockets").len();
         let mut r = Runner::new(cfg, "w.service", true).unwrap();
         assert_eq!(r.hold_sockets(&r.socket_units()), Ok(true));

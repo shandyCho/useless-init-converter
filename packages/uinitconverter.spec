@@ -47,10 +47,12 @@ Recommends:     kbd
 Recommends:     s6-frontend
 # The s6 initramfs (initconvert init --boot-only-s6=yes) loads drivers with it.
 Recommends:     mdevd
+# The fd store. Not Requires: `initconvert init` asks for a server that works, and
+# takes any that keeps to docs/fdstore-protocol.md.
+Recommends:     uinitconverter-fdstore
 # Separate projects (standalone/), each its own package; uinitconverter works
 # without them. uinitconverter-journal-relay is needed for JOURNAL=no
 # (initconvert init --journal=no).
-Recommends:     uinitconverter-fdstore
 Recommends:     uinitconverter-linkwatch
 Suggests:       uinitconverter-journal-relay
 # Removed after 0.5.3: systemd-notify does the same.

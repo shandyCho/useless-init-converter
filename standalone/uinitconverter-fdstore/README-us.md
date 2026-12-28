@@ -48,26 +48,11 @@ Only root may use it (and, when it isn't started as root, the user running it), 
 peers in the server's own domain (with uinitconverter: `init_t`, the domain of
 initconvertd and the runner, its only clients; many confined root daemons may
 connect to `init_t`'s sockets). With uinitconverter, the
-`/etc/uinitconverter/s6/uinitconverter-fdstore` s6 service runs it; when this tool is not
-installed that service idles and a child process of initconvertd holds the fds.
+`/etc/uinitconverter/s6/uinitconverter-fdstore` s6 service runs it, and
+`initconvert init` checks for it, or for another server with the same protocol.
 
 ## Protocol
 
-A `SOCK_SEQPACKET` socket, one fd per message (SCM_RIGHTS):
-
-| Request | Reply |
-|---|---|
-| `PUT\0<key>\0<name>\0<max>` + fd | `OK` or `ERR <msg>` |
-| `GET\0<key>` | `FD\0<name>` + fd for each, then `END` |
-| `DEL\0<key>[\0<name>]` | `OK` |
-
-`<max>` is how many fds the key may hold (the service's
-`FileDescriptorStoreMax=`). The client sends it so the server needs no unit
-files. Without it only the `<unit>#sockets` (1024) and `<unit>#stdio` (3) keys
-are accepted.
-
-Each request has its own thread, since closing a descriptor can wait for as long
-as the service that stored it likes. When 16 requests for one key are waiting,
-further ones for that key get `ERR fd store busy`, except a `DEL` of the whole
-key and a `PUT` that carries its fd. So a client sends a `PUT` without the fd
-first, and with it only after the answer `ERR no fd`.
+It implements [the fd store protocol, version 1](../../docs/fdstore-protocol-us.md), which another
+server can implement to take its place. This one answers each request in a
+thread of its own, and up to 16 requests for one key may be waiting.

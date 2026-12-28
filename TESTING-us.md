@@ -129,10 +129,9 @@ sends native and stream messages through `initconvert-journal-relay` (sockets in
 `$XDG_RUNTIME_DIR/sdc-test/jrelay`, forwarded to a stand-in `/dev/log` that
 writes `devlog.out` next to them).
 
-To check that the core works without the standalone `initconvert-fdstore`, run
-`sandbox.sh` and `check.sh` with `SANDBOX_FDSTORE=no` in front. A child
-process of the daemon then holds the fds, so `check.sh` checks that they are gone after the daemon
-restarts. `tests/sandbox.sh` builds the standalone tools from `standalone/`.
+To run it with another fd store server ([the protocol](docs/fdstore-protocol-us.md))
+than `initconvert-fdstore`, put `SANDBOX_FDSTORE_BIN=PROGRAM` in front of
+`sandbox.sh`. `tests/sandbox.sh` builds the standalone tools from `standalone/`.
 
 The `Accept=yes` TCP checks need `s6-tcpserverd`. Without it in `PATH`, `check.sh`
 checks that the TCP socket is skipped and prints a SKIP line. To run them, put
@@ -210,10 +209,10 @@ tests/container.sh build   # once; needs podman and the skarnet RPMs
 tests/all.sh               # about 10 minutes
 ```
 
-`tests/all.sh` runs `cargo test`, the standalone projects' tests,
+`tests/all.sh` runs `cargo test`, the standalone projects' tests, the fd store protocol check,
 `hardencompare-check`, `memtest-check`, `bash -n` and `shellcheck` on every shell
-script, and the sandbox suite with default settings, `SANDBOX_JOURNAL=no`,
-`SANDBOX_FDSTORE=no` and `SANDBOX_BUS=broker`, in a clean rootless podman container
+script, and the sandbox suite with default settings, `SANDBOX_JOURNAL=no`
+and `SANDBOX_BUS=broker`, in a clean rootless podman container
 on a copy of this tree, uncommitted changes included. Then it runs
 `tests/confine-vm.sh` on the host, since that uses the host's kernel and programs.
 

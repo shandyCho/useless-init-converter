@@ -159,7 +159,7 @@ unsafe fn keep(ctl: RawFd, context: Option<&str>) -> ! {
     // Not taken for the daemon (pgrep -x).
     libc::prctl(libc::PR_SET_NAME, c"initconvertd-fd".as_ptr());
     // Nothing of the daemon's stays open here. Closing it doesn't hang: none of
-    // it is anything that somebody else chose (stored::serve_own()).
+    // it is anything that somebody else chose (the fd store has what services choose).
     let mut lim: libc::rlimit = zeroed();
     if libc::dup2(ctl, 0) != 0
         || libc::close_range(1, libc::c_uint::MAX, 0) != 0
@@ -1156,9 +1156,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("uinitconverter-recv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let sock = dir.join("s");
-        crate::fdstore::Store::default()
-            .serve(&sock, |_| 3)
-            .unwrap();
+        crate::fake_store::serve(&sock, || ());
         let (mut peer, mut reader) = Peer::new();
         reader.max_keepers = 0;
         let (mut r, w) = std::io::pipe().unwrap();

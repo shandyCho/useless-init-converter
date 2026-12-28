@@ -1,15 +1,7 @@
 //! The store itself: a SOCK_SEQPACKET socket that holds fds by key.
 //!
-//! Protocol, one fd per message (SCM_RIGHTS):
-//!   PUT\0<key>\0<name>\0<max>  +fd   -> "OK" | "ERR <msg>"
-//!     <max>: how many fds the key may hold (the service's
-//!     FileDescriptorStoreMax=). Without it only the "#sockets" and
-//!     "#stdio" keys are accepted, with their fixed limits.
-//!   GET\0<key>                -> "FD\0<name>" +fd ... then "END"
-//!   DEL\0<key>[\0<name>]      -> "OK"
-//!   Any of them -> "ERR fd store busy" when too many requests for the key
-//!   are waiting (REQUESTS_MAX), but not a PUT that carries its fd (a client
-//!   asks without it first: "ERR no fd" means go on) nor a DEL of the key.
+//! The protocol: docs/fdstore-protocol.md in uinitconverter's repository
+//! (summed up in README.md).
 
 use std::collections::HashMap;
 use std::io::IoSlice;
@@ -96,21 +88,6 @@ fn recv_max(
     }
 }
 
-/// The limit for keys that are not a unit's FDSTORE=: held sockets
-/// ("<unit>#sockets") and a transient unit's stdio ("<unit>#stdio").
-pub fn key_limit(key: &str) -> Option<usize> {
-    if key.ends_with("#sockets") {
-        Some(SOCKETS_MAX)
-    } else if key.ends_with("#stdio") {
-        Some(3)
-    } else {
-        None
-    }
-}
-
-/// How many listening sockets a unit's "#sockets" key may hold.
-pub const SOCKETS_MAX: usize = 1024;
-
 /// Drop stored fds whose other end hung up, as systemd does with FDSTORE=
 /// fds (POLLHUP/POLLERR): journald stores one per stdout stream and never
 /// removes it, so the key would grow until the store runs out of fds.
@@ -179,8 +156,7 @@ fn same_inode_and_flags(a: BorrowedFd<'_>, b: BorrowedFd<'_>) -> bool {
 /// clients are the service manager's own processes (initconvertd and the
 /// runner, init_t on the s6 boot), and it holds every service's
 /// descriptors; root alone is not enough, as the policy lets many confined
-/// root daemons connect to init_t's sockets. Keep in step with
-/// crates/uinitconverter-base/src/fdstore.rs (no shared code).
+/// root daemons connect to init_t's sockets.
 fn same_domain(fd: RawFd, own: Option<&str>) -> bool {
     let Some(own) = own else { return true };
     peer_label(fd).as_deref() == Some(own)
@@ -256,7 +232,6 @@ struct Inner {
 /// each request has a thread, `inner` is never locked over a call that can
 /// wait, a descriptor is closed with its key unlocked, and a key whose
 /// requests pile up gets no more threads: a service holds up only itself.
-/// Keep in step with crates/uinitconverter-base/src/fdstore.rs (no shared code).
 #[derive(Clone, Default)]
 pub struct Store {
     inner: Arc<Mutex<Inner>>,
@@ -272,13 +247,8 @@ impl Store {
         }
     }
 
-    /// Serve requests, each in its own thread. `limit(key)` returns the maximum
-    /// number of fds for a key (FileDescriptorStoreMax=); 0 rejects.
-    pub fn serve(
-        &self,
-        path: &Path,
-        limit: impl Fn(&str) -> usize + Send + Sync + 'static,
-    ) -> Result<(), String> {
+    /// Serve requests, each in its own thread.
+    pub fn serve(&self, path: &Path) -> Result<(), String> {
         let p = path.display().to_string();
         if path.as_os_str().len() >= 100 {
             return Err(format!("{p}: path too long"));
@@ -307,7 +277,6 @@ impl Store {
             crate::user::become_user(ids).map_err(|e| format!("giving up root: {e}"))?;
         }
         let store = self.clone();
-        let limit = Arc::new(limit);
         std::thread::spawn(move || loop {
             let Ok(conn) = net::accept_with(&lfd, net::SocketFlags::CLOEXEC) else {
                 // EMFILE and the like stay until something is freed: don't spin.
@@ -335,8 +304,8 @@ impl Store {
             // with EMFILE above, wait for one).
             let conn = Arc::new(conn);
             loop {
-                let (store, conn, limit) = (store.clone(), conn.clone(), limit.clone());
-                let serve = move || store.handle(&conn, &*limit);
+                let (store, conn) = (store.clone(), conn.clone());
+                let serve = move || store.handle(&conn);
                 if std::thread::Builder::new().spawn(serve).is_ok() {
                     break;
                 }
@@ -346,7 +315,7 @@ impl Store {
         Ok(())
     }
 
-    fn handle(&self, conn: &OwnedFd, limit: &dyn Fn(&str) -> usize) {
+    fn handle(&self, conn: &OwnedFd) {
         let Ok((data, fds, _)) = recv(conn.as_raw_fd()) else {
             return;
         };
@@ -356,7 +325,7 @@ impl Store {
             .collect();
         let busy = self.enter(&parts, !fds.is_empty());
         let answer = if busy.is_some() {
-            self.answer(conn, &parts, fds, limit)
+            self.answer(conn, &parts, fds)
         } else {
             b"ERR fd store busy"
         };
@@ -389,21 +358,14 @@ impl Store {
     /// that it closes is closed on return: after a stop's DEL the unit's
     /// sockets can be bound again. `gone` is declared before `list`, so it is
     /// dropped (closed) after the key is unlocked.
-    fn answer(
-        &self,
-        conn: &OwnedFd,
-        parts: &[String],
-        mut fds: Vec<OwnedFd>,
-        limit: &dyn Fn(&str) -> usize,
-    ) -> &'static [u8] {
+    fn answer(&self, conn: &OwnedFd, parts: &[String], mut fds: Vec<OwnedFd>) -> &'static [u8] {
         match parts.first().map(String::as_str) {
-            Some("PUT") if parts.len() == 3 || parts.len() == 4 => {
+            Some("PUT") if parts.len() == 4 => {
+                let Ok(max) = parts[3].parse::<usize>() else {
+                    return b"ERR bad request";
+                };
                 let Some(fd) = fds.pop() else {
                     return b"ERR no fd";
-                };
-                let max = match parts.get(3).and_then(|m| m.parse().ok()) {
-                    Some(m) => m,
-                    None => limit(&parts[1]),
                 };
                 let held = {
                     let mut inner = self.inner.lock().unwrap();
@@ -415,8 +377,7 @@ impl Store {
                 // As systemd's service_add_fd_store(): the same open file
                 // passed again is stored once. Not for "#stdio": one socket can
                 // be both stdin and stdout (sd-bus unixexec: systemd-run --pipe),
-                // and each name must get its fd. Keep in step with
-                // crates/uinitconverter-base/src/fdstore.rs (no shared code).
+                // and each name must get its fd.
                 if !parts[1].ends_with("#stdio")
                     && list.iter().any(|(_, f)| same_file(f.as_fd(), fd.as_fd()))
                 {
@@ -561,11 +522,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let long = dir.join("x".repeat(120));
-        assert!(Store::default().serve(&long, |_| 0).is_err());
+        assert!(Store::default().serve(&long).is_err());
         // A directory is in the way of the socket.
         let blocked = dir.join("sub");
         std::fs::create_dir_all(&blocked).unwrap();
-        assert!(Store::default().serve(&blocked, |_| 0).is_err());
+        assert!(Store::default().serve(&blocked).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

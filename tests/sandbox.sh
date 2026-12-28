@@ -8,8 +8,8 @@
 # it or a directory above it: not one below /tmp (tests/private-dir.sh).
 # Default: ~/.cache/uinitconverter-sandbox.
 # SANDBOX_JOURNAL=no sets it up as a JOURNAL=no install (per-service s6-log).
-# SANDBOX_FDSTORE=no runs it without the standalone initconvert-fdstore (a
-# child process of the daemon then holds the fds, and ends with it).
+# SANDBOX_FDSTORE_BIN=PROGRAM is the fd store server instead of
+# initconvert-fdstore (docs/fdstore-protocol.md).
 # SANDBOX_BUS=broker runs the bus with dbus-broker-launch instead of
 # dbus-daemon --systemd-activation (needs dbus-broker and unshare).
 #
@@ -26,7 +26,7 @@ for p in uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-link
     cargo build --quiet --manifest-path "$TOP/standalone/$p/Cargo.toml"
 done
 NOTIFY=/usr/bin/systemd-notify
-FDSTORE=$TOP/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore
+FDSTORE=${SANDBOX_FDSTORE_BIN:-$TOP/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore}
 RELAY=$TOP/standalone/uinitconverter-journal-relay/target/debug/initconvert-journal-relay
 LINKWATCH=$TOP/standalone/uinitconverter-linkwatch/target/debug/initconvert-linkwatch
 W=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/uinitconverter-sandbox}
@@ -1374,11 +1374,10 @@ sleep 0.3
 "$GEN" $C reload --no-update
 
 # The fd store runs apart from the daemon, like the uinitconverter-fdstore service.
-if [ "${SANDBOX_FDSTORE:-yes}" = yes ]; then
-    "$FDSTORE" --socket "$R/run/fdstore" >"$W/fdstore.log" 2>&1 &
-    echo $! >> "$W/pids"
-    sleep 0.3
-fi
+mkdir -p "$R/run"
+"$FDSTORE" --socket "$R/run/fdstore" --ready-fd 3 3>/dev/null >"$W/fdstore.log" 2>&1 &
+echo $! >> "$W/pids"
+sleep 0.3
 
 # JOURNAL=no: the journal-relay service, forwarding to a stand-in /dev/log
 # that writes what it gets to $R/devlog.out.

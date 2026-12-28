@@ -90,7 +90,7 @@ for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
 tests/sandbox.sh ~/sdc && tests/check.sh ~/sdc; tests/sandbox.sh ~/sdc stop
 ```
 
-변형(`SANDBOX_JOURNAL=no`, `SANDBOX_FDSTORE=no`, `SANDBOX_S6NET_BIN=`)은 [TESTING.md](../TESTING.md)를
+변형(`SANDBOX_JOURNAL=no`, `SANDBOX_BUS=broker`, `SANDBOX_S6NET_BIN=`)은 [TESTING.md](../TESTING.md)를
 참고하세요.
 
 ### VM에서 RPM 시험
@@ -153,7 +153,7 @@ skarnet.org 패키지는 들어가지 않습니다. 사용자가 0단계처럼 �
 ```sh
 cargo fmt --check && cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
-for v in "" SANDBOX_JOURNAL=no SANDBOX_FDSTORE=no; do
+for v in "" SANDBOX_JOURNAL=no SANDBOX_BUS=broker; do
     env $v tests/sandbox.sh ~/sdc && env $v tests/check.sh ~/sdc; env $v tests/sandbox.sh ~/sdc stop
 done
 ```

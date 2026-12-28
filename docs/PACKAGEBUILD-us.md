@@ -97,7 +97,7 @@ tests/sandbox.sh ~/sdc && tests/check.sh ~/sdc; tests/sandbox.sh ~/sdc stop
 ```
 
 See [TESTING-us.md](../TESTING-us.md) for the variants
-(`SANDBOX_JOURNAL=no`, `SANDBOX_FDSTORE=no`, `SANDBOX_S6NET_BIN=`).
+(`SANDBOX_JOURNAL=no`, `SANDBOX_BUS=broker`, `SANDBOX_S6NET_BIN=`).
 
 ### Try the RPMs in the VM
 
@@ -168,7 +168,7 @@ The whole suite, on exactly the tree you'll tag:
 ```sh
 cargo fmt --check && cargo test
 for p in standalone/*/; do cargo test --manifest-path "$p/Cargo.toml"; done
-for v in "" SANDBOX_JOURNAL=no SANDBOX_FDSTORE=no; do
+for v in "" SANDBOX_JOURNAL=no SANDBOX_BUS=broker; do
     env $v tests/sandbox.sh ~/sdc && env $v tests/check.sh ~/sdc; env $v tests/sandbox.sh ~/sdc stop
 done
 ```

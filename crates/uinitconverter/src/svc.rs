@@ -381,14 +381,15 @@ fn journal_relay() -> ! {
 }
 
 /// FDSTORE= fds and listening sockets held apart from initconvertd, so they
-/// survive its restarts. uinitconverter-fdstore is a separate, optional
-/// project: without it, ready and idle; initconvertd then holds the fds.
+/// survive its restarts: initconvert-fdstore, or another server at its path
+/// (docs/fdstore-protocol.md). init doesn't go on without one; if it was
+/// removed since, ready and idle, so the boot goes on.
 fn fdstore() -> ! {
     let bin = format!("{LIBEXEC}/initconvert-fdstore");
     if !Path::new(&bin).exists() {
         ready_and_pause(
             "uinitconverter-fdstore",
-            "initconvert-fdstore is not installed; initconvertd holds the fds",
+            "initconvert-fdstore is not installed: no sockets or fds are kept for services",
             true,
         );
     }
@@ -396,6 +397,7 @@ fn fdstore() -> ! {
     let run_dir = Config::load(None)
         .map(|c| c.run_dir)
         .unwrap_or_else(|_| DEFAULT_RUN_DIR.into());
+    let _ = std::fs::create_dir_all(&run_dir);
     let sock = run_dir.join("fdstore");
     exec(
         &bin,

@@ -22,7 +22,8 @@ executables, so they are used only to build and are not packaged.
   version (`= version-release`).
 - The standalone tools (`standalone/`) are not here. Each directory has its
   own spec and `build-rpm.sh` (result: `~/rpmbuild-uinitconverter-standalone/rpms`), and
-  `uinitconverter` only points at them with `Recommends`/`Suggests`.
+  `uinitconverter` only points at them with `Recommends`/`Suggests`. `initconvert init`
+  checks for an fd store (or another server that keeps to [the protocol](../docs/fdstore-protocol-us.md)).
 
 ## Building
 
@@ -154,7 +155,7 @@ The specs still say `License: TBD`; choose a license before publishing.
 ```sh
 sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm      # skarnet tools (dist/rpm/build-skarnet-rpms.sh)
 sudo dnf install ~/rpmbuild-uinitconverter/rpms/*.rpm
-sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # optional (standalone/*/build-rpm.sh)
+sudo dnf install ~/rpmbuild-uinitconverter-standalone/rpms/*.rpm   # init needs an fd store (standalone/*/build-rpm.sh)
 sudo initconvert init
 ```
 
