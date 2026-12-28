@@ -116,8 +116,32 @@ pub fn resolve_path(path: &str) -> Option<String> {
     None
 }
 
-/// Expand $VAR and ${VAR} in argv. A word that is exactly "$VAR" is split on
-/// whitespace; other references substitute as a single word.
+/// The words of a variable's value where a word is "$VAR", as systemd's
+/// replace_env_argv() splits it: quotes group, a backslash (in quotes too)
+/// keeps the next character as it is, and an open quote ends with the value.
+fn value_words(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    let mut quote = None;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => cur.get_or_insert_default().extend(chars.next()),
+            '\'' | '"' if quote.is_none() => {
+                quote = Some(c);
+                cur.get_or_insert_default();
+            }
+            c if quote == Some(c) => quote = None,
+            ' ' | '\t' | '\n' | '\r' if quote.is_none() => out.extend(cur.take()),
+            c => cur.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(cur);
+    out
+}
+
+/// Expand $VAR and ${VAR} in argv. A word that is exactly "$VAR" becomes the
+/// value's words (value_words()); other references substitute within their word.
 pub fn expand_argv(argv: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let mut out = Vec::new();
     for w in argv {
@@ -127,7 +151,7 @@ pub fn expand_argv(argv: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> 
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             {
                 if let Some(v) = lookup(name) {
-                    out.extend(v.split_whitespace().map(String::from));
+                    out.extend(value_words(&v));
                 }
                 continue;
             }
@@ -271,6 +295,25 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert_eq!(c[1].argv, vec!["/bin/c", "x"]);
         assert!(c[1].privileged);
+    }
+
+    /// What systemd 262's `systemd-run --user -E V=... printf '[%s]' '$V'` printed.
+    #[test]
+    fn a_value_is_split_as_systemd_does() {
+        for (value, words) in [
+            // Fedora's /etc/default/earlyoom.
+            (
+                "-r 0 --prefer '^(Web Content|Isolated Web Co)$'",
+                &["-r", "0", "--prefer", "^(Web Content|Isolated Web Co)$"][..],
+            ),
+            (r#"a\ b "c\"d" '' """#, &["a b", "c\"d", "", ""]),
+            (r"'x\.y' \.z \x41 a'b c'd", &["x.y", ".z", "x41", "ab cd"]),
+            ("it's open", &["its open"]),
+            ("tab\tsep ", &["tab", "sep"]),
+            ("", &[]),
+        ] {
+            assert_eq!(value_words(value), words, "{value}");
+        }
     }
 
     #[test]
