@@ -117,18 +117,25 @@ pub fn enable(
             todo.extend(unit.get_words("Install", "Also"));
             continue;
         };
+        // An instance name can hold an escaped "/", which %I puts into these.
+        let valid = |n: String| match loader::parse_name(&n) {
+            Some(_) => Ok(n),
+            None => Err(format!("Invalid unit name \"{n}\" in [Install] of {name}.")),
+        };
+        let inst_name = valid(inst_name)?;
         for (key, kind) in [
             ("WantedBy", "wants"),
             ("RequiredBy", "requires"),
             ("UpheldBy", "upholds"),
         ] {
             for t in unit.get_words("Install", key) {
+                let t = valid(t)?;
                 let link = dir.join(format!("{t}.{kind}")).join(&inst_name);
                 make_link(&link, &fragment, force, &mut changes)?;
             }
         }
         for alias in unit.get_words("Install", "Alias") {
-            make_link(&dir.join(&alias), &fragment, force, &mut changes)?;
+            make_link(&dir.join(valid(alias)?), &fragment, force, &mut changes)?;
         }
         todo.extend(unit.get_words("Install", "Also"));
     }
@@ -684,6 +691,33 @@ mod tests {
         assert_eq!(st("other.service", "enabled"), "enabled");
         assert_eq!(st("u.service", "static"), "static");
         assert_eq!(st("a.service", "indirect"), "indirect");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// An instance can hold an escaped path, which %I puts into a link's name.
+    #[test]
+    fn install_names_stay_in_the_unit_directory() {
+        let tmp = std::env::temp_dir().join(format!("uinitconverter-esc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (etc, lib) = (tmp.join("etc"), tmp.join("lib"));
+        for d in [&etc, &lib] {
+            fs::create_dir_all(d).unwrap();
+        }
+        for (n, key) in [("want", "WantedBy"), ("alias", "Alias")] {
+            let text = format!("[Service]\nExecStart=/bin/true\n[Install]\n{key}=%I.service\n");
+            fs::write(lib.join(format!("{n}@.service")), text).unwrap();
+        }
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![etc.clone(), lib];
+        cfg.runtime_unit_dir = tmp.join("run");
+        for n in ["want", "alias"] {
+            let on = |i: &str| enable(&cfg, &[format!("{n}@{i}.service")], false, false);
+            let e = on(r"x\x2f..\x2f..\x2fout").unwrap_err();
+            assert!(e.contains("Invalid unit name"), "{e}");
+            on("ok").unwrap();
+        }
+        assert!(etc.join("ok.service.wants/want@ok.service").is_symlink());
+        assert_eq!(fs::read_dir(&tmp).unwrap().count(), 2);
         let _ = fs::remove_dir_all(&tmp);
     }
 
