@@ -32,9 +32,11 @@ kb() { # first number of "  1234 kB"
 # Which group a process belongs to, for the summary.
 group_of() { # group_of PID COMM
     case $2 in
-        # sdcompat*: installs from before the rename to uinitconverter.
-        s6-log|systemd-journal|rsyslogd|uinitconverter-journa*|sdcompat-journal*) echo logging ;;
-        s6-*|uinitconverter*|sdcompat*) echo init ;;
+        # The kernel cuts names to 15 bytes: initconvert-journal-relay is
+        # initconvert-jou. uinitconverter*, sdcompat*: installs from before
+        # the renames.
+        s6-log|systemd-journal|rsyslogd|syslog-ng|initconvert-jou*|uinitconverter-journa*|sdcompat-journal*) echo logging ;;
+        s6-*|initconvert*|uinitconverter*|sdcompat*) echo init ;;
         systemd|'(sd-pam)')
             if [ "$1" = 1 ]; then echo init; else echo user-manager; fi ;;
         *) [ "$1" = 1 ] && echo init || echo other ;;
@@ -157,7 +159,7 @@ compare() {
     function row(label, a, b) {
         printf "  %-26s %12s %12s %+12.1f\n", label, mib(a), mib(b), (b - a) / 1024
     }
-    function used(i) {   # as free(1): total - free - buffers - cache - reclaimable slab
+    function used(i) {   # what free(1) called "used" before procps-ng 4; now that is total - available
         return mem[i, "MemTotal"] - mem[i, "MemFree"] - mem[i, "Buffers"] \
              - mem[i, "Cached"] - mem[i, "SReclaimable"]
     }
@@ -175,7 +177,7 @@ compare() {
             print "  (uptimes differ by more than 2 minutes; the comparison is less fair)"
 
         printf "\nSystem memory (MiB)%9s %12s %12s %12s\n", "", A, B, "diff"
-        row("used (as free)", used(1), used(2))
+        row("total - free - cache", used(1), used(2))
         row("total - available", mem[1, "MemTotal"] - mem[1, "MemAvailable"], mem[2, "MemTotal"] - mem[2, "MemAvailable"])
         split("AnonPages Shmem Slab SReclaimable SUnreclaim KernelStack PageTables Percpu VmallocUsed Buffers Cached", mf, " ")
         for (i = 1; i in mf; i++) row(mf[i], mem[1, mf[i]], mem[2, mf[i]])

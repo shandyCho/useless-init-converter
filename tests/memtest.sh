@@ -229,7 +229,7 @@ report() {
         if (nopss) print "  (some snapshots were taken without root: PSS rows are incomplete)"
         printf "  %-24s %10s %10s %10s\n", "", "systemd", "s6", "diff"
         row("total - available", "unavail")
-        row("used (as free)", "used")
+        row("total - free - cache", "used")
         row("AnonPages", "AnonPages"); row("Shmem", "Shmem"); row("SUnreclaim", "SUnreclaim")
         row("KernelStack", "KernelStack"); row("PageTables", "PageTables")
         row("PSS, all processes", "pss_all"); row("PSS, init", "pss_init")

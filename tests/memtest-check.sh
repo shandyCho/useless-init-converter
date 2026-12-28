@@ -64,6 +64,8 @@ check "report written" 'grep -q "^Memory comparison: " "$D/report.txt"'
 check "logged" 'grep -q "boot: snapshot in 0 s" "$W/log/log" && grep -q "^report: " "$W/log/log"'
 # Its own processes are left out of the snapshot.
 "$W/lib/memcompare.sh" snap --wait 0 --exclude-cgroup "$(sed 's/^0::\///; s/.*\///' /proc/self/cgroup)" "$W/excl" >/dev/null
+group() { (. "$TOP/tests/memcompare.sh" && group_of "$@"); }
+check "groups by the tools' names, cut to 15 bytes" '[ "$(for c in initconvertd initconvert-run initconvert-tim s6-supervise initconvert-jou s6-log systemd systemd-udevd; do group 2 $c; done | xargs)" = "init init init init logging logging user-manager other" ] && [ "$(group 1 systemd)" = init ]'
 check "--exclude-cgroup leaves out this cgroup" '! awk -F"\t" -v p=$$ "\$1 == \"proc\" && \$2 == p { f = 1 } END { exit !f }" "$W"/excl/*.tsv'
 
 echo "== run, uninstall"
