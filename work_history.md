@@ -14739,3 +14739,19 @@ The owner chose the versions: core 0.5.3, fdstore 0.2.2, journal-relay 0.2.2, li
 1. `packages/github-release.sh`, the VM runs on its RPMs, then the owner publishes (docs/PACKAGEBUILD pair, 2.4).
 2. After the release: the details of parts 294, 295 and 298 in the changelog pair.
 3. Part 299's steps 3 to 5.
+
+## 2026-12-28, part 302: 0.5.3 built and tested
+
+`packages/github-release.sh` on beb6280 ("Release 0.5.3"), exit 0, `%check` ran in each rpmbuild with no failure. ~/uinitconverter-release/assets: 10 RPMs (core 0.5.3-1.20261228133950.gbeb6280.fc45, fdstore 0.2.2, journal-relay 0.2.2, linkwatch 0.3.2, notify 0.2.0) and SHA256SUMS, all 10 sums right.
+
+**VM runs on these RPMs** (Enforcing, two VMs at a time), all 0 failed: `default` 96, with `BUS=broker` 96, `stuck` 129, `rollback` 114, `update` 128, `upgrade` from 0.5.2 65, `old-config` 44; vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7. `SYSLOG=syslog-ng` was run with part 298's build (part 300), not again. Not run: these RPMs on the real machine, which has the same program code from part 298.
+
+### Current state
+
+0.5.2 is published; 0.5.3 is built and waits for the owner to publish it. The owner's machine runs part 298's build.
+
+### Next steps
+
+1. Owner: push main, then the release with the tag v0.5.3 on beb6280 (docs/PACKAGEBUILD pair, 2.4).
+2. After the release: the details of parts 294, 295 and 298 in the changelog pair, and in those parts.
+3. Part 299's steps 3 to 5.
