@@ -65,7 +65,7 @@ impl Runner {
             return 0;
         }
         if matches!(self.unit.utype(), "mount" | "swap") {
-            match conditions::evaluate(&self.unit) {
+            match self.evaluate() {
                 ev if !ev.conditions_ok => {
                     self.st
                         .set(keys::CONDITION_FAILED, &ev.failure.unwrap_or_default());

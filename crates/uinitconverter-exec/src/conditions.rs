@@ -26,7 +26,51 @@ pub struct Evaluation {
     pub failure: Option<String>,
 }
 
+/// The unit's checks with the results that the runner recorded at its last
+/// start (Evaluation::record), 0 for the others. Nothing is looked at: the
+/// daemon answers any user with this, for any instance of a template.
+pub fn recorded(unit: &Unit, record: &str) -> Evaluation {
+    walk(unit, |c| {
+        let line = c.describe();
+        let state = |l: &str| l.strip_suffix(&line)?.strip_suffix(' ')?.parse().ok();
+        record.lines().find_map(state).unwrap_or(0)
+    })
+}
+
+impl CheckResult {
+    fn describe(&self) -> String {
+        format!(
+            "{}={}{}{}",
+            self.key,
+            if self.trigger { "|" } else { "" },
+            if self.negate { "!" } else { "" },
+            self.param
+        )
+    }
+}
+
+impl Evaluation {
+    /// A line for each check, its result first.
+    pub fn record(&self) -> String {
+        let all = self.conditions.iter().chain(&self.asserts);
+        all.map(|c| format!("{} {}\n", c.state, c.describe()))
+            .collect()
+    }
+}
+
 pub fn evaluate(unit: &Unit) -> Evaluation {
+    walk(unit, |c| {
+        let kind = c.key.trim_start_matches("Condition");
+        let kind = kind.strip_prefix("Assert").unwrap_or(kind);
+        if check(kind, &c.param) != c.negate {
+            1
+        } else {
+            -1
+        }
+    })
+}
+
+fn walk(unit: &Unit, state: impl Fn(&CheckResult) -> i32) -> Evaluation {
     let mut ev = Evaluation {
         conditions_ok: true,
         asserts_ok: true,
@@ -35,9 +79,9 @@ pub fn evaluate(unit: &Unit) -> Evaluation {
     for (prefix, is_assert) in [("Condition", false), ("Assert", true)] {
         let mut results = Vec::new();
         for key in unit.file.keys_in("Unit") {
-            let Some(kind) = key.strip_prefix(prefix) else {
+            if !key.starts_with(prefix) {
                 continue;
-            };
+            }
             for raw in unit.get_all("Unit", key) {
                 let mut p = raw.as_str();
                 let trigger = p.starts_with('|');
@@ -48,14 +92,15 @@ pub fn evaluate(unit: &Unit) -> Evaluation {
                 if negate {
                     p = p[1..].trim_start();
                 }
-                let ok = check(kind, p) != negate;
-                results.push(CheckResult {
+                let mut result = CheckResult {
                     key: key.to_string(),
                     trigger,
                     negate,
                     param: p.to_string(),
-                    state: if ok { 1 } else { -1 },
-                });
+                    state: 0,
+                };
+                result.state = state(&result);
+                results.push(result);
             }
         }
         let normal_ok = results.iter().filter(|r| !r.trigger).all(|r| r.state > 0);
@@ -278,5 +323,28 @@ mod tests {
         assert!(user_is("root", 0) && user_is("0", 0) && user_is("@system", 0));
         assert!(!user_is("root", 60578) && !user_is("@system", 60578));
         assert!(user_is("60578", 60578) && user_is("@system", 42));
+    }
+
+    /// The daemon shows what the runner found, and looks at nothing itself.
+    #[test]
+    fn results_are_those_recorded() {
+        let text = "[Unit]\nConditionPathExists=/\nConditionPathExists=|!/etc\nAssertPathExists=/\n[Service]\n";
+        let unit = crate::test_unit(text);
+        let states = |ev: &Evaluation| {
+            let all = ev.conditions.iter().chain(&ev.asserts);
+            all.map(|c| c.state).collect::<Vec<_>>()
+        };
+        let ev = evaluate(&unit);
+        assert_eq!(states(&ev), [1, -1, 1]);
+        assert_eq!(states(&recorded(&unit, &ev.record())), [1, -1, 1]);
+        assert_eq!(states(&recorded(&unit, "")), [0, 0, 0]);
+        // A unit file changed since: only what was checked.
+        assert_eq!(
+            states(&recorded(
+                &unit,
+                "1 ConditionPathExists=/usr\n1 AssertPathExists=/\n"
+            )),
+            [0, 0, 1]
+        );
     }
 }

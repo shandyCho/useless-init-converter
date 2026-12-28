@@ -118,6 +118,9 @@ pub mod keys {
     pub const RESULT: &str = "result";
     pub const CONDITION_FAILED: &str = "condition-failed";
     pub const ASSERT_FAILED: &str = "assert-failed";
+    /// The last start's Condition*= and Assert*= checks with their results
+    /// (conditions.rs, record() and recorded()).
+    pub const CONDITIONS: &str = "conditions";
     pub const STATUS_TEXT: &str = "status";
     /// Kept after the process ended (utmp's logout record): what signals or
     /// shows it goes through UnitState::process().

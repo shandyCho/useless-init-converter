@@ -100,14 +100,20 @@ impl Target {
             .body()
             .deserialize::<(zbus::zvariant::OwnedObjectPath,)>()
             .map_err(|e| e.to_string())?;
-        let rule = zbus::MatchRule::builder()
+        let mut rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("org.freedesktop.DBus.Properties")
             .and_then(|b| b.member("PropertiesChanged"))
             .and_then(|b| b.path(path.as_str().to_string()))
-            .map_err(|e| e.to_string())?
-            .build();
-        let changes = zbus::MessageStream::for_match_rule(rule, &conn, None)
+            .map_err(|e| e.to_string())?;
+        // On the bus anybody can send such a signal; the daemon's own socket
+        // has no sender names.
+        if conn.is_bus() {
+            rule = rule
+                .sender("org.freedesktop.systemd1")
+                .map_err(|e| e.to_string())?;
+        }
+        let changes = zbus::MessageStream::for_match_rule(rule.build(), &conn, None)
             .await
             .map_err(|e| e.to_string())?;
         Ok(Target {

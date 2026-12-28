@@ -335,9 +335,19 @@ impl Runner {
                 .any(|k| self.st.has(k))
     }
 
+    /// Condition*= and Assert*=, recorded for the daemon to show.
+    fn evaluate(&self) -> conditions::Evaluation {
+        let ev = conditions::evaluate(&self.unit);
+        match ev.record() {
+            r if r.is_empty() => self.st.clear(keys::CONDITIONS),
+            r => self.st.set(keys::CONDITIONS, &r),
+        }
+        ev
+    }
+
     /// Conditions and ExecCondition=. Ok(false) means "skip".
     fn check_conditions(&self) -> Result<bool, String> {
-        let ev = conditions::evaluate(&self.unit);
+        let ev = self.evaluate();
         if !ev.asserts_ok {
             let why = ev.failure.unwrap_or_default();
             self.st.set(keys::ASSERT_FAILED, &why);

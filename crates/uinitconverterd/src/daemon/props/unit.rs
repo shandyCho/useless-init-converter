@@ -247,8 +247,7 @@ impl Daemon {
             Value::from(mono(keys::INACTIVE_EXIT)),
         );
 
-        // Conditions are evaluated lazily for display only.
-        let ev = conditions::evaluate(unit);
+        let ev = conditions::recorded(unit, &st.get(keys::CONDITIONS).unwrap_or_default());
         let conv = |v: &[conditions::CheckResult]| -> Vec<(String, bool, bool, String, i32)> {
             v.iter()
                 .map(|r| (r.key.clone(), r.trigger, r.negate, r.param.clone(), r.state))
