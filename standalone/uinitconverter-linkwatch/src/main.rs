@@ -195,9 +195,16 @@ fn comm(proc_dir: &Path, pid: u32) -> Option<String> {
 /// Whether another process holds a lock on `path`, as skalibs'
 /// fd_islocked() asks (s6-supervise's supervise/lock, fcntl locks).
 fn lock_held(path: &Path) -> bool {
-    let Ok(f) = fs::File::open(path) else {
+    // The directory is what a waiter's descriptor names: a FIFO there would
+    // block the open.
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32)
+        .open(path);
+    let Ok(f) = f else { return false };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
         return false;
-    };
+    }
     matches!(
         fcntl_getlk(&f, &Flock::from(FlockType::ReadLock)),
         Ok(Some(_))
@@ -448,6 +455,16 @@ mod tests {
             e.raw_os_error(),
             Some(rustix::io::Errno::NXIO.raw_os_error())
         );
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn a_fifo_for_a_lock_doesnt_block() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-lw-lock-{}", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        make_fifo(&tmp);
+        assert!(!lock_held(&tmp));
         let _ = fs::remove_file(&tmp);
     }
 
