@@ -28,9 +28,10 @@ wait once it has lasted 10 seconds, for directories whose supervisor runs.
 cargo build --release --offline
 
 %check
-# The tests' files: not in /tmp, where other users can make them first.
-export TMPDIR=$PWD/target/check-tmp
-mkdir -p "$TMPDIR"
+# The tests' files: in a directory of their own, as other users can make names
+# in /tmp first. Its path is short, for the sockets in it.
+export TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
 cargo test --release --offline
 
 %install

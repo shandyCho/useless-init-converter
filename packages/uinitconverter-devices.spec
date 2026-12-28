@@ -44,9 +44,10 @@ cd %{uinitconverter_target}/src
 cargo build --release --offline -p uinitconverter-devices
 
 %check
-# The tests' files: not in /tmp, where other users can make them first.
-export TMPDIR=$PWD/target/check-tmp
-mkdir -p "$TMPDIR"
+# The tests' files: in a directory of their own, as other users can make names
+# in /tmp first. Its path is short, for the sockets in it.
+export TMPDIR=$(mktemp -d)
+trap 'rm -rf "$TMPDIR"' EXIT
 export UINITCONVERTER_BUILD=%{version}-%{release}
 # The library crates it is built from too: they are not packaged.
 cargo test --release --offline -p uinitconverter-devices -p uinitconverter-base -p uinitconverter-client -p uinitconverter-version

@@ -861,7 +861,7 @@ mod tests {
     #[test]
     fn the_notify_sockets_path_is_hidden() {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = std::env::temp_dir().join(format!("uinitconverter-nsock-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nsock-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("units")).unwrap();
         // Readable, as an older version left it.
