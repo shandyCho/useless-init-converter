@@ -525,7 +525,13 @@ grep -q "inst@h.service: s6-svscan did not release" "$W/daemon.log" && ok "the s
 # Repaired, the next scan completes and ends the supervisor left behind.
 rm -f "$scan/dangling"
 s6-svscanctl -an "$scan"
-left() { pgrep -u "$(id -u)" -f '^s6-supervise inst@h\.service(/log)?$' >/dev/null; }
+# This run's only: another sandbox beside it has an inst@h too.
+left() {
+    for p in $(pgrep -u "$(id -u)" -f '^s6-supervise inst@h\.service(/log)?$'); do
+        case $(readlink "/proc/$p/cwd") in "$(readlink -f "$R")"/*) return 0 ;; esac
+    done
+    return 1
+}
 tries=25
 while [ $tries -gt 0 ] && left; do tries=$((tries - 1)); sleep 0.2; done
 left && bad "inst@h's supervisor still runs after the scan directory was repaired" || ok "repaired scan directory ends the leftover supervisor"
