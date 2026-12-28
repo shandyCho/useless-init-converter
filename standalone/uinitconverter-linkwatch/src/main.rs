@@ -460,8 +460,10 @@ mod tests {
 
     #[test]
     fn a_fifo_for_a_lock_doesnt_block() {
-        let tmp =
-            std::env::temp_dir().join(format!("uinitconverter-lw-lock-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!(
+            "uinitconverter-lw-lock-fifo-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_file(&tmp);
         make_fifo(&tmp);
         assert!(!lock_held(&tmp));
