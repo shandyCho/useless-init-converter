@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::Daemon;
+use super::{held, Daemon};
 use crate::config::runner_cmd;
 use crate::index::Kind;
 use crate::loader::{self, Unit};
@@ -203,17 +203,27 @@ impl Daemon {
         if self.transient.lock().unwrap().contains_key(&id) {
             return "done";
         }
-        let lock = self.unit_lock(&id);
-        let _guard = lock.lock().await;
-        if self.kind_of(&id).is_some() {
+        // Units that need each other: this job, or the one that waits for
+        // it, is starting it.
+        if held::is_held(&id) {
+            return "done";
+        }
+        let Some(_guard) = self.waits.lock(&id, self.unit_lock(&id)).await else {
+            return "done";
+        };
+        held::holding(&id, self.start_locked(&id, &unit)).await
+    }
+
+    async fn start_locked(&self, id: &str, unit: &Unit) -> &'static str {
+        if self.kind_of(id).is_some() {
             let active = self.active_atoms().await;
-            if self.unit_status(&id, &active, &unit).await.active == "active" {
+            if self.unit_status(id, &active, unit).await.active == "active" {
                 return "done";
             }
-            return self.do_start(&id, &unit, false).await;
+            return self.do_start(id, unit, false).await;
         }
-        if self.can_be_dynamic(&id, &unit) {
-            return Box::pin(self.dyn_start(&id, &unit)).await;
+        if self.can_be_dynamic(id, unit) {
+            return Box::pin(self.dyn_start(id, unit)).await;
         }
         // Not loadable, excluded, or a type we do not run: treat as satisfied,
         // as the generator does for dropped dependencies.

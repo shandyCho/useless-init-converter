@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio::process::Command;
 
-use super::Daemon;
+use super::{held, Daemon};
 use crate::config::runner_cmd;
 use crate::index::{stop_atom, Kind};
 use crate::loader::Unit;
@@ -165,7 +165,7 @@ impl Daemon {
     ) -> &'static str {
         self.stop_conflicts(id, unit).await;
         self.unmark_stopped_targets(id);
-        self.repair_requirements(id, unit, 0).await;
+        self.repair_requirements(id, unit).await;
         let kind = self.kind_of(id);
         let active = self.active_atoms().await;
         match kind {
@@ -354,15 +354,16 @@ impl Daemon {
     /// Before starting a unit, retry required units that failed earlier or
     /// were stopped during their start: s6-rc still considers them "up", so
     /// it would not run them again.
-    pub(super) async fn repair_requirements(&self, id: &str, unit: &Unit, depth: u32) {
-        if depth > 8 {
+    pub(super) async fn repair_requirements(&self, id: &str, unit: &Unit) {
+        if held::depth() > 8 {
             return;
         }
         let mut deps = unit.get_words("Unit", "Requires");
         deps.extend(unit.get_words("Unit", "BindsTo"));
         for d in deps {
             let (did, du) = self.load_unit(&d);
-            if did == id || self.kind_of(&did).is_none() {
+            // Also one that this job is starting: units that need each other.
+            if did == id || held::is_held(&did) || self.kind_of(&did).is_none() {
                 continue;
             }
             let active = self.active_atoms().await;
@@ -372,8 +373,8 @@ impl Daemon {
                 || dep_state.has(keys::DEPENDENCY_FAILED)
                 || dep_state.has(keys::PARKED)
             {
-                Box::pin(self.repair_requirements(&did, &du, depth + 1)).await;
-                Box::pin(self.do_start(&did, &du, false)).await;
+                // Its own requirements first (do_start).
+                Box::pin(held::holding(&did, self.do_start(&did, &du, false))).await;
             }
         }
     }

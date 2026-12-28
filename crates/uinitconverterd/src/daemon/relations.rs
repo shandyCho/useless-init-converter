@@ -6,11 +6,12 @@
 //! (work_history part 137).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use zbus::zvariant::Value;
 
-use super::Daemon;
+use super::{held, Daemon};
 use crate::loader::Unit;
 use crate::state::keys;
 
@@ -262,6 +263,21 @@ impl Daemon {
         .await;
     }
 
+    /// Stop the service whose run `run` sent STOPPING=1.
+    async fn stop_stopping(&self, id: &str, unit: &Unit, run: &str) {
+        let lock = self.unit_lock(id);
+        let _guard = lock.lock().await;
+        // chronyd sends it whenever it is stopped, also by a restart: by now
+        // another run can be up.
+        let state = crate::state::for_unit(&self.cfg.run_dir, id);
+        if state.get(keys::INVOCATION).unwrap_or_default() != run || !self.is_up(id, unit).await {
+            return;
+        }
+        eprintln!("initconvertd: {id} sent STOPPING=1, stopping it");
+        held::holding(id, self.run_job(id, unit, "stop", "replace")).await;
+        self.emit_state(id).await;
+    }
+
     /// State changes not caused by a job on that unit (a service that
     /// exited, a stop by Conflicts= or PartOf=): the runner's state files
     /// are replaced by rename, so a unit's directory mtime moves at every
@@ -270,7 +286,7 @@ impl Daemon {
     /// with watch_dynamic), a PropertiesChanged. The leader of a GNOME
     /// session waits on exactly that for graphical-session-pre.target.
     pub(super) async fn watch_states(
-        &self,
+        self: &Arc<Self>,
         mtimes: &mut HashMap<String, SystemTime>,
         last: &mut HashMap<String, (String, String)>,
     ) {
@@ -291,7 +307,7 @@ impl Daemon {
         if changed.is_empty() {
             return;
         }
-        let mut active = self.active_atoms().await;
+        let active = self.active_atoms().await;
         for name in changed {
             let (id, unit) = self.load_unit(&name);
             if !unit.is_loaded() || self.dynamic_kind(&id).is_some() {
@@ -301,16 +317,9 @@ impl Daemon {
             let stopping = state.get(keys::STOPPING);
             state.clear(keys::STOPPING);
             if let (Some(run), true) = (stopping, self.is_up(&id, &unit).await) {
-                let lock = self.unit_lock(&id);
-                let _guard = lock.lock().await;
-                // chronyd sends it whenever it is stopped, also by a restart:
-                // by now another run can be up.
-                let same = state.get(keys::INVOCATION).unwrap_or_default() == run;
-                if same && self.is_up(&id, &unit).await {
-                    eprintln!("initconvertd: {id} sent STOPPING=1, stopping it");
-                    Box::pin(self.run_job(&id, &unit, "stop", "replace")).await;
-                }
-                active = self.active_atoms().await;
+                // Beside this: the service can take its whole stop timeout.
+                let (daemon, id, unit) = (self.clone(), id.clone(), unit.clone());
+                tokio::spawn(async move { daemon.stop_stopping(&id, &unit, &run).await });
             }
             let st = self.shown_status(&id, &active, &unit).await;
             let cur = (st.active.to_string(), st.sub.to_string());

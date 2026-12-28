@@ -13,6 +13,7 @@ mod changes;
 mod dispatch;
 mod dynamic;
 mod errors;
+mod held;
 mod introspect;
 mod jobs;
 mod manager;
@@ -141,6 +142,8 @@ pub struct Daemon {
     pub markers: Mutex<BTreeMap<String, BTreeSet<String>>>,
     /// Jobs on the same unit run one after another.
     unit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Who waits for which of them (see held.rs).
+    waits: held::Waits,
     /// AttachProcessesToUnit calls of the same user run one after another.
     attach_turns: scopes::AttachTurns,
     /// Parsed unit files (cleared by Reload and unit file operations).
@@ -648,6 +651,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         dynamic: Mutex::new(BTreeMap::new()),
         markers: Mutex::new(BTreeMap::new()),
         unit_locks: Mutex::new(HashMap::new()),
+        waits: held::Waits::default(),
         attach_turns: scopes::AttachTurns::default(),
         unit_cache: Mutex::new(HashMap::new()),
         file_state_cache: Mutex::new(HashMap::new()),

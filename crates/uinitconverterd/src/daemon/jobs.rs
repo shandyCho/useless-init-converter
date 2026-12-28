@@ -493,7 +493,7 @@ impl Daemon {
         } else if let Some(r) = merged_result {
             r
         } else {
-            self.run_job(id, unit, jtype, mode).await
+            held::holding(id, self.run_job(id, unit, jtype, mode)).await
         };
         if jtype == "start" {
             let seq = self
