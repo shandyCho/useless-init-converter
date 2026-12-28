@@ -3,9 +3,10 @@
 //! the same arguments. Generated databases from before the split call
 //! `/usr/libexec/uinitconverter/uinitconverter run|finish|...`, which still works.
 
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{exit, Command};
+use std::process::{exit, Command, Stdio};
 
 use uinitconverter_base::config::tool_path;
 
@@ -152,8 +153,54 @@ fn log(opts: &[String], rest: &[String]) -> ! {
     if !follow {
         tail.arg("200");
     }
-    let err = tail.arg(&file).exec();
-    die(format!("tail {}: {err}", file.display()))
+    tail.arg(&file);
+    // What a service prints is anyone's text: on a terminal, no escape
+    // sequences from it (journalctl does the same).
+    if !std::io::stdout().is_terminal() {
+        let err = tail.exec();
+        die(format!("tail {}: {err}", file.display()))
+    }
+    let mut child = tail
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| die(format!("tail {}: {e}", file.display())));
+    let shown = show(child.stdout.take().unwrap(), std::io::stdout());
+    if shown.is_err() {
+        let _ = child.kill();
+    }
+    exit(child.wait().ok().and_then(|s| s.code()).unwrap_or(1))
+}
+
+/// Copy lines with their control characters, except tabs, made visible.
+fn show(from: impl Read, mut to: impl Write) -> std::io::Result<()> {
+    let mut from = BufReader::new(from);
+    let mut line = Vec::new();
+    while from.by_ref().take(64 * 1024).read_until(b'\n', &mut line)? > 0 {
+        let mut text = String::new();
+        for c in String::from_utf8_lossy(&line).chars() {
+            match c {
+                '\n' | '\t' => text.push(c),
+                c if c.is_control() => text.push_str(&format!("\\x{:02x}", c as u32)),
+                c => text.push(c),
+            }
+        }
+        to.write_all(text.as_bytes())?;
+        to.flush()?;
+        line.clear();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn a_log_shows_no_escape_sequences() {
+    let mut out = Vec::new();
+    let log = "a\tb \x1b]0;x\x07\u{9b}31m \u{d55c}\nlast".as_bytes();
+    show(log, &mut out).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "a\tb \\x1b]0;x\\x07\\x9b31m \u{d55c}\nlast"
+    );
 }
 
 fn main() {
