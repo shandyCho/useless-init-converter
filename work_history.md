@@ -14609,3 +14609,26 @@ The owner asked for a reading of `/var/lib/uinitconverter/current/report.txt`, t
 1. Owner: reboot, then part 295's step 2 (the firewall before the network, `systemctl restart chronyd`).
 2. This part in the next build for the real machine and the next release.
 3. Part 295's steps 1, 3, 4 and 5 are still open.
+
+## 2026-12-28, part 297: `BindToDevice=` stays; part 295's build on the real machine
+
+No code change. main was pushed up to ef452bb before this entry.
+
+**Decided by the owner: `BindToDevice=` (9832e23, part 294) stays.** It is an exception to the scope rule: no unit on this machine sets it, and its caller is an administrator's own socket unit. Reasons: when it was ignored, a socket meant for one interface listened on all of them; the code is written, tested and installed. The other way was to refuse such a unit, as part 295 does for the address lists of IP sockets; that decision stays too.
+
+**Part 295's step 2, on the real machine** (its RPMs, g02915b4; booted at 10:29:19)
+- `running`, no failed units.
+- The firewall before the network: firewalld was up at 6.684 s, NetworkManager began to start at 6.821 s.
+- `systemctl restart chronyd` leaves chronyd running (the owner's check).
+- Not checked: AVC denials, the previous shutdown's logs.
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 295's build; part 296's changes are on main, not on that machine.
+
+### Next steps
+
+1. Part 296 in the next build for the real machine, then the next release (core, fdstore, journal-relay and linkwatch).
+2. The low findings: the local report.
+3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
