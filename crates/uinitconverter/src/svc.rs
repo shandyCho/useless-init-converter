@@ -10,6 +10,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{exit, Command};
 
+use crate::early::{has, restorecon};
 use uinitconverter_base::config::{Config, DEFAULT_CONFIG as CONF, DEFAULT_RUN_DIR, LIBEXEC};
 use uinitconverter_base::util::recent_deaths;
 
@@ -28,21 +29,6 @@ fn runner_confine(unit: &str, cmd: &[&str]) -> ! {
     let mut a = vec![uinitconverter_base::config::runner_cmd::CONFINE, unit, "--"];
     a.extend_from_slice(cmd);
     exec(&format!("{LIBEXEC}/initconvert-runner"), &a)
-}
-
-fn has(prog: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
-        .unwrap_or(false)
-}
-
-fn restorecon(path: &str) {
-    if has("restorecon") {
-        let _ = Command::new("restorecon")
-            .arg(path)
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
 }
 
 /// The last KEY= in uinitconverter.conf text: the leading word of letters
@@ -118,7 +104,7 @@ fn dbus() -> ! {
     // systemd creates it for dbus.socket with its file_contexts label
     // (system_dbusd_var_run_t); the socket inherits it, and confined services
     // may only connect to a socket with that label.
-    restorecon("/run/dbus");
+    restorecon(&["/run/dbus"]);
     if bus.as_deref() == Some("broker") {
         // A launcher that keeps exiting (s6 runs this again each time) gives
         // way to dbus-daemon after three tries in this boot.
@@ -201,7 +187,7 @@ fn syslog() -> ! {
     if !Path::new("/run/user").is_dir() {
         use std::os::unix::fs::DirBuilderExt;
         let _ = fs::DirBuilder::new().mode(0o755).create("/run/user");
-        restorecon("/run/user");
+        restorecon(&["/run/user"]);
     }
     let rsyslog = || -> ! {
         runner_confine(

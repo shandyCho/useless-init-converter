@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 use std::process::exit;
 
 use uinitconverter_base::config::Config;
@@ -98,21 +97,8 @@ fn reload_via_daemon(cfg: &Config) -> i32 {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // --config PATH before or after the command (generated scripts and the
-    // uinitconverter front end put it after), up to a "--".
-    let mut config_path: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < args.len() && args[i] != "--" {
-        if args[i] == "--config" {
-            args.remove(i);
-            if i >= args.len() {
-                die("--config needs a path");
-            }
-            config_path = Some(PathBuf::from(args.remove(i)));
-        } else {
-            i += 1;
-        }
-    }
+    let config_path =
+        uinitconverter_base::config::take_config_arg(&mut args).unwrap_or_else(|e| die(&e));
     let Some(cmd) = args.first().cloned() else {
         eprint!("{USAGE}");
         exit(1);

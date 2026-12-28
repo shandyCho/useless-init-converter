@@ -1,7 +1,6 @@
 //! initconvert-timers: runs .timer and .path units, each as its own s6
 //! longrun, and asks initconvertd to start the unit they trigger.
 
-use std::path::PathBuf;
 use std::process::exit;
 
 pub(crate) use uinitconverter_base::{config, loader, state, util};
@@ -52,19 +51,7 @@ fn unit_arg(args: &[String]) -> String {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut config_path: Option<PathBuf> = None;
-    while args.first().map(|a| a == "--config").unwrap_or(false) {
-        args.remove(0);
-        if args.is_empty() {
-            die("--config needs a path");
-        }
-        config_path = Some(PathBuf::from(args.remove(0)));
-    }
-    // Generated scripts put --config after the command name.
-    if args.len() > 2 && args[1] == "--config" {
-        config_path = Some(PathBuf::from(args.remove(2)));
-        args.remove(1);
-    }
+    let config_path = config::take_config_arg(&mut args).unwrap_or_else(|e| die(&e));
     let Some(cmd) = args.first().cloned() else {
         eprint!("{USAGE}");
         exit(1);

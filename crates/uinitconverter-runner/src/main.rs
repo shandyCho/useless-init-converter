@@ -1,7 +1,6 @@
 //! initconvert-runner: runs one systemd service under s6, called from the
 //! scripts initconvert-gen writes and by initconvertd.
 
-use std::path::PathBuf;
 use std::process::exit;
 
 pub(crate) use uinitconverter_base::{
@@ -179,15 +178,7 @@ fn setup_failed(cfg: &Config, cmd: Cmd, unit: &str, e: &str) -> i32 {
             if cmd == Cmd::Up {
                 return 0;
             }
-            unsafe {
-                if libc::fcntl(3, libc::F_GETFD) >= 0 {
-                    libc::write(3, b"\n".as_ptr() as *const libc::c_void, 1);
-                    libc::close(3);
-                }
-                loop {
-                    libc::pause();
-                }
-            }
+            runner::ready_and_wait()
         }
         Cmd::Finish => 125,
         Cmd::Down | Cmd::StopAtom => 0,
@@ -202,19 +193,7 @@ fn setup_failed(cfg: &Config, cmd: Cmd, unit: &str, e: &str) -> i32 {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut config_path: Option<PathBuf> = None;
-    while args.first().map(|a| a == "--config").unwrap_or(false) {
-        args.remove(0);
-        if args.is_empty() {
-            die("--config needs a path");
-        }
-        config_path = Some(PathBuf::from(args.remove(0)));
-    }
-    // Generated scripts put --config after the command name.
-    if args.len() > 2 && args[1] == "--config" {
-        config_path = Some(PathBuf::from(args.remove(2)));
-        args.remove(1);
-    }
+    let config_path = config::take_config_arg(&mut args).unwrap_or_else(|e| die(&e));
     let Some(cmd) = args.first().cloned() else {
         eprint!("{USAGE}");
         exit(1);

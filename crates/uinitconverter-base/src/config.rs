@@ -281,6 +281,26 @@ pub mod timers_cmd {
 /// JOURNAL=no: the distribution's syslog daemons, whichever SYSLOG= picks.
 const SYSLOG_UNITS: &[&str] = &["rsyslog.service", "syslog-ng.service", "syslog.service"];
 
+/// Take `--config PATH` out of a tool's arguments: before or after the
+/// command (generated scripts and the initconvert front end put it after),
+/// up to a "--". The last one counts.
+pub fn take_config_arg(args: &mut Vec<String>) -> Result<Option<PathBuf>, String> {
+    let mut path = None;
+    let mut i = 0;
+    while i < args.len() && args[i] != "--" {
+        if args[i] != "--config" {
+            i += 1;
+            continue;
+        }
+        args.remove(i);
+        if i >= args.len() {
+            return Err("--config needs a path".into());
+        }
+        path = Some(PathBuf::from(args.remove(i)));
+    }
+    Ok(path)
+}
+
 impl Config {
     /// Whether rc.shutdown has marked the system as going down
     /// (SHUTTING_DOWN in RUN_DIR).
@@ -643,6 +663,39 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every place the generated scripts, the daemon and the front end put
+    /// --config; a program's own after "--" stays its own.
+    #[test]
+    fn config_arg() {
+        let take = |line: &str| {
+            let mut a: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let path = take_config_arg(&mut a).map(|p| p.map(|p| p.display().to_string()));
+            (path, a.join(" "))
+        };
+        let some = |p: &str| Ok(Some(p.to_string()));
+        assert_eq!(
+            take("run -- a.service"),
+            (Ok(None), "run -- a.service".into())
+        );
+        for l in [
+            "--config /c run -- a",
+            "run --config /c -- a",
+            "--config /b run --config /c -- a",
+        ] {
+            assert_eq!(take(l), (some("/c"), "run -- a".into()), "{l}");
+        }
+        assert_eq!(
+            take("confine --config /c -- a -- prog --config /own"),
+            (some("/c"), "confine -- a -- prog --config /own".into())
+        );
+        assert_eq!(
+            take("notify-helper --config-file /c"),
+            (Ok(None), "notify-helper --config-file /c".into())
+        );
+        assert!(take("run --config").0.is_err());
+        assert_eq!(take(""), (Ok(None), String::new()));
+    }
 
     /// The shutdown marker's contract: rc.shutdown writes
     /// DEFAULT_RUN_DIR/SHUTTING_DOWN, and the readers' Config (RUN_DIR's

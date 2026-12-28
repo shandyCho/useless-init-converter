@@ -94,6 +94,20 @@ pub struct Runner {
     conn_name: String,
 }
 
+/// Ready for s6 on fd 3 (if it gave one) without a service, and wait: the
+/// caller recorded a failed start, which s6 must not restart every second.
+pub fn ready_and_wait() -> ! {
+    unsafe {
+        if libc::fcntl(3, libc::F_GETFD) >= 0 {
+            libc::write(3, b"\n".as_ptr() as *const libc::c_void, 1);
+            libc::close(3);
+        }
+        loop {
+            libc::pause();
+        }
+    }
+}
+
 fn log(unit: &str, msg: &str) {
     eprintln!("uinitconverter[{unit}]: {msg}");
     util::syslog_line(libc::LOG_ERR, &format!("{unit}: {msg}"));

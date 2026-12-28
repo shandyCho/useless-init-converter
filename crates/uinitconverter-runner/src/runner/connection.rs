@@ -46,15 +46,7 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
         st.set(keys::RESULT, result::RESOURCES);
         st.set(keys::START_FAILED, e);
         st.stamp(keys::INACTIVE_ENTER);
-        unsafe {
-            if libc::fcntl(3, libc::F_GETFD) >= 0 {
-                libc::write(3, b"\n".as_ptr() as *const libc::c_void, 1);
-                libc::close(3);
-            }
-            loop {
-                libc::pause();
-            }
-        }
+        ready_and_wait()
     };
     let tmpl = crate::snapshot::Units::new(cfg)
         .get(&acceptspec::template(&sock))
