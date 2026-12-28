@@ -49,6 +49,14 @@ expect_eq() {
     [ "$2" = "$3" ] && ok "$1" || bad "$1: expected '$3', got '$2'"
 }
 
+# own_procs REGEX: this sandbox's processes with such a command line, by
+# their working directory (another sandbox beside it has the same units).
+own_procs() {
+    for p in $(pgrep -u "$(id -u)" -f "$1"); do
+        case $(readlink "/proc/$p/cwd") in "$(readlink -f "$R")"/*) echo "$p" ;; esac
+    done
+}
+
 lines() { wc -l 2>/dev/null <"$1" || echo 0; }
 # last_new FILE COUNT: FILE's last line if it grew past COUNT lines, so a
 # line left by an earlier run doesn't pass for the new one.
@@ -119,7 +127,7 @@ expect_state notifier.service active/running
 expect_eq "notify STATUS= relayed" "$(prop notifier.service Service StatusText)" "all good"
 # The notify helper re-executes the runner, so it doesn't keep the whole
 # runner's memory, and keeps only its socket (not the service's fds).
-helper=$(pgrep -u "$(id -u)" -f 'initconvert-runner notify-helper .*--unit notifier\.service$' | head -1)
+helper=$(own_procs 'initconvert-runner notify-helper .*--unit notifier\.service$' | head -1)
 [ -n "$helper" ] && ok "notify helper re-executed" || bad "no notify-helper process for notifier.service"
 anon=$(awk '/^RssAnon:/ {print $2}' "/proc/$helper/status" 2>/dev/null)
 [ "${anon:-99999}" -lt 1024 ] && ok "notify helper small (RssAnon ${anon} kB)" || bad "notify helper RssAnon ${anon:-?} kB"
@@ -140,7 +148,7 @@ expect_eq "ExecStartPost= ran with \$MAINPID" "$(cat "$R/notifier-post.out" 2>/d
 # The notify helper must block in poll() after READY=1, not spin.
 ticks() {
     t=0
-    for p in $(pgrep -u "$(id -u)" -f 'initconvert-runner notify-helper .*--unit notifier\.service$'); do
+    for p in $(own_procs 'initconvert-runner notify-helper .*--unit notifier\.service$'); do
         t=$((t + $(awk '{print $14 + $15}' "/proc/$p/stat" 2>/dev/null || echo 0)))
     done
     echo "$t"
@@ -185,6 +193,19 @@ expect_eq "flappy hit start limit" "$(prop flappy.service Service Result)" "star
 expect_eq "StartLimitInterval= is StartLimitIntervalSec=" "$(prop flappy.service Unit StartLimitIntervalUSec)" "60000000"
 expect_state cond.service inactive/dead
 expect_eq "condition result" "$(prop cond.service Unit ConditionResult)" "false"
+# Asking for a unit's checks makes none: only a start does.
+checks() { $B get-property $DEST "$(upath "$1")" org.freedesktop.systemd1.Unit Conditions; }
+expect_eq "a condition that was not checked" "$(checks condpath@etc.service)" \
+    'a(sbbsi) 1 "ConditionPathExists" false false "/etc" 0'
+call StartUnit ss condpath@etc.service replace
+expect_state condpath@etc.service active/exited
+expect_eq "a condition that was met" "$(checks condpath@etc.service)" \
+    'a(sbbsi) 1 "ConditionPathExists" false false "/etc" 1'
+call StartUnit ss condpath@none.service replace
+expect_state condpath@none.service inactive/dead
+expect_eq "a condition that was not met" "$(checks condpath@none.service)" \
+    'a(sbbsi) 1 "ConditionPathExists" false false "/none" -1'
+call StopUnit ss condpath@etc.service replace
 expect_state sock.service active/running
 case "$(cat "$R/sock.out" 2>/dev/null)" in
     "fds=1 names=sock.socket"*) ok "LISTEN_FDS passed" ;;
@@ -340,6 +361,13 @@ section "markers (package updates)"
 # them: needs-restart try-restarts, needs-reload reloads if active.
 old=$(prop hello.service Service MainPID)
 rm -f "$R/reload.out"
+for n in ../../etc /etc; do
+    call RefUnit s "$n" >/dev/null && bad "RefUnit took $n" || ok "RefUnit refuses $n"
+done
+call SetUnitProperties 'sba(sv)' hello.service true 1 MemoryMax t 1000000 >/dev/null \
+    && bad "MemoryMax= of a loaded unit: success without effect" || ok "MemoryMax= of a loaded unit is refused"
+call SetUnitProperties 'sba(sv)' hello.service true 1 CPUWeight t 50 \
+    && ok "CPUWeight= is accepted (uresourced)" || bad "CPUWeight= was refused"
 call SetUnitProperties 'sba(sv)' hello.service true 1 Markers as 1 +needs-restart
 call SetUnitProperties 'sba(sv)' reloadable.service true 1 Markers as 1 +needs-reload
 call SetUnitProperties 'sba(sv)' once.service true 1 Markers as 1 +needs-restart
@@ -507,6 +535,22 @@ expect_state inst@d.service active/running
 expect_eq "concurrent starts ran prep@d once" "$(grep -cx "up d" "$R/prep.out")" "1"
 call StopUnit ss prep@d.service replace
 expect_state inst@d.service inactive/dead
+# A restart brings back what is bound to the unit, which needs the unit: the
+# job must not wait for its own lock. Nor two jobs for each other's.
+call StartUnit ss inst@e.service replace
+expect_state inst@e.service active/running
+call RestartUnit ss prep@e.service replace
+expect_state inst@e.service active/running 75
+expect_eq "restart of prep@e ran it again" "$(grep -cx "up e" "$R/prep.out")" "2"
+call StopUnit ss prep@e.service replace
+expect_state prep@e.service inactive/dead
+call StartUnit ss ma@1.service replace
+call StartUnit ss mb@1.service replace
+expect_state ma@1.service active/exited 75
+expect_state mb@1.service active/exited 75
+expect_eq "units that need each other ran once" "$(sort "$R/mutual.out" | uniq -c | awk '{print $1}' | sort -u)" "1"
+call StopUnit ss ma@1.service replace
+expect_state ma@1.service inactive/dead
 # While s6-svscan can't stat an entry of the scan directory (a failed
 # s6-rc-update left one dangling) it aborts every scan and ends no
 # supervisor: the stop must not wait for that forever (logind's stop of
@@ -525,13 +569,7 @@ grep -q "inst@h.service: s6-svscan did not release" "$W/daemon.log" && ok "the s
 # Repaired, the next scan completes and ends the supervisor left behind.
 rm -f "$scan/dangling"
 s6-svscanctl -an "$scan"
-# This run's only: another sandbox beside it has an inst@h too.
-left() {
-    for p in $(pgrep -u "$(id -u)" -f '^s6-supervise inst@h\.service(/log)?$'); do
-        case $(readlink "/proc/$p/cwd") in "$(readlink -f "$R")"/*) return 0 ;; esac
-    done
-    return 1
-}
+left() { own_procs '^s6-supervise inst@h\.service(/log)?$' | grep -q .; }
 tries=25
 while [ $tries -gt 0 ] && left; do tries=$((tries - 1)); sleep 0.2; done
 left && bad "inst@h's supervisor still runs after the scan directory was repaired" || ok "repaired scan directory ends the leftover supervisor"
@@ -542,7 +580,7 @@ call StartUnit ss quit@3.service replace
 expect_state quitter@0.service active/running
 expect_state quit@0.service inactive/dead
 expect_state quit@3.service failed/failed
-gone() { [ ! -e "$R/run/dyn/$1" ] && ! pgrep -u "$(id -u)" -xf "s6-supervise $1" >/dev/null; }
+gone() { [ ! -e "$R/run/dyn/$1" ] && ! own_procs "^s6-supervise $1\$" | grep -q .; }
 tries=100
 while [ $tries -gt 0 ] && ! { gone quit@0.service && gone quit@3.service; }; do tries=$((tries - 1)); sleep 0.2; done
 gone quit@0.service && ok "an ended instance's supervisor goes" || bad "quit@0's supervisor still there"
@@ -2203,9 +2241,16 @@ rm -f "$R/run/shutting-down"
 $L -b -d change fw-gate.service
 rm -f "$R/fw-gate.pids"
 : > "$R/fw-hang"
-timeout 60 "$IC" rc start-before-network default 30000 --live "$R/live" > "$W/first.out" 2>&1 &
-hold=$!
-wait_file "$R/fw-gate.pids"
+# At boot no initconvertd runs yet; here it can be reading s6-rc's state, and
+# the change is refused then.
+for _ in 1 2 3; do
+    timeout 60 "$IC" rc start-before-network default 30000 --live "$R/live" > "$W/first.out" 2>&1 &
+    hold=$!
+    wait_file "$R/fw-gate.pids"
+    [ ! -s "$R/fw-gate.pids" ] && grep -q 'unable to take locks' "$W/first.out" || break
+    wait $hold
+done
+[ -s "$R/fw-gate.pids" ] || cat "$W/first.out"
 : > "$R/run/shutting-down"
 stop_starts "a firewall that hangs"
 wait $hold
@@ -2307,6 +2352,14 @@ done
 [ -e "$W/pub/sb/checked" ] && ok "and leaves it as it is" || bad "sandbox.sh deleted a work directory it refused"
 
 section "end state"
+# As `s6 live install` leaves it: closed at the next change.
+chmod 0644 "$R/live/lock"
+call RestartUnit ss hello.service replace
+tries=25
+while [ $tries -gt 0 ] && [ "$(stat -Lc %a "$R/live/lock")" != 600 ]; do tries=$((tries - 1)); sleep 0.2; done
+expect_eq "the daemon closes an open live lock" "$(stat -Lc %a "$R/live/lock")" 600
+expect_eq "unit texts are root's only" \
+    "$(find -L "$R/live/servicedirs" "$R/run/units" \( -path '*/data/unit' -o -name snapshot \) -type f -perm /077 2>/dev/null | wc -l)" 0
 # A shared lock needs only a file one can read: another user could hold up
 # every change (the reloads above made this live directory).
 expect_eq "s6-rc's locks are for their owner only" "$(stat -c %a "$R/live/lock" "$W/repo/lock" | tr '\n' ' ')" "600 600 "

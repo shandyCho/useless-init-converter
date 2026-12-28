@@ -517,6 +517,27 @@ ExecStart=/bin/sh -c 'echo up %i >> $R/prep.out; [ %i != d ] || sleep 1'
 # NetworkManager did): the daemon must still answer then.
 ExecStop=/bin/sh -c '[ %i != c ] || busctl --address=unix:path=$R/bus --timeout=10 call org.example.Late / org.example.Late Ping >/dev/null 2>&1; echo down %i >> $R/prep.out'
 EOF
+# Two that need each other, and one whose condition names a path of the
+# caller's choice.
+for p in "ma mb" "mb ma"; do
+    cat > "$U/${p% *}@.service" <<EOF
+[Unit]
+Requires=${p#* }@%i.service
+After=${p#* }@%i.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo ${p% *} %i >> $R/mutual.out; sleep 0.3'
+EOF
+done
+cat > "$U/condpath@.service" <<EOF
+[Unit]
+ConditionPathExists=/%I
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+EOF
 cat > "$U/inst@.service" <<EOF
 [Unit]
 Description=Instance %i (like user@)
