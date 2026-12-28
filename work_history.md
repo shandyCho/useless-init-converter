@@ -14905,3 +14905,27 @@ Parts 307 and 308 are local, not pushed and not on the real machine, which runs 
 
 1. The owner's decisions, each of which would make the project smaller: `initconvert-notify` (544 lines; only the sandbox tests call it; part 82 left it open for the owner); upgrades from 0.3.0 (automask, pin_live, reopen_logins); `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended: s6-fdholderd per unit.
 2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
+
+## 2026-12-28, part 309: no direct update from 0.3.0; initconvert-notify removed
+
+The owner took two of part 308's open decisions. Commits f9eabc5, 6e29588. Rust without the tests: 366 and 319 lines fewer (standalone's included).
+
+**Updates from 0.3.0 and older go through 0.4.0** (README's Update section). Rule for what went: what a system that has run 0.4.0 or later can't need.
+- AUTO_MASK='s leftovers (automask.rs, undo_auto_mask, and in initconvertd the unit locks and restarts around a reload), pin_live, reopen_logins, init's setup-fedora.sh and `s6/default` steps, %post's JOURNAL=/RESOLVED= migration, `Obsoletes: uinitconverter-user`, two sections of the packages README.
+- The fd store client's second PUT form, for a store from before <max> (older than 0.2.2). The servers still take that form: it is in the standalone tool's protocol, and tests use it.
+- **pin_live, checked before removing it:** s6-rc-set-install hands s6-rc-update the database's full path (s6-rc's source), and rc.init has given s6-rc-init the real path since 0.4.0, so the live state never points at the boot link. tests/sandbox.sh did give it the link; it does as rc.init now.
+- **Kept:** the ignored keys (AUTO_MASK=, USER_*=), which stay in a uinitconverter.conf whatever the path; init writing JOURNAL=/RESOLVED= with either value.
+- Nothing stops a direct update: a package can't tell. The README says what happens (logins may be shut out until a reboot).
+
+**initconvert-notify removed.** Not a reversed decision: part 308 said "kept in part 81", which was wrong; part 82 had left it open. It came with the first commit as `sdcompat notify`, with no reason recorded, and became a project of its own (2026-10-21) because it could run alone. Its only callers were the sandbox's services, which use systemd-notify now. Compared on a socket: systemd-notify sends the same messages (ready, status, reloading, fds, barrier). s6-notify-socket-from-fd sends only READY=1 and MAINPID=, from another process (NotifyAccess=all). `uinitconverter` obsoletes `uinitconverter-notify < 0.3`.
+
+**Tests.** `cargo test --workspace` 272 passed (the uinitconverter crate again after the second commit, 31), the standalone projects' all passed. Sandbox, 11 checks fewer (AUTO_MASK's): `SANDBOX_JOURNAL=no` 663, `SANDBOX_FDSTORE=no` 647, default with `SANDBOX_S6NET_BIN` 649, `SANDBOX_BUS=broker` 650, on both commits. `tests/confine-vm.sh` 155 (first commit). VM, SELinux enforcing: first commit `upgrade` from 0.4.0 and from 0.5.2 10, 10, 54 each, `default` 55, 8, 55, `rollback` 55, 5, 7, 55, 4, 10; second commit `default` 55, 8, 55 and `upgrade` from 0.5.2 with uinitconverter-notify installed 11, 10, 54 (the package is gone after it). None failed.
+
+### Current state
+
+Parts 307 to 309 are local, not pushed and not on the real machine, which runs 0.5.3. Versions and changelogs are left for the release: it must name the two removals and the way from 0.3.0.
+
+### Next steps
+
+1. The owner's decision: `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended, nor is s6-fdholderd per unit.
+2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
