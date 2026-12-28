@@ -14755,3 +14755,21 @@ The owner chose the versions: core 0.5.3, fdstore 0.2.2, journal-relay 0.2.2, li
 1. Owner: push main, then the release with the tag v0.5.3 on beb6280 (docs/PACKAGEBUILD pair, 2.4).
 2. After the release: the details of parts 294, 295 and 298 in the changelog pair, and in those parts.
 3. Part 299's steps 3 to 5.
+
+## 2026-12-28, part 303: 0.5.3 published
+
+The owner pushed main and published v0.5.3 (14:19:38 KST), the latest release. Checked from outside, without a login: the tag is on beb6280, all 11 files download, the 10 sums are right and SHA256SUMS is the one built in part 302; the notes are NOTES.md.
+
+- The first `gh release create` with the files ended with `HTTP 422 ... ReleaseAsset.name already exists`, and gh removed its draft; no release and no tag stayed. Most likely an upload that was sent again after its answer was lost. What worked: `gh release create --draft` without files, `gh release upload --clobber`, a check of the draft's digests (`gh api repos/.../releases`), then `gh release edit --draft=false --latest`.
+- `gh` on this machine is logged in to the owner's account. Publishing and pushing stay the owner's.
+
+### Current state
+
+0.5.3 is published. The owner's machine runs part 298's build, the same program code.
+
+### Next steps
+
+1. When the owner says so (users need time to update): the details of parts 294, 295 and 298 in the changelog pair, and in those parts.
+2. After the next reboot of the owner's machine: the "previous shutdown" row for this code. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
+3. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+4. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
