@@ -1,5 +1,6 @@
 //! org.freedesktop.systemd1.Manager methods.
 
+use super::scopes::blocking;
 use super::*;
 use crate::loader::NAME_MAX;
 
@@ -38,6 +39,38 @@ const LISTS_BODY_MAX: usize = 2 * (4 + LIST_MAX * (4 + NAME_MAX + 1));
 /// All entries with a `[` together: fnmatch() reads what follows it again
 /// at each position of a name, which makes them by far the slowest.
 const BRACKETS_MAX: usize = 4096;
+
+type UnitFileList = Arc<[(String, String)]>;
+
+/// The list of unit files. Any user may ask for it, and it takes reading
+/// every one of them: on a thread of its own, once at a time, and for all
+/// who asked before it began.
+#[derive(Default)]
+pub struct UnitFiles {
+    last: tokio::sync::Mutex<Option<(std::time::Instant, UnitFileList)>>,
+    waiting: Arc<()>,
+}
+
+impl UnitFiles {
+    async fn get(&self, read: impl FnOnce() -> UnitFileList + Send + 'static) -> R<UnitFileList> {
+        let asked = std::time::Instant::now();
+        let waiting = self.waiting.clone();
+        let mut last = self.last.lock().await;
+        drop(waiting);
+        let (began, list) = match last.take() {
+            Some(l) if l.0 >= asked => l,
+            _ => {
+                let began = std::time::Instant::now();
+                (began, blocking(move || Ok(read())).await?)
+            }
+        };
+        // Kept only for those who wait.
+        if Arc::strong_count(&self.waiting) > 1 {
+            *last = Some((began, list.clone()));
+        }
+        Ok(list)
+    }
+}
 
 /// Units loaded, and names matched, before other calls have their turn: a
 /// few ms, some 20 ms at worst.
@@ -200,14 +233,20 @@ impl Daemon {
     }
 
     /// install::list_unit_files() with the states as the s6 set has them.
-    pub(super) fn list_unit_files(&self) -> Vec<(String, String)> {
-        install::list_unit_files(&self.cfg)
-            .into_iter()
-            .map(|(p, st)| {
-                let st = install::set_file_state(&self.cfg, p.rsplit('/').next().unwrap_or(&p), st);
-                (p, st)
+    pub(super) async fn list_unit_files(&self) -> R<UnitFileList> {
+        let cfg = self.cfg.clone();
+        self.unit_files
+            .get(move || {
+                install::list_unit_files(&cfg)
+                    .into_iter()
+                    .map(|(p, st)| {
+                        let name = p.rsplit('/').next().unwrap_or(&p);
+                        let st = install::set_file_state(&cfg, name, st);
+                        (p, st)
+                    })
+                    .collect()
             })
-            .collect()
+            .await
     }
 
     pub(super) async fn file_op_done(&self) {
@@ -348,15 +387,24 @@ impl Daemon {
                 let (id, unit) = self.load_unit(&name);
                 self.mac_check(c, msg, Some(&unit), "status").await?;
                 let dir = self.cgroup_dir_of(&id, &unit);
+                // Not what the caller's /proc keeps from it.
+                let uid = self.caller_uid(c, msg).await;
+                let hidden = uid != Some(0)
+                    && self
+                        .caller_pid(c, msg)
+                        .await
+                        .is_none_or(caller::has_hidepid);
+                let cmdline = |p: u32| {
+                    use std::os::unix::fs::MetadataExt;
+                    let owner = std::fs::metadata(format!("/proc/{p}")).map(|m| m.uid());
+                    if hidden && owner.ok() != uid {
+                        return String::new();
+                    }
+                    util::proc_cmdline(p)
+                };
                 let procs: Vec<(String, u32, String)> = util::cgroup_pids(&dir)
                     .into_iter()
-                    .map(|p| {
-                        (
-                            util::proc_cgroup(p).unwrap_or_default(),
-                            p,
-                            util::proc_cmdline(p),
-                        )
-                    })
+                    .map(|p| (util::proc_cgroup(p).unwrap_or_default(), p, cmdline(p)))
                     .collect();
                 self.reply(c, msg, &(procs,)).await
             }
@@ -375,6 +423,7 @@ impl Daemon {
             // Fedora (work_history part 217).
             "RefUnit" => {
                 let (name,): (String,) = Self::args(msg)?;
+                Self::valid_name(&name)?;
                 self.mac_unit(c, msg, &name, "start").await?;
                 self.require_privileged(c, msg).await?;
                 self.reply(c, msg, &()).await
@@ -509,15 +558,15 @@ impl Daemon {
             }
             "ListUnitFiles" => {
                 self.mac_check(c, msg, None, "status").await?;
-                let v = self.list_unit_files();
-                self.reply(c, msg, &(v,)).await
+                let v = self.list_unit_files().await?;
+                self.reply(c, msg, &(&*v,)).await
             }
             "ListUnitFilesByPatterns" => {
                 self.mac_check(c, msg, None, "status").await?;
                 let (states, patterns): (Vec<String>, Vec<String>) = Self::list_args(msg)?;
                 check_list(&states)?;
                 check_list(&patterns)?;
-                let mut v = self.list_unit_files();
+                let mut v = self.list_unit_files().await?.to_vec();
                 v.retain(|(_, s)| states.is_empty() || states.contains(s));
                 let v = matching(&patterns, v, |(p, _)| p.rsplit('/').next().unwrap_or(p)).await;
                 self.reply(c, msg, &(v,)).await
@@ -670,6 +719,27 @@ mod tests {
 
     fn refused<T>(r: R<T>) -> bool {
         r.is_err_and(|e| e.name == E_LIMITS)
+    }
+
+    /// Those who ask while the files are read share one more reading.
+    #[tokio::test]
+    async fn unit_files_are_read_for_all_who_wait() {
+        use std::sync::atomic::AtomicUsize;
+        let files = UnitFiles::default();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let ask = || {
+            let reads = reads.clone();
+            files.get(move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                Arc::new([])
+            })
+        };
+        futures_util::future::join_all((0..20).map(|_| ask())).await;
+        assert!(reads.load(Ordering::SeqCst) <= 2);
+        assert!(files.last.lock().await.is_none(), "kept for nobody");
+        assert!(ask().await.is_ok());
+        assert!(reads.load(Ordering::SeqCst) >= 2);
     }
 
     #[test]

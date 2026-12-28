@@ -2,7 +2,71 @@
 
 use super::*;
 
+/// Calls in progress, by user: a call keeps its message, and the ones that
+/// wait for polkit, a job or a lock add up.
+#[derive(Default)]
+pub struct Calls(Mutex<HashMap<Option<u32>, usize>>);
+
+/// For one user, except root and the daemon's own.
+const CALLS_MAX: usize = 256;
+
+impl Calls {
+    /// None if the user has too many already.
+    fn begin(self: &Arc<Self>, uid: Option<u32>) -> Option<Call> {
+        let mut calls = self.0.lock().unwrap();
+        let n = calls.entry(uid).or_default();
+        if *n >= CALLS_MAX && uid != Some(0) && uid != Some(unsafe { libc::getuid() }) {
+            return None;
+        }
+        *n += 1;
+        Some(Call(self.clone(), uid))
+    }
+}
+
+pub(super) struct Call(Arc<Calls>, Option<u32>);
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        let mut calls = self.0 .0.lock().unwrap();
+        if let Some(n) = calls.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                calls.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// Whether a process sees only its own user's processes in its /proc: that
+/// of the host with hidepid=, or of a service with ProtectProc=.
+pub(super) fn has_hidepid(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/mountinfo")).map_or(true, |m| hidepid(&m))
+}
+
+fn hidepid(mountinfo: &str) -> bool {
+    // The last one mounted there is what it sees.
+    let proc = mountinfo
+        .lines()
+        .rfind(|l| l.split(' ').nth(4) == Some("/proc"));
+    let options = proc.and_then(|l| l.rsplit(' ').next()).unwrap_or_default();
+    options
+        .split(',')
+        .filter_map(|o| o.strip_prefix("hidepid="))
+        .any(|v| !matches!(v, "0" | "off"))
+}
+
 impl Daemon {
+    /// The call's place among its user's, for as long as it is kept.
+    pub(super) async fn begin_call(&self, c: &Peer, msg: &Message) -> R<Call> {
+        let uid = self.caller_uid(c, msg).await;
+        self.calls.begin(uid).ok_or_else(|| {
+            err(
+                E_LIMITS,
+                format!("More than {CALLS_MAX} calls of this user are in progress"),
+            )
+        })
+    }
+
     pub(super) fn args<T>(msg: &Message) -> R<T>
     where
         T: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
@@ -144,5 +208,32 @@ impl Daemon {
             )),
             _ => Err(err(E_ACCESS, "Access denied")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calls_are_limited_per_user() {
+        let calls = Arc::new(Calls::default());
+        let user = Some(unsafe { libc::getuid() } + 1);
+        let mut some: Vec<_> = (0..CALLS_MAX).map(|_| calls.begin(user)).collect();
+        assert!(some.iter().all(Option::is_some));
+        assert!(calls.begin(user).is_none() && calls.begin(None).is_some());
+        some.pop();
+        assert!(calls.begin(user).is_some());
+        drop(some);
+        assert!(calls.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn hidepid_of_the_last_proc() {
+        let open = "22 1 0:21 / /proc rw,nosuid shared:12 - proc proc rw\n";
+        let hidden = "90 22 0:55 / /proc rw - proc proc rw,hidepid=invisible\n";
+        assert!(!hidepid(open) && hidepid(&format!("{open}{hidden}")));
+        assert!(!hidepid(&hidden.replace("invisible", "off")));
+        assert!(!hidepid(&hidden.replace("/proc rw - ", "/srv/proc rw - ")));
     }
 }

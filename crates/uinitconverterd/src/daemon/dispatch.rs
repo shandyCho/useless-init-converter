@@ -119,7 +119,10 @@ impl Daemon {
             .map(|m| m.as_str().to_string())
             .unwrap_or_default();
         drop(hdr);
-        let r = self.dispatch(&c, &msg, &path, &iface, &member).await;
+        let r = match self.begin_call(&c, &msg).await {
+            Ok(_call) => self.dispatch(&c, &msg, &path, &iface, &member).await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = r {
             let _ = c.conn.reply_error(&msg.header(), e.name, &(e.msg,)).await;
         }
@@ -193,6 +196,7 @@ impl Daemon {
             // jobs. The reply is the job's result, empty for a unit this
             // install excludes (systemd-backlight@, systemd-rfkill, ...).
             let (name, dev): (String, String) = Self::args(msg)?;
+            Self::valid_name(&name)?;
             self.mac_unit(c, msg, &name, "start").await?;
             // initconvert-devices runs as the daemon's own user (root on a
             // real boot); anyone else needs what StartUnit needs.

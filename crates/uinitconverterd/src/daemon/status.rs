@@ -23,21 +23,23 @@ pub struct Status {
 }
 
 impl Daemon {
-    async fn s6rc_db_list(&self, what: &str) -> Vec<String> {
+    /// None if s6-rc-db couldn't run or failed: not the same as an empty list,
+    /// and not to be kept.
+    async fn s6rc_db(&self, args: [&str; 2]) -> Option<Vec<String>> {
         let out = Command::new(tools::path("s6-rc-db"))
             .arg("-l")
             .arg(&self.cfg.live_dir)
-            .args(["list", what])
+            .args(args)
             .output()
-            .await;
-        match out {
-            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .await
+            .ok()?;
+        out.status.success().then(|| {
+            String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty())
-                .collect(),
-            _ => Vec::new(),
-        }
+                .collect()
+        })
     }
 
     /// Atom names in the order of the live `state` file, cached per compiled db.
@@ -48,16 +50,16 @@ impl Daemon {
                 return order.clone();
             }
         }
-        let mut atomic: BTreeSet<String> =
-            self.s6rc_db_list("longruns").await.into_iter().collect();
-        atomic.extend(self.s6rc_db_list("oneshots").await);
+        let (Some(longruns), Some(oneshots), Some(all)) = (
+            self.s6rc_db(["list", "longruns"]).await,
+            self.s6rc_db(["list", "oneshots"]).await,
+            self.s6rc_db(["list", "all"]).await,
+        ) else {
+            return Vec::new();
+        };
+        let atomic: BTreeSet<String> = longruns.into_iter().chain(oneshots).collect();
         // s6-rc-db lists services in descending index order.
-        let mut order: Vec<String> = self
-            .s6rc_db_list("all")
-            .await
-            .into_iter()
-            .filter(|n| atomic.contains(n))
-            .collect();
+        let mut order: Vec<String> = all.into_iter().filter(|n| atomic.contains(n)).collect();
         order.reverse();
         *self.s6.atom_order.lock().unwrap() = Some((db, order.clone()));
         order
@@ -158,18 +160,19 @@ impl Daemon {
         let _ = self.active_atoms().await;
     }
 
-    /// Atoms contained in a bundle (flattened by s6-rc-db).
-    pub(super) async fn bundle_atoms(&self, bundle: &str) -> Vec<String> {
+    /// Atoms contained in a bundle (flattened by s6-rc-db); None if unknown.
+    pub(super) async fn bundle_atoms(&self, bundle: &str) -> Option<Vec<String>> {
         if let Some(v) = self.s6.bundle_cache.lock().unwrap().get(bundle) {
-            return v.clone();
+            return Some(v.clone());
         }
-        let v = self.bundle_atoms_uncached(bundle).await;
+        // Not a bundle: s6-rc-db says so by failing, each time.
+        let v = self.s6rc_db(["contents", bundle]).await?;
         self.s6
             .bundle_cache
             .lock()
             .unwrap()
             .insert(bundle.to_string(), v.clone());
-        v
+        Some(v)
     }
 
     /// The database's units with IgnoreOnIsolate=yes that are up now, which
@@ -190,23 +193,6 @@ impl Daemon {
             }
         }
         out
-    }
-
-    async fn bundle_atoms_uncached(&self, bundle: &str) -> Vec<String> {
-        let out = Command::new(tools::path("s6-rc-db"))
-            .arg("-l")
-            .arg(&self.cfg.live_dir)
-            .args(["contents", bundle])
-            .output()
-            .await;
-        match out {
-            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect(),
-            _ => Vec::new(),
-        }
     }
 
     pub(super) fn kind_of(&self, id: &str) -> Option<Kind> {
@@ -327,7 +313,7 @@ impl Daemon {
             }
             Some(Kind::Bundle) if self.stopped_targets.lock().unwrap().contains(id) => {}
             Some(Kind::Bundle) => {
-                let atoms = self.bundle_atoms(id).await;
+                let atoms = self.bundle_atoms(id).await.unwrap_or_default();
                 let up = if atoms.is_empty() {
                     self.started_targets.lock().unwrap().contains(id) || self.default_active(active)
                 } else {

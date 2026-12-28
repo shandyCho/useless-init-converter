@@ -295,14 +295,22 @@ impl Daemon {
         };
         let first = mtimes.is_empty();
         let mut changed = Vec::new();
+        let mut there = BTreeSet::new();
         for e in rd.flatten() {
             let Ok(m) = e.metadata().and_then(|m| m.modified()) else {
                 continue;
             };
             let name = e.file_name().to_string_lossy().into_owned();
+            there.insert(name.clone());
             if mtimes.insert(name.clone(), m) != Some(m) && !first {
                 changed.push(name);
             }
+        }
+        // Each connection of an Accept=yes socket has a name of its own.
+        if mtimes.len() > there.len() {
+            mtimes.retain(|n, _| there.contains(n));
+            let dynamic = self.dynamic.lock().unwrap();
+            last.retain(|n, _| there.contains(n) || dynamic.contains_key(n));
         }
         if changed.is_empty() {
             return;

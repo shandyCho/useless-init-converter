@@ -506,6 +506,10 @@ impl Daemon {
                 .insert(id.to_string(), (seq, result));
         }
         self.finish_job(job, id, result).await;
+        // Only a job made before that start ended merges into it.
+        if !self.jobs.lock().unwrap().values().any(|j| j.unit == id) {
+            self.last_start.lock().unwrap().remove(id);
+        }
         drop(_guard);
         // After the job is gone, so a unit started by it counts too.
         self.stop_unneeded(0).await;
@@ -582,10 +586,6 @@ impl Daemon {
         Ok(())
     }
 
-    /// Like systemd's: try-restart the units marked needs-restart, reload the
-    /// active ones marked only needs-reload, and clear the markers. Package
-    /// updates restart their services this way (systemd-update-helper).
-    pub(super) async fn enqueue_marked(&self, c: &Peer, msg: &Message) -> R<()> {
     /// Whether the unit file (its service's, for a socket) is newer than the
     /// database, so that a job needs a reload first (check_job).
     fn not_in_database(&self, id: &str, unit: &Unit) -> bool {
@@ -628,6 +628,10 @@ impl Daemon {
         self.require_privileged(c, msg).await
     }
 
+    /// Like systemd's: try-restart the units marked needs-restart, reload the
+    /// active ones marked only needs-reload, and clear the markers. Package
+    /// updates restart their services this way (systemd-update-helper).
+    pub(super) async fn enqueue_marked(&self, c: &Peer, msg: &Message) -> R<()> {
         self.mac_check(c, msg, None, "start").await?;
         self.require_privileged(c, msg).await?;
         let marked = std::mem::take(&mut *self.markers.lock().unwrap());

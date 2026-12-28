@@ -182,7 +182,12 @@ impl Daemon {
                 if isolate {
                     args = vec!["-p", "-u", "change"];
                     let extra = self.cfg.sysinit_bundle.clone();
-                    if self.bundle_atoms(&extra).await.len() > 0 || active.contains(&extra) {
+                    if self
+                        .bundle_atoms(&extra)
+                        .await
+                        .is_some_and(|a| !a.is_empty())
+                        || active.contains(&extra)
+                    {
                         names.push(extra);
                     }
                     if active.contains("uinitconverterd") {
@@ -199,7 +204,7 @@ impl Daemon {
                     let order = self.atom_order().await;
                     let mut keep = BTreeSet::new();
                     for n in &names {
-                        keep.extend(self.bundle_atoms(n).await);
+                        keep.extend(self.bundle_atoms(n).await.unwrap_or_default());
                         keep.extend(self.all_dependencies(n).await.unwrap_or_default());
                     }
                     for a in keep {

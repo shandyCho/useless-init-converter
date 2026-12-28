@@ -134,12 +134,11 @@ impl Daemon {
             return false;
         }
         let active = self.active_atoms().await;
-        let mut left: Vec<String> = self
-            .bundle_atoms(id)
-            .await
-            .into_iter()
-            .filter(|a| !active.contains(a))
-            .collect();
+        // Unknown: s6-rc finds out itself.
+        let Some(atoms) = self.bundle_atoms(id).await else {
+            return false;
+        };
+        let mut left: Vec<String> = atoms.into_iter().filter(|a| !active.contains(a)).collect();
         // One member may need another: repeat while something starts.
         loop {
             let before = left.len();

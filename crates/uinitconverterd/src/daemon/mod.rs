@@ -144,6 +144,10 @@ pub struct Daemon {
     unit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Who waits for which of them (see held.rs).
     waits: held::Waits,
+    /// Calls in progress, by user.
+    calls: Arc<caller::Calls>,
+    /// The unit files as last listed, while calls wait for it.
+    unit_files: manager::UnitFiles,
     /// AttachProcessesToUnit calls of the same user run one after another.
     attach_turns: scopes::AttachTurns,
     /// Parsed unit files (cleared by Reload and unit file operations).
@@ -526,12 +530,13 @@ impl Daemon {
     // ---- jobs ----
 
     pub(super) fn unit_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.unit_locks
-            .lock()
-            .unwrap()
-            .entry(id.to_string())
-            .or_default()
-            .clone()
+        let mut locks = self.unit_locks.lock().unwrap();
+        // Connections and transient units have a new name each time. A lock
+        // that somebody has or waits for is referred to there as well.
+        if locks.len() >= 256 && !locks.contains_key(id) {
+            locks.retain(|_, l| Arc::strong_count(l) > 1);
+        }
+        locks.entry(id.to_string()).or_default().clone()
     }
 
     /// dbus-daemon --systemd-activation asks us to start a service.
@@ -652,6 +657,8 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         markers: Mutex::new(BTreeMap::new()),
         unit_locks: Mutex::new(HashMap::new()),
         waits: held::Waits::default(),
+        calls: Arc::default(),
+        unit_files: manager::UnitFiles::default(),
         attach_turns: scopes::AttachTurns::default(),
         unit_cache: Mutex::new(HashMap::new()),
         file_state_cache: Mutex::new(HashMap::new()),
@@ -730,6 +737,9 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
     tokio::spawn(async move {
         loop {
             changed.settle().await;
+            // `s6 live install` makes a live directory with a lock that
+            // everybody can take (uinitconverter-gen's private()).
+            util::close_to_others(&rec.cfg.live_dir.join("lock"));
             let beside = rec.reconcile_beside().await;
             let stops = rec.reconcile_stop_atoms().await;
             changed.wait(!beside || !stops).await;
