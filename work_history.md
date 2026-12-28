@@ -14680,3 +14680,26 @@ Not run: this build on the real machine, `SYSLOG=syslog-ng` in the VM.
 4. If `stopping user-runtime-dir@1000.service took` comes again, also without a build running: find what in `user@1000`'s stop takes the time.
 5. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
 6. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
+
+## 2026-12-28, part 299: part 298's build on the real machine
+
+No code change. The owner installed part 298's ten RPMs (0.5.2-1.20261228124538.gbbc44e3.dirty, the standalone ones 20261228112757), ran `initconvert init --yes`, rebooted (boot at 13:21:34) and pushed main up to b0f45b1. This boot therefore has the changes of parts 296 and 298.
+
+- **This boot** (kernel 7.3.11, Enforcing, `BUS=broker`, checked within 5 minutes): `running`, also `--user`; no failed units, none left in `activating` or `deactivating`, no core dumps. `ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot`: no matches.
+- **The firewall before the network:** firewalld was up at 6.797 s, NetworkManager began to start at 6.950 s.
+- The live s6-rc lock is 0600; three units' `snapshot` files looked at are 0600. initconvertd: RssAnon 4,908 kB, 4 threads. rsyslog, journal-relay, fdstore and linkwatch run.
+- **Catch-all log** (its last 120 lines without the condition skips; what came before was not read): nothing that failed. `rpc-statd-notify.service: could not determine main PID`: sm-notify had nothing to do and ended. The unit is then `inactive`, where systemd would show `active (exited)`: `RemainAfterExit=` is followed for `Type=oneshot` only. That is not new (part 298 didn't touch it), and nothing depends on it.
+- **"Previous shutdown" row: holds** (13:21, still part 295's daemon at least until `init` ran): 0 denials, none of its error lines, no `took` line; 5.5 s from "shutdown starts" to the kernel log's last line. `zram-generator --reset-device zram0 exited 1` again, as in part 297.
+- Not covered: a shutdown of a boot that ran this build.
+
+### Current state
+
+0.5.2 is published. The owner's machine runs part 298's build; main is pushed up to b0f45b1.
+
+### Next steps
+
+1. The next release (core, fdstore, journal-relay and linkwatch; the standalone versions need a bump). `SYSLOG=syslog-ng` in the VM before it.
+2. After that release: the details of parts 294, 295 and 298 in the changelog pair.
+3. After the next reboot: the "previous shutdown" row for this build. If `stopping user-runtime-dir@1000.service took` comes again (part 298), also without a build running: find what in `user@1000`'s stop takes the time.
+4. If `update` fails on nfsdcld.service (or another unit that nothing started) again: read the `caught:` lines it prints.
+5. Owner, at the next cups update: no `marked ... cannot be managed` line in /run/uncaught-logs/current (part 270).
