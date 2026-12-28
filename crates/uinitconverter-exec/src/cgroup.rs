@@ -24,6 +24,14 @@ pub fn available() -> bool {
     Path::new(CGROUP_ROOT).join("cgroup.controllers").exists()
 }
 
+/// Whether the hierarchy is this process's user's, so that enter() has to
+/// work. Root of a user namespace sees the real root's as nobody's.
+pub fn is_own() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let euid = unsafe { libc::geteuid() };
+    available() && fs::metadata(CGROUP_ROOT).is_ok_and(|m| m.uid() == euid)
+}
+
 /// "foo-bar.slice" -> "foo.slice/foo-bar.slice"
 pub fn slice_path(slice: &str) -> PathBuf {
     let stem = slice.trim_end_matches(".slice");
@@ -191,9 +199,37 @@ pub fn enter(unit: &Unit, pid: u32, owner: Option<(u32, u32)>) -> Result<PathBuf
             }
         }
     }
-    fs::write(target.join("cgroup.procs"), pid.to_string())
+    let join = || fs::write(target.join("cgroup.procs"), pid.to_string());
+    join()
+        .or_else(|e| {
+            // Left by the last run: a delegated cgroup whose controllers its
+            // user gave to subgroups takes no process (EBUSY).
+            if !delegate || !crate::util::cgroup_pids(&dir).is_empty() {
+                return Err(e);
+            }
+            reset_delegated(&dir, &target);
+            join()
+        })
         .map_err(|e| format!("{}: {e}", target.display()))?;
     Ok(dir)
+}
+
+/// Without a process in it: remove what is below `dir`, but not `keep`, and
+/// take the controllers back from there.
+fn reset_delegated(dir: &Path, keep: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p != keep && e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove(&p);
+        }
+    }
+    for d in [keep, dir] {
+        let f = d.join("cgroup.subtree_control");
+        let on = fs::read_to_string(&f).unwrap_or_default();
+        for c in on.split_whitespace() {
+            let _ = fs::write(&f, format!("-{c}"));
+        }
+    }
 }
 
 /// MEMORY_PRESSURE_WATCH= and MEMORY_PRESSURE_WRITE= for the unit's
@@ -259,19 +295,32 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Signal every process in the unit's cgroup except `except`.
+/// Signal every process in the unit's cgroup except `except` (0: none).
+/// Returns how many there were.
 pub fn kill_all(dir: &Path, sig: i32, except: u32) -> usize {
-    if sig == libc::SIGKILL && except == 0 && dir.join("cgroup.kill").exists() {
-        let n = crate::util::cgroup_pids(dir).len();
-        let _ = fs::write(dir.join("cgroup.kill"), "1");
+    let mut pids = crate::util::cgroup_pids(dir);
+    let inside = except != 0 && pids.contains(&except);
+    pids.retain(|&p| p != except && p != 0);
+    let n = pids.len();
+    // The kernel's own, which no fork() gets away from.
+    if sig == libc::SIGKILL && !inside && fs::write(dir.join("cgroup.kill"), "1").is_ok() {
         return n;
     }
-    let mut n = 0;
-    for pid in crate::util::cgroup_pids(dir) {
-        if pid != except && pid != 0 {
-            unsafe { libc::kill(pid as i32, sig) };
-            n += 1;
+    let kill = |pids: &[u32]| {
+        for &p in pids {
+            unsafe { libc::kill(p as i32, sig) };
         }
+    };
+    kill(&pids);
+    // With `except` in there, by hand: again for those forked since the list
+    // was read. The limit is for one that can't be killed (state D).
+    let mut round = 0;
+    while sig == libc::SIGKILL && !pids.is_empty() && round < 200 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        pids = crate::util::cgroup_pids(dir);
+        pids.retain(|&p| p != except && p != 0);
+        kill(&pids);
+        round += 1;
     }
     n
 }

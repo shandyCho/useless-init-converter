@@ -32,10 +32,14 @@ pub use kernel::*;
 /// Replace the unit's programs on its cgroup with the ones its settings ask
 /// for (none: just detach the previous start's). Returns messages to log;
 /// like systemd, a program that cannot be attached does not fail the start.
-pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
+/// An error: a list this can't make a program of, which systemd could.
+pub fn apply(unit: &Unit, cgroup: &Path) -> Result<Vec<String>, String> {
     let sec = unit.type_section();
     let mut msgs = Vec::new();
-    let devices = device_rules(unit, &sec, &mut msgs).map(|r| device_program(&r));
+    let devices = device_rules(unit, &sec, &mut msgs)
+        .map(|r| device_program(&r))
+        .transpose()
+        .map_err(|e| format!("DeviceAllow=: {e}"))?;
     let allow = parse_prefixes(
         &unit.get_words(&sec, "IPAddressAllow"),
         "IPAddressAllow",
@@ -47,7 +51,12 @@ pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
         &mut msgs,
     );
     // Without a deny list nothing is dropped.
-    let firewall = !deny.is_empty();
+    let firewall = |ingress| {
+        (!deny.is_empty())
+            .then(|| firewall_program(&allow, &deny, ingress))
+            .transpose()
+            .map_err(|e| format!("IPAddressDeny=: {e}"))
+    };
     let progs = [
         (
             "DevicePolicy=",
@@ -61,14 +70,14 @@ pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
             PROG_TYPE_CGROUP_SKB,
             ATTACH_INET_INGRESS,
             "sd_fw_ingress",
-            firewall.then(|| firewall_program(&allow, &deny, true)),
+            firewall(true)?,
         ),
         (
             "IPAddressDeny=",
             PROG_TYPE_CGROUP_SKB,
             ATTACH_INET_EGRESS,
             "sd_fw_egress",
-            firewall.then(|| firewall_program(&allow, &deny, false)),
+            firewall(false)?,
         ),
     ];
     let cg = match open_cgroup(cgroup) {
@@ -77,7 +86,7 @@ pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
             if progs.iter().any(|p| p.4.is_some()) {
                 msgs.push(format!("{}: {e}", cgroup.display()));
             }
-            return msgs;
+            return Ok(msgs);
         }
     };
     for (setting, prog_type, attach_type, name, insns) in progs {
@@ -93,7 +102,7 @@ pub fn apply(unit: &Unit, cgroup: &Path) -> Vec<String> {
             msgs.push(format!("{setting} not enforced: {e}"));
         }
     }
-    msgs
+    Ok(msgs)
 }
 
 #[cfg(test)]
@@ -227,7 +236,7 @@ mod tests {
                 let allow = parse_prefixes(&words(allow), "IPAddressAllow", &mut msgs);
                 let deny = parse_prefixes(&words(deny), "IPAddressDeny", &mut msgs);
                 for ingress in [true, false] {
-                    assert_reachable(&firewall_program(&allow, &deny, ingress));
+                    assert_reachable(&firewall_program(&allow, &deny, ingress).unwrap());
                 }
             }
         }
@@ -238,15 +247,32 @@ mod tests {
             minor: None,
             access: ACC_READ,
         };
-        assert_reachable(&device_program(&[]));
-        assert_reachable(&device_program(&[
-            rule,
-            DevRule {
-                minor: Some(3),
-                access: ACC_ALL,
-                ..rule
-            },
-        ]));
+        assert_reachable(&device_program(&[]).unwrap());
+        assert_reachable(
+            &device_program(&[
+                rule,
+                DevRule {
+                    minor: Some(3),
+                    access: ACC_ALL,
+                    ..rule
+                },
+            ])
+            .unwrap(),
+        );
+    }
+
+    /// A jump over more than an i16 holds is an error, not one to elsewhere.
+    #[test]
+    fn a_list_too_long_for_one_program() {
+        let list = |n: u32| -> Vec<Prefix> {
+            (0..n)
+                .map(|i| Prefix::V4((i << 8).to_be_bytes(), 24))
+                .collect()
+        };
+        let p = firewall_program(&[], &list(8000), true).unwrap();
+        assert!(p.iter().all(|i| i.off >= -16));
+        assert!(firewall_program(&[], &list(9000), true).is_err());
+        assert!(firewall_program(&list(40000), &list(1), false).is_err());
     }
 
     fn dev_ctx(ty: u32, access: u32, major: u32, minor: u32) -> Vec<u8> {
@@ -272,7 +298,7 @@ mod tests {
                 access: ACC_ALL,
             },
         ];
-        let p = device_program(&rules);
+        let p = device_program(&rules).unwrap();
         let check = |ty, acc, maj, min| run(&p, &dev_ctx(ty, acc, maj, min), &[]);
         assert_eq!(check(DEV_CHAR, ACC_READ, 1, 3), 1);
         assert_eq!(check(DEV_CHAR, ACC_READ | ACC_WRITE, 1, 3), 1);
@@ -284,7 +310,7 @@ mod tests {
         // Empty list (DevicePolicy=strict alone): deny everything.
         assert_eq!(
             run(
-                &device_program(&[]),
+                &device_program(&[]).unwrap(),
                 &dev_ctx(DEV_CHAR, ACC_READ, 1, 3),
                 &[]
             ),
@@ -328,8 +354,8 @@ mod tests {
         );
         let deny = parse_prefixes(&words("any"), "IPAddressDeny", &mut msgs);
         assert!(msgs.is_empty(), "{msgs:?}");
-        let egress = firewall_program(&allow, &deny, false);
-        let ingress = firewall_program(&allow, &deny, true);
+        let egress = firewall_program(&allow, &deny, false).unwrap();
+        let ingress = firewall_program(&allow, &deny, true).unwrap();
         let v4 = skb(0x0800);
         let v6 = skb(0x86dd);
         let far = [192, 0, 2, 1];
@@ -354,7 +380,7 @@ mod tests {
     fn firewall_deny_one_family() {
         let mut msgs = Vec::new();
         let deny = parse_prefixes(&words("192.0.2.0/24"), "IPAddressDeny", &mut msgs);
-        let p = firewall_program(&[], &deny, false);
+        let p = firewall_program(&[], &deny, false).unwrap();
         assert_eq!(
             run(&p, &skb(0x0800), &ipv4([1, 1, 1, 1], [192, 0, 2, 77])),
             0
@@ -484,8 +510,8 @@ mod tests {
         let _scratch = Scratch(dir.clone());
         let unit = test_unit("[Service]\nDevicePolicy=strict\nDeviceAllow=/dev/null rw\nIPAddressDeny=any\nIPAddressAllow=localhost\n");
         // Twice: the second start must replace, not add to, the first's.
-        assert_eq!(apply(&unit, &dir), Vec::<String>::new());
-        assert_eq!(apply(&unit, &dir), Vec::<String>::new());
+        assert_eq!(apply(&unit, &dir).unwrap(), Vec::<String>::new());
+        assert_eq!(apply(&unit, &dir).unwrap(), Vec::<String>::new());
         let cg = open_cgroup(&dir).unwrap();
         for t in [ATTACH_DEVICE, ATTACH_INET_INGRESS, ATTACH_INET_EGRESS] {
             let mut ids = [0u32; 8];

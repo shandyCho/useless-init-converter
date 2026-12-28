@@ -51,7 +51,7 @@ impl Runner {
         let label = self
             .main_command()
             .ok()
-            .and_then(|m| crate::selinux::exec_label(&execcmd::resolve_path(&m.path)));
+            .and_then(|m| crate::selinux::exec_label(&execcmd::resolve_path(&m.path)?));
         crate::selinux::set_socket_label(label.as_deref());
         let bound: Result<Vec<_>, String> = socks.iter().map(socket::bind_all).collect();
         crate::selinux::set_socket_label(None);

@@ -82,11 +82,14 @@ impl Asm {
         self.op(JMP_EXIT, 0, 0, 0, 0);
     }
 
-    pub(super) fn finish(mut self) -> Vec<Insn> {
+    /// An error if a jump is longer than an instruction can hold: cut short,
+    /// it would go elsewhere.
+    pub(super) fn finish(mut self) -> Result<Vec<Insn>, String> {
         for (at, l) in self.fixups {
             let target = self.labels[l].expect("unbound label");
-            self.insns[at].off = (target as isize - at as isize - 1) as i16;
+            self.insns[at].off = i16::try_from(target as isize - at as isize - 1)
+                .map_err(|_| "the list is too long for one program".to_string())?;
         }
-        self.insns
+        Ok(self.insns)
     }
 }

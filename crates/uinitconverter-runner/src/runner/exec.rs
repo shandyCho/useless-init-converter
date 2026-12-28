@@ -17,6 +17,7 @@ pub(super) const EXIT_CHROOT: i32 = 210;
 pub(super) const EXIT_GROUP: i32 = 216;
 pub(super) const EXIT_USER: i32 = 217;
 pub(super) const EXIT_CAPABILITIES: i32 = 218;
+pub(super) const EXIT_CGROUP: i32 = 219;
 pub(super) const EXIT_NAMESPACE: i32 = 226;
 pub(super) const EXIT_SECCOMP: i32 = 228;
 
@@ -186,6 +187,7 @@ impl Runner {
 
         if !cmd.privileged {
             if let Some(root) = self.unit.get("Service", "RootDirectory") {
+                crate::seccomp::preload();
                 let c = cstr(&root);
                 if unsafe { libc::chroot(c.as_ptr()) } < 0 {
                     return (EXIT_CHROOT, format!("chroot {root}: {}", errno()));
@@ -269,7 +271,9 @@ impl Runner {
         } else {
             execcmd::expand_argv(&cmd.argv, &lookup)
         };
-        let path = execcmd::resolve_path(&cmd.path);
+        let Some(path) = execcmd::resolve_path(&cmd.path) else {
+            return (EXIT_EXEC, format!("exec {}: command not found", cmd.path));
+        };
 
         let c_path = cstr(&path);
         let c_argv: Vec<CString> = argv.iter().map(|a| cstr(a)).collect();
@@ -381,7 +385,7 @@ impl Runner {
     }
 
     pub(super) fn confine(&mut self, argv: &[String]) -> Result<std::convert::Infallible, String> {
-        self.enter_cgroup();
+        self.enter_cgroup()?;
         if self.is_root {
             // Also tells the sandbox which of them stay writable.
             self.create_directories()?;
@@ -587,7 +591,9 @@ impl Runner {
         Ok(())
     }
 
-    pub(super) fn enter_cgroup(&self) {
+    /// An error for root: outside its cgroup, the service would run without
+    /// its limits, DeviceAllow= and IPAddressDeny=, and a stop would miss it.
+    pub(super) fn enter_cgroup(&self) -> Result<(), String> {
         let pid = std::process::id();
         let owner = self
             .user
@@ -598,15 +604,18 @@ impl Runner {
                 self.st.set(keys::CGROUP, &dir.display().to_string());
                 // Before anything else runs in the cgroup, ExecStartPre= included.
                 if self.is_root {
-                    for m in crate::bpf::apply(&self.unit, &dir) {
+                    for m in crate::bpf::apply(&self.unit, &dir)? {
                         log(self.id(), &m);
                     }
                 }
+                Ok(())
             }
+            Err(e) if self.is_root && cgroup::is_own() => Err(format!("cgroup: {e}")),
             Err(e) => {
                 if self.is_root {
                     log(self.id(), &format!("cgroup: {e}"));
                 }
+                Ok(())
             }
         }
     }

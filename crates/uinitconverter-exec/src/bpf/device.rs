@@ -180,7 +180,7 @@ pub fn device_rules(unit: &Unit, sec: &str, msgs: &mut Vec<String>) -> Option<Ve
 
 /// Allow what matches a rule, deny the rest. The context is struct
 /// bpf_cgroup_dev_ctx { u32 access_type (access << 16 | type); u32 major; u32 minor; }.
-pub fn device_program(rules: &[DevRule]) -> Vec<Insn> {
+pub fn device_program(rules: &[DevRule]) -> Result<Vec<Insn>, String> {
     let mut a = Asm::default();
     a.op(LDX_MEM_W, 2, 1, 0, 0);
     a.op(ALU_AND_K, 2, 0, 0, 0xffff); // r2 = type

@@ -96,7 +96,7 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
         .first()
         .and_then(|l| execcmd::parse(l, &tmpl).ok())
         .and_then(|c| c.into_iter().next())
-        .and_then(|c| crate::selinux::exec_label(&execcmd::resolve_path(&c.path)));
+        .and_then(|c| crate::selinux::exec_label(&execcmd::resolve_path(&c.path)?));
     crate::selinux::set_socket_label(label.as_deref());
     let bound = socket::bind_all(&sock);
     crate::selinux::set_socket_label(None);
@@ -327,8 +327,7 @@ impl Runner {
     /// ExecStop=, then ExecStopPost= and the usual cleanup, all in the
     /// foreground. True when it succeeded.
     fn run_connection(&mut self) -> bool {
-        self.enter_cgroup();
-        if let Err(e) = self.prepare_start() {
+        if let Err(e) = self.enter_cgroup().and_then(|_| self.prepare_start()) {
             log(self.id(), &e);
             self.close_conn();
             return false;

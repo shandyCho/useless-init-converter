@@ -80,8 +80,7 @@ impl Runner {
             return 0;
         }
         Self::stop_on_sigterm();
-        self.enter_cgroup();
-        if let Err(e) = self.prepare_start() {
+        if let Err(e) = self.enter_cgroup().and_then(|_| self.prepare_start()) {
             self.remove_private_tmp();
             log(self.id(), &e);
             self.st.set(keys::RESULT, result::RESOURCES);

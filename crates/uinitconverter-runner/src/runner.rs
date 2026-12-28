@@ -421,7 +421,11 @@ impl Runner {
         }
         self.st.set(keys::ACTIVATED, "1");
         self.st.clear(keys::START_REQUESTED);
-        self.enter_cgroup();
+        if let Err(e) = self.enter_cgroup() {
+            self.st.set(keys::RESULT, result::RESOURCES);
+            self.soft_fail(&e);
+            return EXIT_CGROUP;
+        }
         if let Err(e) = self.prepare_start() {
             self.soft_fail(&e);
             return 1;

@@ -86,7 +86,11 @@ pub fn parse_prefixes(words: &[String], key: &str, msgs: &mut Vec<String>) -> Ve
 /// destination on egress) is on the allow list passes; otherwise one on the
 /// deny list is dropped; everything else passes. The context is __sk_buff;
 /// skb->data points at the network header.
-pub fn firewall_program(allow: &[Prefix], deny: &[Prefix], ingress: bool) -> Vec<Insn> {
+pub fn firewall_program(
+    allow: &[Prefix],
+    deny: &[Prefix],
+    ingress: bool,
+) -> Result<Vec<Insn>, String> {
     let mut a = Asm::default();
     let accept = a.label();
     let drop = a.label();

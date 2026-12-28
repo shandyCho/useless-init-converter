@@ -91,9 +91,14 @@ fn build(mut words: Vec<String>, unit: &Unit) -> Result<ExecCommand, String> {
 }
 
 /// Resolve a bare command name the way systemd does (fixed search path).
-pub fn resolve_path(path: &str) -> String {
+/// None: not found there, or a relative path. execve() would take either from
+/// the current directory, the service's WorkingDirectory=.
+pub fn resolve_path(path: &str) -> Option<String> {
     if path.starts_with('/') {
-        return path.to_string();
+        return Some(path.to_string());
+    }
+    if path.contains('/') {
+        return None;
     }
     for dir in [
         "/usr/local/sbin",
@@ -105,10 +110,10 @@ pub fn resolve_path(path: &str) -> String {
     ] {
         let p = format!("{dir}/{path}");
         if std::path::Path::new(&p).exists() {
-            return p;
+            return Some(p);
         }
     }
-    path.to_string()
+    None
 }
 
 /// Expand $VAR and ${VAR} in argv. A word that is exactly "$VAR" is split on
@@ -222,6 +227,15 @@ mod tests {
         assert!(c.len() == 2 && c[1].privileged);
         // Not a word of its own.
         assert_eq!(parse("/bin/a ;; b", &u).unwrap()[0].argv.len(), 3);
+    }
+
+    #[test]
+    fn no_command_from_the_current_directory() {
+        assert_eq!(resolve_path("/x/y").as_deref(), Some("/x/y"));
+        assert!(resolve_path("sh").unwrap().starts_with('/'));
+        for p in ["uinitconverter-none", "./sh", "bin/sh", "../usr/bin/sh"] {
+            assert_eq!(resolve_path(p), None, "{p}");
+        }
     }
 
     #[test]
