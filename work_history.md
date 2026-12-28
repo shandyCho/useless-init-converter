@@ -14620,7 +14620,9 @@ No code change. main was pushed up to ef452bb before this entry.
 - `running`, no failed units.
 - The firewall before the network: firewalld was up at 6.684 s, NetworkManager began to start at 6.821 s.
 - `systemctl restart chronyd` leaves chronyd running (the owner's check).
-- Not checked: AVC denials, the previous shutdown's logs.
+- `ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot`: no matches (Enforcing). Catch-all log: condition skips and three failed `systemctl --no-block restart systemd-vconsole-setup.service` of udev's 90-vconsole.rules, as in the boot before; the `vconsole` oneshot sets the font and keymap here. Not looked into further.
+- **"Previous shutdown" row: holds** (the power-off of 06:36, also part 295's daemon, but the database of 03:33). Both logs are from 06:36:52, 0 denials, none of its error lines, no `took` line; 5.1 s from "shutdown starts" to the kernel log's last line. `zram-generator --reset-device zram0 exited 1` (`Device or resource busy`) again, as in parts 288 and 290.
+- Also in that console log: 160 `unable to chdir to NAME` lines in one second at the reload of 03:33:40, which ended with `reloaded: 345 units` (part 234's cause), and 12 crashes of s6-ftrigrd on 12-27, all of user 1000, so not the system's; most likely the test runs of that day.
 
 ### Current state
 
