@@ -922,7 +922,16 @@ expect_eq "FDSTORE=1 fd handed back after restart" "$(last_new "$R/fdkeep.out" "
 i1=$(stat -c %i "$R/test.sock")
 call RestartUnit ss sock.service replace
 sleep 1
-expect_eq "listening socket kept across restart" "$(stat -c %i "$R/test.sock")" "$i1"
+# With RemoveOnStop=, as cups.socket: a restart is not a stop.
+expect_eq "listening socket kept across restart" "$(stat -c %i "$R/test.sock" 2>&1)" "$i1"
+# Stopped and started without initconvertd: a new socket at the path.
+$L -d change sock.service
+[ ! -e "$R/test.sock" ] && ok "RemoveOnStop= with s6-rc -d" || bad "$R/test.sock still there after s6-rc -d"
+$L -u change sock.service
+sleep 1
+i1=$(stat -c %i "$R/test.sock")
+python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' "$R/test.sock" \
+    && ok "s6-rc -u binds the socket anew" || bad "can't connect to $R/test.sock after s6-rc -u"
 
 section "D-Bus activation"
 $B emit /org/freedesktop/DBus org.freedesktop.systemd1.Activator ActivationRequest s act.service

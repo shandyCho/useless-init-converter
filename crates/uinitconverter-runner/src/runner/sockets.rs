@@ -116,6 +116,21 @@ impl Runner {
         refused.map_or(Ok(Vec::new()), Err)
     }
 
+    /// After a real stop: RemoveOnStop= sockets lose their paths, and the
+    /// service the sockets held for it, or its next run would listen where no
+    /// client can reach it (cups.sock). initconvertd drops them for its own
+    /// stops, but not for `s6-rc -d` or s6-rc-update.
+    pub(super) fn close_sockets(&self) {
+        let mut socks = self.socket_units();
+        socks.retain(|s| s.get_bool("Socket", "RemoveOnStop", false));
+        if socks.is_empty() {
+            return;
+        }
+        socks.iter().for_each(socket::remove_paths);
+        let store = self.cfg.run_dir.join("fdstore");
+        crate::fdstore::del(&store, &format!("{}#sockets", self.unit.id), None);
+    }
+
     /// The first start of an on-demand service: listen on its sockets
     /// (held by the fd store) and wait for activity, like systemd's socket
     /// unit in front of an inactive service. Not when s6 restarts one that

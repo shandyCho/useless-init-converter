@@ -19,9 +19,7 @@ impl Runner {
                 self.st.clear(keys::SOCKET_WAIT);
             }
             if stopped {
-                for s in self.socket_units() {
-                    socket::remove_paths(&s);
-                }
+                self.close_sockets();
             }
             return 0;
         }
@@ -67,7 +65,9 @@ impl Runner {
         // which on its own would count as clean.
         let clean = clean_exit && result == result::SUCCESS;
 
-        self.cleanup(&result, status, stopping);
+        // Told to stop during its start, it is restarted only to park.
+        let ends = stopped || self.st.has(keys::PARK_REQUESTED);
+        self.cleanup(&result, status, ends);
         // After the leftovers are gone, as systemd's service_enter_dead():
         // nobody holds the tty when it is hung up and deallocated.
         self.tty_finish(status);
@@ -177,7 +177,7 @@ impl Runner {
         }
     }
 
-    pub(super) fn cleanup(&self, result: &str, status: Status, stopping: bool) {
+    pub(super) fn cleanup(&self, result: &str, status: Status, stopped: bool) {
         let (code, st) = match status {
             Status::Exited(c) => ("exited", c.to_string()),
             Status::Killed(s) => ("killed", util::signal_name(s)),
@@ -207,12 +207,10 @@ impl Runner {
             remove_notify_socket(&sock);
             self.st.clear(keys::NOTIFY_SOCKET);
         }
-        // Listening sockets stay in the daemon's fd store across restarts;
-        // only a real stop removes their paths (RemoveOnStop=).
-        if stopping {
-            for s in self.socket_units() {
-                socket::remove_paths(&s);
-            }
+        // Listening sockets stay in the fd store across restarts, also those
+        // a job asked for.
+        if stopped {
+            self.close_sockets();
         }
         self.remove_runtime_dirs();
         self.remove_private_tmp();

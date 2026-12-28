@@ -409,6 +409,7 @@ EOF
 cat > "$U/sock.socket" <<EOF
 [Socket]
 ListenStream=$R/test.sock
+RemoveOnStop=yes
 [Install]
 WantedBy=sockets.target
 EOF
