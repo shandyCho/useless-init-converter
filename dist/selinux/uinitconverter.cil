@@ -169,6 +169,17 @@
 ; file: the lock would be denied and the broker never start (the run script
 ; falls back to dbus-daemon). The lock gets init's own type.
 (typetransition init_t system_dbusd_var_run_t file "system_bus_socket.lock" init_var_run_t)
+;
+; SYSLOG=syslog-ng: s6-ipcserver-socketbinder makes /dev/log for it, as
+; systemd does for syslog.socket (there in /run, with a link in /dev). init_t
+; may not create a socket labelled device_t: denied, a restarted syslog-ng
+; never came back. The policy's own filecon is for the link only, and would
+; make the socket device_t again.
+(typetransition init_t device_t sock_file "log" devlog_t)
+(filecon "/dev/log" socket (system_u object_r devlog_t ((s0) (s0))))
+; systemd creates the socket as the service's domain; this one is init_t's,
+; which most of the clients may send to, but not sshd_session_t and some more.
+(allow syslog_client_type init_t (unix_dgram_socket (sendto)))
 
 ; initconvertd leaves the descriptors that come with D-Bus messages, which any
 ; user can send, to processes of their own (daemon/received.rs). As init_t they

@@ -80,20 +80,21 @@ fn oom_score_adj(v: i32) {
 /// s6-ipcserver-socketbinder's command line to bind SOCKET for everyone and run
 /// PROG with it as systemd's socket activation passes it: on fd 3, with
 /// LISTEN_FDS=1 and LISTEN_PID (getpid's, which PROG becomes), and /dev/null
-/// as stdin. FIRST runs once it is bound: a block of execline's, whose words
-/// begin with a blank when they are arguments, and which an empty one ends.
+/// as stdin. BOUND are the words in between, with the socket still on fd 0:
+/// nothing, or `foreground` and its block (a blank before each word of the
+/// block, an empty word at its end).
 fn activated<'a>(
     options: &[&'a str],
     socket: &'a str,
-    first: &[&'a str],
+    bound: &[&'a str],
     prog: &[&'a str],
 ) -> Vec<&'a str> {
     [
         &["s6-ipcserver-socketbinder"],
         options,
-        &["-a", "0666", socket, "foreground"],
-        first,
-        &["", "fdmove", "3", "0", "redirfd", "-r", "0", "/dev/null"],
+        &["-a", "0666", socket],
+        bound,
+        &["fdmove", "3", "0", "redirfd", "-r", "0", "/dev/null"],
         &["export", "LISTEN_FDS", "1", "getpid", "LISTEN_PID"],
         prog,
     ]
@@ -156,7 +157,7 @@ fn dbus() -> ! {
                         &[],
                         "/run/dbus/system_bus_socket",
                         // Ready.
-                        &[" fdmove", " 1", " 3", " echo"],
+                        &["foreground", " fdmove", " 1", " 3", " echo", ""],
                         &["dbus-broker-launch", "--scope", "system", "--audit"],
                     ),
                 );
@@ -219,9 +220,8 @@ fn syslog() -> ! {
             let ng = ["-F", "-f", "/etc/uinitconverter/syslog-ng.conf"];
             if Path::new("/run/systemd/system").is_dir() {
                 std::env::set_var("UINITCONVERTER_DEVLOG", "systemd-syslog()");
-                let relabel = [" restorecon", " /dev/log"];
                 let prog = [&["syslog-ng"], &ng[..]].concat();
-                let a = activated(&["-m", "-b0"], "/dev/log", &relabel, &prog);
+                let a = activated(&["-m", "-b0"], "/dev/log", &[], &prog);
                 exec(a[0], &a[1..]);
             }
             std::env::set_var("UINITCONVERTER_DEVLOG", "unix-dgram(\"/dev/log\")");
@@ -456,7 +456,7 @@ mod tests {
     }
 
     /// The execline words do what socket activation needs: the socket on fd 3,
-    /// /dev/null on 0, FIRST run before with the old fd 3 still there.
+    /// /dev/null on 0, BOUND run before with the old fd 3 still there.
     #[test]
     fn a_socket_is_passed_as_systemd_does() {
         if !has("s6-ipcserver-socketbinder") || !has("getpid") {
@@ -471,7 +471,7 @@ mod tests {
         let a = activated(
             &[],
             &sock,
-            &[" fdmove", " 1", " 3", " echo", " bound"],
+            &["foreground", " fdmove", " 1", " 3", " echo", " bound", ""],
             &["sh", "-c", show],
         );
         // fd 3 is a file here, a pipe under s6-supervise.

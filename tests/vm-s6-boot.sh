@@ -249,6 +249,15 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
     tag="vmtest-$$-$RANDOM"
     logger -t "$tag" "through /dev/log"
     until_ok 'grep -q "$tag" /var/log/messages' 10 && ok "/dev/log reaches /var/log/messages ($d)" || bad "the message on /dev/log isn't in /var/log/messages"
+    # Again after a restart: only then syslog-ng is passed the socket (at boot
+    # it starts before /run/systemd/system exists).
+    x=$(s6-svstat -p /run/service/syslog)
+    s6-svc -r /run/service/syslog
+    until_ok '[ "$(exe_of syslog)" = "$d" ] && [ "$(s6-svstat -p /run/service/syslog)" != "$x" ]' 10
+    until_ok 'logger -t "$tag" again 2>/dev/null; grep -q "$tag.*again" /var/log/messages' 10 && ok "/dev/log works after a restart of $d" || bad "/dev/log after a restart of $d: $(ls -lZ /dev/log 2>&1) $(tail -1 /run/uncaught-logs/current)"
+    # From a confined domain (sshd_session_t): "Invalid user TAG".
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$tag@127.0.0.1" true >/dev/null 2>&1 </dev/null
+    until_ok 'grep -q "sshd.*$tag" /var/log/secure' 10 && ok "sshd's messages reach $d after its restart" || bad "sshd's messages don't reach $d after its restart"
 fi
 # rc.init brings mount-api (API file systems, /run relabelled) up in a
 # change of its own before the boot's change, so it is up before s6-rc
