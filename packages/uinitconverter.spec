@@ -51,9 +51,10 @@ Recommends:     mdevd
 # without them. uinitconverter-journal-relay is needed for JOURNAL=no
 # (initconvert init --journal=no).
 Recommends:     uinitconverter-fdstore
-Recommends:     uinitconverter-notify
 Recommends:     uinitconverter-linkwatch
 Suggests:       uinitconverter-journal-relay
+# Removed after 0.5.3: systemd-notify does the same.
+Obsoletes:      uinitconverter-notify < 0.3
 
 %description
 Runs Fedora's systemd units with s6 as the init system. This package holds

@@ -34,7 +34,6 @@ Each other command is handled by one uinitconverter tool (in /usr/libexec/uinitc
   initconvert-timers     timer-run, path-run
   initconvert-fdstore    fdstore           (standalone, optional)
   initconvert-journal-relay  journal-relay (standalone, optional)
-  initconvert-notify     notify            (standalone, optional)
   initconvert-linkwatch  linkwatch         (standalone, optional)
 
 Run `initconvert COMMAND --help` or see the tool's own usage for details.
@@ -54,7 +53,6 @@ fn tool_for(cmd: &str) -> Option<(&'static str, bool)> {
         "timer-run" | "path-run" => ("initconvert-timers", true),
         "fdstore" => ("initconvert-fdstore", false),
         "journal-relay" => ("initconvert-journal-relay", false),
-        "notify" => ("initconvert-notify", false),
         "linkwatch" => ("initconvert-linkwatch", false),
         _ => return None,
     })
@@ -69,11 +67,10 @@ const CORE_TOOLS: [&str; 5] = [
     "initconvertd",
 ];
 /// The standalone tools: separate projects with their own versions.
-const STANDALONE: [&str; 4] = [
+const STANDALONE: [&str; 3] = [
     "initconvert-fdstore",
     "initconvert-journal-relay",
     "initconvert-linkwatch",
-    "initconvert-notify",
 ];
 
 /// The lines of `initconvert --version`: this build, each core tool's (from

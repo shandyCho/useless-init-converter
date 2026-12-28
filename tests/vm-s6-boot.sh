@@ -83,16 +83,19 @@ for p in "${core[@]}"; do
 done
 if [ "$MODE" = upgrade ]; then
     # The old release's packages: before 0.5.0 no uinitconverter-devices (the
-    # daemon watched udev itself).
+    # daemon watched udev itself); up to 0.5.3 uinitconverter-notify, if it was
+    # put beside them.
     old=(uinitconverter uinitconverterd uinitconverter-gen uinitconverter-runner uinitconverter-timers)
-    [ -z "$(newest "$OLD" uinitconverter-devices)" ] || old+=(uinitconverter-devices)
+    for p in uinitconverter-devices uinitconverter-notify; do
+        [ -z "$(newest "$OLD" $p)" ] || old+=("$p")
+    done
     for p in "${old[@]}"; do
         f=$(newest "$OLD" $p)
         [ -n "$f" ] || { echo "no $p RPM in $OLD (the old release's)" >&2; exit 1; }
         cp "$f" "$S/rpms/"
     done
 fi
-for p in uinitconverter-fdstore uinitconverter-notify uinitconverter-linkwatch uinitconverter-journal-relay; do
+for p in uinitconverter-fdstore uinitconverter-linkwatch uinitconverter-journal-relay; do
     f=$(newest "$STANDALONE" $p)
     [ -n "$f" ] || { echo "no $p RPM in $STANDALONE (standalone/*/build-rpm.sh)" >&2; exit 1; }
     cp "$f" "$S/rpms/"
@@ -400,12 +403,16 @@ setsid sh -c 'for t in 20 60; do sleep 20; {
     ps -eo pid,ppid,stat,etime,args | grep -E "initconvert|s6-rc|s6-svc|dnf|systemctl" | grep -v grep | cut -c1-240
     for d in /run/service/*/; do n=$(basename "$d"); s=$(s6-svstat "$d" 2>/dev/null); case $s in *"want down"*|down*) echo "$n: $s" ;; esac; done
     echo "=== end"; } >/dev/ttyS0 2>&1; done' </dev/null >/dev/null 2>&1 &
+rpm -q uinitconverter-notify >/dev/null && notify0=yes || notify0=no
 t0=$(date +%s)
 echo "== dnf upgrade to the new RPMs"
 timeout 900 dnf -y -q upgrade --nogpgcheck "$@" 2>&1 | tail -20 | sed 's/^/   /'
 echo "   dnf took $(($(date +%s) - t0)) s"
 rpm -qa 'uinitconverter*' | sort | sed 's/^/   /'
 rpm -q uinitconverter-devices >/dev/null && ok "uinitconverter-devices is installed" || bad "no uinitconverter-devices"
+if [ "$notify0" = yes ]; then
+    rpm -q uinitconverter-notify >/dev/null && bad "uinitconverter-notify is still installed" || ok "uinitconverter-notify is gone (Obsoletes)"
+fi
 c=$(grep -E '^(JOURNAL|RESOLVED)=' /etc/uinitconverter/uinitconverter.conf | sort)
 [ "$c" = "$conf0" ] && ok "the update kept JOURNAL= and RESOLVED= ($(echo $c))" || bad "JOURNAL=/RESOLVED= were '$(echo $conf0)', now '$(echo $c)'"
 echo "-- right after dnf, before init:"

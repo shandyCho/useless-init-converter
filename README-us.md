@@ -41,7 +41,6 @@ says:
 |---|---|---|
 | [`uinitconverter-linkwatch`](standalone/uinitconverter-linkwatch/README-us.md) | Unblocks a daemon-reload, or a start right after one, stuck on an s6 race | Such a reload hangs, and so does every s6-rc command after it, until the stuck `s6-rc-update` is killed; such a start holds s6-rc's lock until the unit's start timeout |
 | [`uinitconverter-fdstore`](standalone/uinitconverter-fdstore/README-us.md) | Holds services' stored file descriptors and listening sockets | They are lost when `initconvertd` restarts, and on-demand services start at boot |
-| [`uinitconverter-notify`](standalone/uinitconverter-notify/README-us.md) | `systemd-notify` replacement | Programs use `systemd-notify`, which stays installed |
 | [`uinitconverter-journal-relay`](standalone/uinitconverter-journal-relay/README-us.md) | Stands in for journald's client sockets without journald (the default) | Only `--journal=yes` (journald) can be used |
 
 Installing all four is the simplest choice, and it's what step 3 does.
@@ -121,7 +120,7 @@ sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 
 ### 3. Install uinitconverter and the standalone tools
 
-Pick one option. Both install the core and all four standalone tools. To leave
+Pick one option. Both install the core and all three standalone tools. To leave
 out a standalone tool, delete its `.rpm` file before the `dnf install` line.
 
 **Option A: from the release (Fedora 45, x86_64)**

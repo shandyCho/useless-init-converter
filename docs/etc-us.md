@@ -223,7 +223,7 @@ on its own, and the core works without them.
 | `initconvert-runner` | `run/finish/up/down`, `stop-exec`, `reload-exec`, `stop-atom`, `confine`, `accept/accept-finish`, `connection` | Called by the generated s6 scripts and the daemon; does what systemd does between `fork()` and `exec()`. `stop-atom` is the `down` of a longrun's `UNIT.stop` oneshot (its `ExecStop=`). `confine UNIT -- COMMAND` gives a program s6 starts itself the unit's cgroup, limits and sandbox (the system bus with `--bus=broker`). `accept`/`accept-finish` are the `run`/`finish` of an `Accept=yes` socket (they exec s6-ipcserverd or s6-tcpserverd), which runs `connection` for each client. |
 | `initconvert-timers` | `timer-run`, `path-run` | Runs one `.timer` (computes elapses) or `.path` unit (inotify) as an s6 longrun and asks the daemon to start the unit. |
 | `initconvert-devices` | (none) | The s6 longrun `uinitconverter-devices`: reads udev's database and udevd's events and asks the daemon to start the units devices want (`SYSTEMD_WANTS`), with `StartWanted` on uinitconverter's own D-Bus interface (a start that never reloads). The daemon itself doesn't watch devices. |
-| `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore`, `journal-relay`, `linkwatch` and `notify` run the standalone tools when they are installed. |
+| `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore`, `journal-relay` and `linkwatch` run the standalone tools when they are installed. |
 | | `log UNIT [-f]` | A service's log, wherever this install keeps it: `journalctl -u`, or `tail` on its s6-log directory with `JOURNAL=no`. To start or stop a unit use `systemctl` or `s6-rc`; `initconvertd` itself is only the daemon. |
 | | `rc stop-starts` | What `rc.shutdown` does first: ends the `s6-rc` change that is starting services (the boot's, or one of the daemon's) and the oneshots it runs, then records in s6-rc what was started meanwhile (so it is stopped in order, with its `ExecStop=`) and stops what isn't ready. `--live DIR` for another live directory (tests). |
 | | `rc start-before-network RUNLEVEL LIMIT_MS` | What `rc.init` does before the runlevel's change: brings up what RUNLEVEL has of the services to start before `network-pre.target` (see [What is implemented](#what-is-implemented)). `--live DIR` as above (tests). |
@@ -245,12 +245,10 @@ are not packaged. The packages and how to build them:
 | `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | A child process of initconvertd (`initconvertd-st`) holds them; they are lost when initconvertd restarts. |
 | `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | `JOURNAL=no` (the default) needs it; with `JOURNAL=yes` nothing is missing. |
 | `initconvert-linkwatch` | Unblocks a daemon-reload (`s6-rc-update`) or an `s6-svlink` that waits for a new supervisor's start event which came before it listened (an s6 race; the wait has no end and holds s6-rc's lock). Also a start whose `s6-svc -u` reached no supervisor (s6-svscan was replacing it after an update): its `s6-rc change` would wait for the service until the unit's start timeout, holding the lock; linkwatch sends the `s6-svc -u` again. Looks at `/proc` every 2 s and acts on a wait older than 10 s. A reload itself waits until every live service directory has its supervisor before it returns, which closes that window for starts that queue behind it. | Such a reload hangs, and every s6-rc command after it, until the stuck `s6-rc-update` is killed; such a start holds s6-rc's lock until its timeout. |
-| `initconvert-notify` | `systemd-notify` replacement; works under any service manager that sets `$NOTIFY_SOCKET`. | Use `systemd-notify`, which stays installed. |
 
 How each one is built, installed and run: [standalone/uinitconverter-fdstore](../standalone/uinitconverter-fdstore/README-us.md),
 [standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README-us.md),
-[standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README-us.md),
-[standalone/uinitconverter-notify](../standalone/uinitconverter-notify/README-us.md).
+[standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README-us.md).
 
 ### What runs as root
 
@@ -960,7 +958,6 @@ standalone/                separate projects, each with its own README and spec
   uinitconverter-fdstore/        file descriptor store server
   uinitconverter-journal-relay/  journald's client sockets to syslog (JOURNAL=no)
   uinitconverter-linkwatch/      unblocks s6-rc-update waits that missed a start event
-  uinitconverter-notify/         systemd-notify replacement
 dist/                      config, D-Bus policy, s6 services (one-line execline runs),
                            s6-linux-init skeleton (one-line execline scripts),
                            SELinux module (selinux/), the s6 initramfs's tree (initramfs/)

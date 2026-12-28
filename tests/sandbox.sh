@@ -14,18 +14,18 @@
 # dbus-daemon --systemd-activation (needs dbus-broker and unshare).
 #
 # Needs `cargo build` in this workspace; the standalone tools it uses
-# (initconvert-notify, initconvert-fdstore, initconvert-journal-relay,
-# initconvert-linkwatch) are built here.
+# (initconvert-fdstore, initconvert-journal-relay, initconvert-linkwatch) are
+# built here. Its services report with systemd-notify.
 set -eu
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$TOP/target/debug
 GEN=$BIN/initconvert-gen
 DAEMON=$BIN/initconvertd
-for p in uinitconverter-notify uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch; do
+for p in uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch; do
     cargo build --quiet --manifest-path "$TOP/standalone/$p/Cargo.toml"
 done
-NOTIFY=$TOP/standalone/uinitconverter-notify/target/debug/initconvert-notify
+NOTIFY=/usr/bin/systemd-notify
 FDSTORE=$TOP/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore
 RELAY=$TOP/standalone/uinitconverter-journal-relay/target/debug/initconvert-journal-relay
 LINKWATCH=$TOP/standalone/uinitconverter-linkwatch/target/debug/initconvert-linkwatch
