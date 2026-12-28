@@ -14868,3 +14868,40 @@ The four commits are local, not pushed and not on the real machine, which runs 0
 
 1. The owner's new request: hand to s6 and its ecosystem as much of uinitconverter's work as possible, to keep the project small.
 2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
+
+## 2026-12-28, part 308: what more s6 and its ecosystem can do for us
+
+The owner asked to hand as much of uinitconverter's work as possible to s6 and its ecosystem, to keep the project small. Commits 4ea1540, 7332d7d, 9c075f9. The result is modest: 114 fewer lines of Rust without the tests (38,449 to 38,335). Most of the project is D-Bus, the sandbox and unit translation, and s6 has nothing for those.
+
+**Handed over**
+- **Socket passing** (`svc listen-exec`, for dbus-broker and syslog-ng): a chain of execline's `fdmove`, `redirfd`, `export` and `getpid` behind s6-ipcserver-socketbinder.
+- **The try counters** of dbus-broker and udevd (files in /run/uinitconverter): s6-supervise's death tally (`s6-svdt`), which the runner's StartLimit already used. udevd falls back after three deaths within two minutes (before: three starts, each within a minute of the last).
+- **earlyoom:** `initconvert-runner confine UNIT` without a command runs the unit's own ExecStart= (rule: one implementation), so svc no longer reads /etc/default/earlyoom itself.
+
+**Looked at and kept**
+| Part | Why |
+|---|---|
+| fd store (about 1,700 lines) to s6-fdholderd | Measured: storing takes 1 ms, but one descriptor whose `close()` blocks (SO_LINGER) stops the whole server, and another service's retrieve timed out after 5 s, which is what part 294 closed. No pruning of hung-up descriptors (20 of 20 left; journald relies on it), ids up to 255 characters, no limit per key. One s6-fdholderd per unit would isolate it, for dozens more processes |
+| `early` steps and the optional tools' `svc` functions to execline | They are a few lines around another program already. Older databases (an upgrade, `uinitconverter.db=previous`) call `early STEP` and `svc NAME`, so a forwarder would have to stay: no gain |
+| rc.rs `limited` to `timeout` | bin_t: s6-rc would leave init_t |
+| journal-relay on s6-ipcserverd | A process for each stream (about 60 here) instead of a thread |
+| The `supervise/status` reader, linkwatch, relink/repair_pipes, part 246's table | Decided before; the reasons still hold |
+
+**Bugs found**
+- **`$VAR` in ExecStart=** was split at every blank. systemd honours quotes and backslashes (checked against systemd 262 with systemd-run); a quoted value with a blank became two arguments.
+- **`s6-pause` isn't in this s6:** without journal-relay, fdstore or linkwatch installed, its service was restarted over and over. `sleep infinity` now, in the generated holder too.
+- **`SYSLOG=syslog-ng` with SELinux enforcing: no logs after a restart of the syslog service.** At boot syslog-ng starts before /run/systemd/system exists and binds /dev/log itself, so the socket passing never ran in a test. init_t may not create a device_t socket; restorecon would label it device_t (the policy's filecon is for a link); sshd_session_t and 166 more clients may not send to init_t's socket. Three rules in the SELinux module; the restorecon step is gone.
+- My own, on the way: `ausearch` without `--input-logs </dev/null` over ssh reads stdin and says 0. That hid the sshd denials; count from audit.log or with both.
+
+**Tests.** `cargo test --workspace` 273 passed (the uinitconverter crate again after its last change, 31). Sandbox: `SANDBOX_JOURNAL=no` 674, `SANDBOX_FDSTORE=no` 658, default with `SANDBOX_S6NET_BIN` 660, `SANDBOX_BUS=broker` 661, none failed (before the syslog-ng fix, which they don't run). `tests/confine-vm.sh` 155. VM, SELinux enforcing: `default` 55, 8, 55; `BUS=broker SYSLOG=syslog-ng` the same; `upgrade` from 0.5.2 10, 10, 53 and `rollback` 53, 5, 7, 53, 4, 10 (both on earlier builds: upgrade before the sendto rule, rollback before the syslog-ng fix); none failed. By hand in the VM: each optional tool removed (ready, idle, one death), dbus-broker killed three times (dbus-daemon takes over), earlyoom's arguments whole; only syslog-ng's known execmem denied.
+
+New checks: a restart of the syslog daemon, and sshd's messages after it (tests/vm-s6-boot.sh); confine without a command (tests/check.sh); udevd's deaths (tests/confine-vm.sh).
+
+### Current state
+
+Parts 307 and 308 are local, not pushed and not on the real machine, which runs 0.5.3. Versions and changelogs are left for the release.
+
+### Next steps
+
+1. The owner's decisions, each of which would make the project smaller: `initconvert-notify` (544 lines, no caller, kept in part 81); upgrades from 0.3.0 (automask, pin_live, reopen_logins); `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's). Not recommended: s6-fdholderd per unit.
+2. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers".
