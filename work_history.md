@@ -15071,3 +15071,29 @@ As in part 314; nothing of parts 313 to 315 is pushed.
 ### Next steps
 
 Those of part 314. For the owner: every spec of ours still says `License: TBD`, and the repository has no licence file, though releases are published.
+
+## 2026-12-29, part 316: the licence, and 0.6.0 benchmarked
+
+The owner asked for a licence without problems, the dependencies included, and for the benchmark and the comparison with systemd to be updated. Commits 25328c1 and 85cbab4.
+
+**Licence: LGPL-2.1-or-later**, systemd's own. Parts are ported from systemd's sources (access.rs, the seccomp and BPF code) or take its data (syscall-groups.txt), so MIT for the whole was not open to us.
+- Checked: every crate in the binaries offers MIT; libseccomp (LGPL-2.1-only), libselinux and pam are loaded at run time and don't conflict; skarnet's packages are ISC and not distributed by us. Not legal advice.
+- The binaries of the releases up to 0.6.0 came without the crates' licence texts, which MIT asks for. The build scripts now collect them in THIRD-PARTY-LICENSES and stop at a crate that doesn't offer MIT.
+
+**Benchmark** (the RPMs of d463690; the numbers are in "Benchmark" in the docs/etc pair). The conclusions of 0.5.3 stand: the boot about 4 s faster, 3 of them the initramfs; the shutdown about 3 s slower; the memory the same. Hardening: 27 services on both boots, 1 weaker (`uresourced`, `/run`), 78 different.
+- **The first memory run was wrong:** s6 seemed to need 90 MiB more. It was GNOME Software (177 against 86 MiB): the images had got different update lists from Fedora's mirrors. Not the initramfs, the ratings or the firmware list, each swapped and measured. Part 306 met the same trap and only advised preparing at the same time, which is not enough. `prepare` now copies the first image's downloads to the others, and `report` warns above 10 MiB.
+- **Power matters:** on battery systemd's boot took 10.0 s against 8.6, the s6 defaults 4.5 both times. The docs have the times on mains power. Measure with it connected.
+- Results in ~/uinitconverter-vm/bench: `results-0.6.0` (memory, and the times on battery), `results-0.6.0-ac` (the times in the docs), `results-0.6.0-uneven` (the wrong memory run), `harden-0.6.0`.
+
+**Tests.** Licence: `cargo test --workspace` 265, the core and standalone RPMs build, all 9 have both licence files, a crate without MIT is refused. Benchmark: the changed `prepare` from start to end in a directory of its own (7 min), then one boot of each: GNOME Software 85 to 86 MiB in all four. No core dump in the 66 s6 shutdowns.
+
+### Current state
+
+0.6.0 is published. Local, not pushed: parts 313 to 316, with the suspend fix and the licence (both in the changelogs' Unreleased section). The real machine has 0.6.0 installed; its next reboot runs all of it.
+
+### Next steps
+
+1. Owner: push. A licence is hard to take back once it is published.
+2. The next release: the suspend fix, the licence and the missing licence texts.
+3. On the real machine, after the next package update from Fedora: no `unable to chdir` lines in the catch-all log and no failed units.
+4. Part 312's steps 3 and 4.
