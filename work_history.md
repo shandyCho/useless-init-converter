@@ -15230,3 +15230,16 @@ The owner had part 319's stopped release go on. `packages/github-release.sh` on 
 2. On the real machine: the release RPMs, a reboot, a suspend (`systemd-suspend.service` not failed).
 3. After the next Fedora package update there: no `unable to chdir` lines in the catch-all log and no failed units.
 4. The weaknesses in `REMAINING.ko.md`: the owner decides which.
+
+## 2026-12-29, part 323: 0.6.1 published
+
+The owner pushed main (31f1f62) and published v0.6.1 (22:37:15 KST), the latest release, with the RPMs of part 322 as they were. Checked from outside, without a login: the tag is on 0100106, all 10 files download, the 9 sums are right and SHA256SUMS is the one built; the notes are NOTES.md and their links work.
+
+### Current state
+
+0.6.1 is published. The real machine has 0.6.0 installed.
+
+### Next steps
+
+1. Owner: whether the LGPL notice for the code from systemd (initconvertd, initconvert-runner) comes back with the next release; 0.6.0 and 0.6.1 have none.
+2. Part 322's steps 2 to 4.
