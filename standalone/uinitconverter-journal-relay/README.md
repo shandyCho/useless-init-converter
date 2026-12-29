@@ -69,5 +69,5 @@ native 소켓으로 보낸 파일 디스크립터는 커널이 거부하고(`SO_
 
 ## 라이선스
 
-`LGPL-2.1-or-later`([LICENSE](LICENSE)). RPM의 `THIRD-PARTY-LICENSES`에 프로그램에 들어가는 Rust
+MIT([LICENSE](LICENSE)). RPM의 `THIRD-PARTY-LICENSES`에 프로그램에 들어가는 Rust
 크레이트의 라이선스가 있습니다.

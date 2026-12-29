@@ -8,8 +8,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 ## Unreleased
 
 ### Added
-- **A license: `LGPL-2.1-or-later`,** systemd's own, as some parts are ported from
-  it. The RPMs now have the licenses of the Rust crates in the programs
+- **Licenses: MIT,** and `LGPL-2.1-or-later`, systemd's own, for `uinitconverterd` and
+  `uinitconverter-runner`, which have parts ported from it. The RPMs now have the licenses of the Rust crates in the programs
   (`THIRD-PARTY-LICENSES`), which were missing.
 
 ### Fixed

@@ -8,7 +8,8 @@
 ## 미출시
 
 ### 추가
-- **라이선스: `LGPL-2.1-or-later`.** 일부가 systemd에서 옮겨 온 것이어서 systemd와 같은 라이선스를 씁니다.
+- **라이선스: MIT.** systemd에서 옮겨 온 부분이 있는 `uinitconverterd`와 `uinitconverter-runner`는 systemd와
+  같은 `LGPL-2.1-or-later`입니다.
   이제 RPM에 프로그램에 들어가는 Rust 크레이트의 라이선스도 들어 있습니다(`THIRD-PARTY-LICENSES`). 전에는
   빠져 있었습니다.
 

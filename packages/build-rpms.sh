@@ -96,8 +96,8 @@ check_dir() {
 }
 # What THIRD-PARTY-LICENSES says: the licence texts of the crates in the
 # binaries and of Rust's library, which want them in every copy. Run in the
-# source tree with its vendor/. Each crate must offer MIT, which goes with our
-# LGPL-2.1-or-later; look at any other one before letting it in.
+# source tree with its vendor/. Each crate must offer MIT, which goes with
+# ours; look at any other one before letting it in.
 third_party() {
     local list p l d f rust
     list=$(cargo tree --offline --locked --workspace -e normal,no-proc-macro --no-dedupe --prefix none -f '{p}|{l}' \
@@ -118,6 +118,19 @@ third_party() {
     [ -n "$f" ] || { echo "error: no LICENSE-MIT of Rust in $rust" >&2; return 1; }
     printf '\n======== Rust standard library (MIT OR Apache-2.0), The Rust Project Developers\n\n'
     cat "$f"
+}
+# A package that says MIT has none of our crates under the LGPL (those with
+# code ported from systemd) in its program. Run in the source tree.
+mit_is_mit() {
+    local p list
+    for p in "${PACKAGES[@]}"; do
+        grep -q '^License: *MIT ' "$HERE/$p.spec" || continue
+        list=$(cargo tree --offline --locked -p "$p" -e normal --prefix none -f '{p}|{l}') || return 1
+        if list=$(grep ' (/.*|LGPL' <<<"$list"); then
+            echo "error: $p.spec says MIT, but the program has ${list%% *} (LGPL)" >&2
+            return 1
+        fi
+    done
 }
 command -v rpmbuild >/dev/null || die "rpmbuild missing: sudo dnf install rpm-build"
 command -v cargo >/dev/null || die "cargo missing: sudo dnf install cargo rust"
@@ -158,7 +171,7 @@ stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/uinitconverter-$VERSION
 mkdir -p "$src/.cargo"
-cp -a "$REPO/Cargo.toml" "$REPO/Cargo.lock" "$REPO/crates" "$REPO/dist" "$REPO/LICENSE" "$src/"
+cp -a "$REPO/Cargo.toml" "$REPO/Cargo.lock" "$REPO/crates" "$REPO/dist" "$REPO"/LICENSE-{MIT,LGPL-2.1} "$src/"
 (cd "$src" && cargo vendor --quiet --locked vendor)
 cat >"$src/.cargo/config.toml" <<'EOF'
 [source.crates-io]
@@ -168,6 +181,7 @@ replace-with = "vendored-sources"
 directory = "vendor"
 EOF
 (cd "$src" && third_party) >"$src/THIRD-PARTY-LICENSES" || die "no THIRD-PARTY-LICENSES"
+(cd "$src" && mit_is_mit) || die "a License: tag is wrong"
 tar czf "$OUT/SOURCES/uinitconverter-$VERSION.tar.gz" -C "$stage" "uinitconverter-$VERSION"
 
 for p in "${PACKAGES[@]}"; do

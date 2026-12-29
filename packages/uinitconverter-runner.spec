@@ -59,7 +59,7 @@ cargo test --release --offline -p uinitconverter-runner -p uinitconverter-base -
 install -Dm0755 target/release/initconvert-runner %{buildroot}%{_libexecdir}/uinitconverter/initconvert-runner
 
 %files
-%license LICENSE THIRD-PARTY-LICENSES
+%license LICENSE-LGPL-2.1 LICENSE-MIT THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-runner
 

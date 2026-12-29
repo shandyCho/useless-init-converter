@@ -128,7 +128,7 @@ const NOLOGIN: &str = "/run/nologin";
 /// the file).
 pub(crate) fn user_sessions(stop: bool) {
     if stop {
-        let msg = "System is going down, unprivileged users are not permitted to log in anymore. For technical details, see pam_nologin(8).\n";
+        let msg = "The system is shutting down: only root can log in now (pam_nologin(8)).\n";
         if fs::write(NOLOGIN, msg).is_err() {
             warn("can't create /run/nologin");
         }

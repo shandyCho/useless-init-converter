@@ -2,7 +2,8 @@
 name = "uinitconverter-runner"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Has code ported from systemd.
+license = "LGPL-2.1-or-later"
 description = "Run one systemd service under s6 with systemd's execution semantics (initconvert-runner)"
 
 # The command is initconvert-runner; the crate and the package keep their names.

@@ -10,7 +10,7 @@ Version:        %{uinitconverter_version}
 Release:        %{uinitconverter_release}%{?dist}
 Summary:        Translates systemd unit files into an s6-rc database
 # Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
-License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND MIT AND Unicode-3.0
+License:        MIT AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND Unicode-3.0
 Source0:        uinitconverter-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -59,7 +59,7 @@ install -Dm0755 target/release/initconvert-gen %{buildroot}%{_libexecdir}/uinitc
 install -d %{buildroot}%{_sharedstatedir}/uinitconverter
 
 %files
-%license LICENSE THIRD-PARTY-LICENSES
+%license LICENSE-MIT THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-gen
 %dir %{_sharedstatedir}/uinitconverter

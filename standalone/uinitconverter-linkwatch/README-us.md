@@ -101,5 +101,5 @@ Each event it sends is logged to stderr:
 
 ## License
 
-`LGPL-2.1-or-later` ([LICENSE](LICENSE)). The RPM has the licenses of the Rust crates in the
+MIT ([LICENSE](LICENSE)). The RPM has the licenses of the Rust crates in the
 program in `THIRD-PARTY-LICENSES`.

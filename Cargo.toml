@@ -7,7 +7,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.6.0"
 edition = "2021"
-license = "LGPL-2.1-or-later"
+license = "MIT"
 
 [workspace.dependencies]
 uinitconverter-base = { path = "crates/uinitconverter-base" }

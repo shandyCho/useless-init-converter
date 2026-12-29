@@ -64,7 +64,7 @@ install -Dm0755 target/release/initconvertd %{buildroot}%{_libexecdir}/uinitconv
 install -Dm0644 dist/dbus/uinitconverter.conf %{buildroot}%{_datadir}/dbus-1/system.d/uinitconverter.conf
 
 %files
-%license LICENSE THIRD-PARTY-LICENSES
+%license LICENSE-LGPL-2.1 LICENSE-MIT THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvertd
 %{_datadir}/dbus-1/system.d/uinitconverter.conf

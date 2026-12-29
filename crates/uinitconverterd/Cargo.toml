@@ -2,7 +2,8 @@
 name = "uinitconverterd"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Has code ported from systemd.
+license = "LGPL-2.1-or-later"
 description = "The org.freedesktop.systemd1 D-Bus API on top of s6-rc (initconvertd)"
 
 # The command is initconvertd; the crate and the package keep their names.
