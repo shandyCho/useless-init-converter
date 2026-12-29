@@ -362,6 +362,11 @@ impl Daemon {
                 let (name, whom, sig): (String, String, i32) = Self::args(msg)?;
                 self.kill_unit(c, msg, &name, &whom, sig).await
             }
+            // systemd-sleep freezes user.slice around a suspend. It goes on
+            // without for this error, but fails for an unknown method.
+            "FreezeUnit" | "ThawUnit" => {
+                Err(err(E_NOT_SUPPORTED, "uinitconverter does not freeze units"))
+            }
             "ResetFailedUnit" => {
                 let (name,): (String,) = Self::args(msg)?;
                 Self::valid_name(&name)?;

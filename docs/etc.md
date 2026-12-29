@@ -73,6 +73,8 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
 
   나머지 메서드는 관리자가 쓰는 systemctl 명령용입니다. 호출되지만 일부러 구현하지 않은 메서드가 하나
   있습니다. `EnqueueUnitJobMany`(systemd-update-helper의 systemctl)이며, 없어도 계속 동작합니다.
+  `FreezeUnit`과 `ThawUnit`은 `NotSupported`로 답합니다. 그러면 systemd-sleep은 `user.slice`를 얼리지 않고
+  절전합니다.
   Fedora의 `/usr`에서 이름을 가진 파일이 하나도 없는 메서드는 지웠습니다(217부: `Manager.AbandonScope`,
   `GetJob`, `UnrefUnit`, `Unit.TryRestart`, `ReloadOrRestart`, `ReloadOrTryRestart`).
   `systemctl show`만 출력하는 속성은 남깁니다. 관리자가 유닛 설정을 읽는 방법이기 때문입니다.

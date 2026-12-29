@@ -1269,6 +1269,12 @@ else
     echo "SKIP denied calls (running as root, which is always allowed)"
 fi
 $B call $MGR ListUnits >/dev/null && ok "read-only ListUnits allowed" || bad "ListUnits denied"
+# systemd-sleep's exit code after a suspend depends on this error's name.
+for m in FreezeUnit ThawUnit; do
+    dbus-send --bus="unix:path=$R/bus" --print-reply --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+        org.freedesktop.systemd1.Manager.$m string:user.slice 2>&1 | grep -q "org.freedesktop.DBus.Error.NotSupported" \
+        && ok "$m is not supported" || bad "$m: another answer than NotSupported"
+done
 rm -f "$R/act.out"
 $B emit /org/freedesktop/DBus org.freedesktop.systemd1.Activator ActivationRequest s act.service
 sleep 1.5

@@ -277,7 +277,7 @@ tester의 자동 로그인 세션(자기 유닛 안의 gnome-shell, 세션 타�
 
 | 모드 | 설정 |
 |---|---|
-| `default`(기본) | 모든 패키지. 이어서 s6 부팅에서 재부팅하고, 그 종료의 로그(6단계의 "이전 종료" 행)와 같은 항목을 확인 |
+| `default`(기본) | 모든 패키지. 이어서 s6 부팅에서 재부팅하고, 그 종료의 로그(6단계의 "이전 종료" 행)와 같은 항목, 그리고 절전 한 번을 확인 |
 | `old-config` | 모든 패키지, `uinitconverter.conf`에 `USER_MANAGER=s6`과 `USER_FALLBACK_ON=`을 남김(0.3.0의 s6 사용자 매니저가 쓰던 것): 무시됨 |
 | `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.1`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 바로 업데이트할 수 있는 가장 오래된 릴리스인 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음) |
 | `rollback` | 확인 뒤 `rbtest.service`를 켜고 `daemon-reload` 한 번(두 번째 데이터베이스). `uinitconverter.db=previous`로 부팅하면 첫 번째 데이터베이스(그 인덱스, `rbtest` 없음, 확인 항목), 옵션 없이 부팅하면 두 번째 |

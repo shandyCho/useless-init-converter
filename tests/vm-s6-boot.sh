@@ -6,8 +6,8 @@
 # system manager (the runner) starts for user@1000.service.
 #
 #   tests/vm-s6-boot.sh DIR [default]   # every package: user@ runs systemd --user; then
-#                                       # a reboot from the s6 boot, that shutdown's logs
-#                                       # and the same checks
+#                                       # a reboot from the s6 boot, that shutdown's logs,
+#                                       # the same checks and a suspend
 #   tests/vm-s6-boot.sh DIR old-config  # USER_MANAGER=s6 left in uinitconverter.conf (as
 #                                       # 0.3.0's s6 user manager wrote it): ignored,
 #                                       # user@ runs systemd --user
@@ -767,6 +767,36 @@ echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]
 EOS
 
+cat >"$S/suspend.sh" <<'EOS'
+#!/bin/bash
+# As root in the VM: a suspend through logind and systemd-sleep. The kernel
+# freezes the processes and resumes after 5 s by itself (pm_test).
+set -uo pipefail
+pass=0 fail=0
+ok() { pass=$((pass + 1)); echo "PASS $*"; }
+bad() { fail=$((fail + 1)); echo "FAIL $*"; }
+u=systemd-suspend.service
+echo "== a suspend (pm_test)"
+if ! echo freezer >/sys/power/pm_test; then
+    echo "SKIP no /sys/power/pm_test"
+    exit 0
+fi
+timeout 30 systemctl suspend && ok "systemctl suspend" || bad "systemctl suspend: exit $?"
+t=0 e=0
+until e=$(systemctl show -P ExecMainExitTimestamp $u) && [ -n "$e" ]; do
+    t=$((t + 1)); [ $t -lt 40 ] || break; sleep 1
+done
+echo none >/sys/power/pm_test
+sleep 1
+x=$(systemctl show -p ActiveState,Result,ExecMainStatus $u | paste -sd' ')
+[ "$x" = "ActiveState=inactive Result=success ExecMainStatus=0" ] && [ -n "$e" ] \
+    && ok "$u ended without an error" || { bad "$u: $x, ended: ${e:-no}"; grep -h systemd-sleep /run/uncaught-logs/current | tail -5; }
+x=$(systemctl --failed --no-legend --plain | awk '{print $1}' | grep -v '^mcelog.service$' | tr '\n' ' ')
+[ -z "$x" ] && ok "no failed unit after it" || bad "failed: $x"
+echo "passed: $pass  failed: $fail"
+[ "$fail" -eq 0 ]
+EOS
+
 cat >"$S/shutdown.sh" <<'EOS'
 #!/bin/bash
 # As root in the VM, after a reboot from the s6 boot: TESTING.md's "Previous
@@ -915,7 +945,7 @@ reboot_vm() {
 
 "$VM" start "$D"
 ssh_up
-"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh" "$S/update.sh" "$S/shutdown.sh" "$S/stuck.sh"
+"$VM" copy "$D" "$S/setup.sh" "$S/check.sh" "$S/upgrade.sh" "$S/rollback.sh" "$S/update.sh" "$S/shutdown.sh" "$S/suspend.sh" "$S/stuck.sh"
 if [ "$MODE" = upgrade ] && [ -n "${UPGRADE_HOOK:-}" ]; then
     cp "$UPGRADE_HOOK" "$S/upgrade-hook.sh"
     "$VM" copy "$D" "$S/upgrade-hook.sh"
@@ -964,6 +994,7 @@ if [ "$MODE" = default ]; then
     "$VM" ssh "$D" "sudo journalctl -b -1 --no-pager -o short-monotonic 2>/dev/null | tail -15 | cut -c1-160" | sed 's/^/   /' || true
     "$VM" ssh "$D" sudo bash in/shutdown.sh "$ASKED" || rc=$?
     "$VM" ssh "$D" sudo bash in/check.sh "$MODE" "'second s6 boot'" "$BOOT_ONLY_S6" "$BUS" "$SYSLOG" || rc=$?
+    timeout 120 "$VM" ssh "$D" sudo bash in/suspend.sh || rc=$?
 fi
 if [ "$MODE" = stuck ]; then
     # notify's shutdown is followed by the stuck boot.

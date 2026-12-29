@@ -312,7 +312,7 @@ subvolumes). `user@1000` must run `systemd --user`, owning
 
 | Mode | Setup |
 |---|---|
-| `default` (default) | every package; then a reboot from the s6 boot, that shutdown's logs (the "Previous shutdown" row of stage 6) and the same checks |
+| `default` (default) | every package; then a reboot from the s6 boot, that shutdown's logs (the "Previous shutdown" row of stage 6), the same checks and a suspend |
 | `old-config` | every package, with `USER_MANAGER=s6` and `USER_FALLBACK_ON=` left in `uinitconverter.conf` (as 0.3.0's s6 user manager wrote them): ignored |
 | `upgrade` | the previous release's core RPMs (`OLD_RPMS=`, default `DIR/rpmbuild/core-0.5.1`), booted with s6; there `dnf upgrade` to the new RPMs and `initconvert init --yes`, as the README updates: `uinitconverter-devices` installed, `JOURNAL=`/`RESOLVED=` and the sysinit bundle kept, the daemon on the bus throughout, then a reboot and the checks. `OLD_RPMS=DIR/rpmbuild/core-0.4.0` upgrades from 0.4.0, the oldest release that can be updated directly (no `uinitconverter-devices` yet) |
 | `rollback` | after the checks, `rbtest.service` enabled and one `daemon-reload` (a second database); a boot with `uinitconverter.db=previous` runs the first database (its index, no `rbtest`, the checks), a boot without it the second |

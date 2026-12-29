@@ -5,6 +5,13 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+### Fixed
+- **`systemd-suspend.service` was shown as failed after every suspend,** though
+  the suspend worked. `FreezeUnit` and `ThawUnit` now answer "not supported",
+  for which systemd-sleep goes on without freezing the user sessions.
+
 ## 0.6.0 (2026-12-29)
 
 Changes since 0.5.3: less runs as root, one fd store with a protocol of its
