@@ -15186,3 +15186,24 @@ No code change. The owner decided to publish what part 294's review found, which
 
 1. Those of part 319.
 2. The weaknesses in `REMAINING.ko.md` that are not fixed: the owner decides which.
+
+## 2026-12-29, part 321: no other user can hold up a `Type=dbus` start
+
+The owner asked why this weakness, seen while F18 was fixed, had been left, and then to fix it. It had been set aside twice as outside that finding, was only a line in the local `REMAINING.ko.md`, and was never put to the owner by name. Commit 818624c.
+
+- **The weakness.** The runner's helper that waits for `BusName=` had a plain connection to the system bus. Any local user can send any name a signal with a descriptor; closing one can block. The helper then hung, also past `TimeoutStartSec=`, which it enforces itself, and s6-rc has no `timeout-up` for such a service: its lock stayed taken. Every release up to 0.6.0. Severity as F21 and F60 (medium).
+- **The fix.** The helper asks the bus for no descriptors (no `NEGOTIATE_UNIX_FD`). dbus-daemon 1.16.6 then refuses the sender's message, dbus-broker 37 drops it (both tried by hand and in the suite). Its timeout and the main process's end are watched beside the bus calls. It now follows `BUS_ADDRESS=`, as the others do; before, a sandbox's helper asked the machine's own bus.
+- **The same connection** is `connect_bus()` in `uinitconverter-client`, so timers, path units, the device helper and gen take none either when they use the bus.
+
+**Decision.** Not the child process that was first proposed to the owner: without descriptors there is nothing that could hang, and no process more. initconvertd can't do this, as it needs the descriptors of two methods (part 295's keeper stays).
+
+**Tests:** `cargo test --workspace` 270 (1 new). New section "Type=dbus" in tests/check.sh; with the old connection its two checks of the timeout fail (the start was still `activating` after 8 s), with the fix they pass. Sandbox, 0 failed: 670, `SANDBOX_JOURNAL=no` 684, `SANDBOX_BUS=broker` 671. VM, SELinux enforcing, `default` with `BUS=daemon` and `BUS=broker`: 121 each, 0 failed; no AVC denials in the second one, where 19 `Type=dbus` services ran (looked at by hand; mcelog.service failed there, as in every VM run). Core RPMs 0.6.1-1.20261229193626.g818624c (`--test`) with 0.6.0's standalone ones. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.0 is published. 0.6.1 is prepared in the tree with this fix, in its changelog and notes, but its release isn't built. Local, not pushed: 17a093d and parts 319 to 321.
+
+### Next steps
+
+1. Those of part 319. This fix is a reason for 0.6.1 soon: with the push, its description is public.
+2. The other weaknesses in `REMAINING.ko.md`: the owner decides which.
