@@ -14986,10 +14986,10 @@ Commits 5ce7166, 859d5d6, 28359c3. Parts 307 to 310 are pushed, and the real mac
 
 ### Current state
 
-Part 311 is local, not pushed, and not on the real machine, which runs g962404b. Versions and changelogs are left for the release: it must name the two removals, the way from 0.3.0, the fd store server that init asks for, and the cups, sssd and reload fixes.
+Part 311 is on the real machine (RPMs g28359c3, installed and rebooted the same day): `running`, no failed units, sssd off and not failed, cups.sock there, no `unable to chdir` line since the boot. No package update has run there on it yet. Versions and changelogs are left for the release: it must name the two removals, the way from 0.3.0, the fd store server that init asks for, and the cups, sssd and reload fixes.
 
 ### Next steps
 
-1. On the real machine: the core RPMs g28359c3 (the standalone ones are unchanged), `sudo initconvert init --yes`, a reboot; then no `unable to chdir` lines in the catch-all log after a package update, and sssd-* not failed.
+1. On the real machine, after the next package update: no `unable to chdir` lines in the catch-all log, and no failed units.
 2. The release, when the owner wants it.
 3. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs; s6-fdholderd per unit.
