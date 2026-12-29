@@ -14,7 +14,7 @@
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (타이머가 유닛을 데몬으로 시작) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (장치가 요청하는 유닛을 데몬으로 시작) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (생성된 서비스가 실행) |
-| `uinitconverter` | `initconvert` 명령(부팅 설정 `initconvert init` 포함), `early`, 설정, s6 서비스, s6-linux-init 골격, SELinux 모듈, kernel-install 플러그인, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, util-linux, policycoreutils-python-utils, grubby, 그리고 위의 도구 패키지 네 개 |
+| `uinitconverter` | `initconvert` 명령(부팅 설정 `initconvert init` 포함), `early`, 설정, s6 서비스, s6-linux-init 골격, SELinux 모듈, kernel-install 플러그인, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog 또는 syslog-ng, 그리고 위의 도구 패키지 다섯 개 |
 
 - `dnf install uinitconverter`로 전부 설치됩니다. 부팅에 필요한 설정과 SELinux 모듈은
   `uinitconverter` 패키지에 있으므로, s6로 부팅하려면 이 패키지가 있어야 합니다.
@@ -116,8 +116,8 @@ RPM은 빌드한 머신의 Fedora 릴리스와 아키텍처용입니다(예: `fc
 빌드해 설치합니다.
 
 ```sh
-git clone --branch vVERSION https://github.com/shandyCho/useless-init-converter.git
 sudo dnf install git rpm-build gcc make cpio
+git clone --branch vVERSION https://github.com/shandyCho/useless-init-converter.git
 useless-init-converter/dist/rpm/build-skarnet-rpms.sh            # 타르볼은 먼저 ~/skarnet-sources에 직접 받기(README.md 참고)
 sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 ```
@@ -159,8 +159,8 @@ initconvert --version                                  # 설치된 빌드 확인
 
 s6로 부팅한 상태라면, 새 initconvertd는 데몬을 다시 시작하면 적용됩니다(`s6-svc -r
 /run/service/uinitconverterd`). runner와 timers는 서비스가 다음에 시작될 때 적용되고,
-initconvert-gen은 다음 `initconvert reload` 때 적용됩니다(`systemctl daemon-reload`는 initconvertd에
-들어 있는 사본을 쓰므로, 데몬이 다시 시작된 뒤에 바뀝니다). 부팅 때는 아무것도 다시 만들지
+initconvert-gen은 다음 reload 때 적용됩니다(`initconvert reload`든 `systemctl daemon-reload`든 같습니다.
+initconvertd는 설치된 프로그램을 실행합니다). 부팅 때는 아무것도 다시 만들지
 않습니다.
 
 s6-linux-init 골격(`rc.init`, `rc.shutdown`, `rc.shutdown.final`)은

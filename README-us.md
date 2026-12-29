@@ -28,15 +28,17 @@ commands are `initconvert` (`initconvert init`, `initconvert reload`, ...) and
 
 | Group | Packages | Needed? | Comes from |
 |---|---|---|---|
-| s6 and related tools | skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd | Yes | You build them (step 2) |
+| s6 and related tools | skalibs, execline, s6, s6-rc, s6-linux-init | Yes | You build them (step 2) |
+| s6 extras | s6-frontend, mdevd | Recommended: without s6-frontend there is no `s6` command, and without mdevd the s6 boot uses Fedora's initramfs | Built in step 2 |
 | TCP super-server | s6-dns, s6-networking | Optional: only for `Accept=yes` TCP sockets such as `sshd.socket` | Built in step 2; to leave them out, delete their `.rpm` files before `dnf install` |
 | Core | `uinitconverter`, `uinitconverterd`, `uinitconverter-gen`, `uinitconverter-runner`, `uinitconverter-timers`, `uinitconverter-devices` | Yes | Release or source (step 3) |
-| Standalone tools | The four below | Optional | Release or source (step 3) |
+| Standalone tools | The three below | See below | Release or source (step 3) |
 
 The standalone tools are separate projects. Each one builds, installs and runs
 on its own. `initconvert init` needs `uinitconverter-fdstore`, or another server that
-keeps to [its protocol](docs/fdstore-protocol-us.md). The core works without the
-others, but you lose what the last column says:
+keeps to [its protocol](docs/fdstore-protocol-us.md), and with the default logging
+(`--journal=no`) `uinitconverter-journal-relay`. The last column says what is missing
+without each:
 
 | Tool | What it does | Without it |
 |---|---|---|
@@ -122,7 +124,9 @@ sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 ### 3. Install uinitconverter and the standalone tools
 
 Pick one option. Both install the core and all three standalone tools. To leave
-out a standalone tool (`uinitconverter-fdstore` only if you have another server), delete its `.rpm` file before the `dnf install` line.
+out a standalone tool (`uinitconverter-fdstore` only if you have another server,
+`uinitconverter-journal-relay` only with `--journal=yes`), delete its `.rpm` file
+before the `dnf install` line.
 
 **Option A: from the release (Fedora 45, x86_64)**
 

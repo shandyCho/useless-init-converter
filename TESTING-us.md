@@ -11,7 +11,7 @@ Stop at the first stage that fails and report it (see
 | Stage | Needs root | Changes the system | Time |
 |---|---|---|---|
 | 1. Get the code and tools | yes (dnf) | installs build tools | 10 min |
-| 2. Build the s6 RPMs | yes (dnf) | installs 7 packages | 10 min |
+| 2. Build the s6 RPMs | yes (dnf) | installs 9 packages (and their -devel) | 10 min |
 | 3. Sandbox tests | no | no | 5 min |
 | 4. Translation preview | yes (read-only) | no | 2 min |
 | 5. Install | yes | installs the uinitconverter RPMs, adds a boot entry, `/etc/uinitconverter` | 15 min |
@@ -60,7 +60,8 @@ rpm -q pam libselinux libseccomp policycoreutils
 
 ## 2. Build and install the s6 packages
 
-Fedora does not package skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend or mdevd.
+Fedora does not package skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd,
+s6-dns or s6-networking (the last two only for `Accept=yes` sockets on a TCP port).
 First download the release tarballs of the versions in
 `dist/skarnet.versions` from skarnet.org yourself, into `~/skarnet-sources`
 (named `NAME-VERSION.tar.gz`; see "Installation" in README-us.md).
@@ -82,7 +83,7 @@ The RPMs end up in `~/rpmbuild-skarnet/rpms`. Install all of them:
 
 ```sh
 sudo dnf install -y ~/rpmbuild-skarnet/rpms/*.rpm
-rpm -q skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd   # all seven must be listed
+rpm -q skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd s6-dns s6-networking   # all nine must be listed
 ```
 
 **If a package fails to build**, the log is in `~/rpmbuild-skarnet/<name>.build.log`.
@@ -103,7 +104,7 @@ Both scripts run programs from this directory, so nobody but you and root may be
 able to change it or a directory above it. They refuse one below `/tmp`, for
 example. Without an argument, `sandbox.sh` uses `~/.cache/uinitconverter-sandbox`.
 
-**Expected:** the last line is `passed: N  failed: 0` (N is about 310, a few
+**Expected:** the last line is `passed: N  failed: 0` (N is about 660, a few
 more with `SANDBOX_JOURNAL=no`). These
 lines are normal and not failures:
 - `SKIP transient scope (needs a writable cgroup …)`. Creating cgroups needs root.
@@ -314,7 +315,7 @@ subvolumes). `user@1000` must run `systemd --user`, owning
 |---|---|
 | `default` (default) | every package; then a reboot from the s6 boot, that shutdown's logs (the "Previous shutdown" row of stage 6), the same checks and a suspend |
 | `old-config` | every package, with `USER_MANAGER=s6` and `USER_FALLBACK_ON=` left in `uinitconverter.conf` (as 0.3.0's s6 user manager wrote them): ignored |
-| `upgrade` | the previous release's core RPMs (`OLD_RPMS=`, default `DIR/rpmbuild/core-0.5.1`), booted with s6; there `dnf upgrade` to the new RPMs and `initconvert init --yes`, as the README updates: `uinitconverter-devices` installed, `JOURNAL=`/`RESOLVED=` and the sysinit bundle kept, the daemon on the bus throughout, then a reboot and the checks. `OLD_RPMS=DIR/rpmbuild/core-0.4.0` upgrades from 0.4.0, the oldest release that can be updated directly (no `uinitconverter-devices` yet) |
+| `upgrade` | the previous release's core RPMs (`OLD_RPMS=`, default `DIR/rpmbuild/core-0.5.1`), booted with s6; there `dnf upgrade` to the new RPMs and `initconvert init --yes`, as the README updates: `uinitconverter-devices` installed, `JOURNAL=`/`RESOLVED=` and the sysinit bundle kept, the daemon on the bus throughout, then a reboot and the checks. `OLD_RPMS=DIR/rpmbuild/core-0.4.0` upgrades from 0.4.0, the oldest release that can be updated directly (no `uinitconverter-devices` yet). The old release's standalone RPMs, if they are in `OLD_RPMS=` too, are updated with it |
 | `rollback` | after the checks, `rbtest.service` enabled and one `daemon-reload` (a second database); a boot with `uinitconverter.db=previous` runs the first database (its index, no `rbtest`, the checks), a boot without it the second |
 | `stuck` | after the checks, three reboots while a start never ends (a `Type=notify` service; the boot's own change, held by an enabled one; a oneshot): each shutdown under 25 s, `ExecStop=` of the service they need run after them, at least 100 services stopped by s6-rc, no denials; in the stuck boot also `systemctl stop` of a service and a oneshot that the boot is still starting (they end, the boot's change goes on); then the checks again |
 | `update` | Fedora's own updates on the s6 boot: tuned, tuned-ppd and cups upgraded, then reinstalled, then sssd, which is off without a configuration, reinstalled (it must stay off). Each time every one of the three must be restarted and active again, with no `Job for ... failed`, no `cannot be managed`, no reload held back, no newly failed unit, no logger pipe missing from s6rc-fdholder and no AVC denial, and a service that is new in it must start and log. Then a newer kernel: before the reboot the default entry must be its s6 entry, with an s6 initramfs; after it that kernel must run, and that shutdown's logs and the checks must pass. If the base image has the newest kernel, the kernel part prints `SKIP`. Needs the network (Fedora's updates) |
@@ -698,7 +699,7 @@ per running service; write both down).
 | Event | What to do | Expected |
 |---|---|---|
 | Package update | `sudo dnf upgrade`, then `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | no `stopped by the update` line (logged from 0.5.1 on; a service the package update itself restarts, as chronyd in stage 6, is not one). `not applied to the running system`: known issue 1 (the update waits for the next boot; reboot soon). `installing the set failed`: known issue 2; count it. A `stopped by the update` line is a bug: send the archive |
-| Suspend | `systemctl suspend` (or close the lid), wake it, unlock; then `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | the screen unlocks; `running`; `connected` within a few seconds; your session still there |
+| Suspend | `systemctl suspend` (or close the lid), wake it, unlock; then `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | the screen unlocks; `running`; `connected` within a few seconds; your session still there. Up to 0.6.0 `degraded`, with `systemd-suspend.service` failed after every suspend: harmless, and `sudo systemctl reset-failed systemd-suspend.service` clears it |
 | Log out and in | log out from GNOME, log in again; after a minute `loginctl list-sessions` and `findmnt -n /run/user/$UID \| wc -l` | the old session gone (none left `closing`); `1` |
 | Another user | log in as a second user from GNOME's menu, log out, then back to yours | both sessions work; the second one's session ends at its logout |
 | USB stick | plug one in; GNOME Files shows it; eject it there | mounted under `/run/media/$USER/`; ejects without errors |
@@ -779,7 +780,8 @@ sudo initconvert init --uninstall
 sudo dnf remove uinitconverter uinitconverter-gen uinitconverter-runner uinitconverter-timers uinitconverter-devices uinitconverterd \
     uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch
 sudo dnf remove skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd \
-    skalibs-devel execline-devel s6-devel s6-rc-devel s6-linux-init-devel
+    s6-dns s6-networking skalibs-devel execline-devel s6-devel s6-rc-devel \
+    s6-linux-init-devel s6-dns-devel s6-networking-devel
 ```
 
 `/etc/uinitconverter`, `/var/lib/uinitconverter` and the enabled units stay. They do

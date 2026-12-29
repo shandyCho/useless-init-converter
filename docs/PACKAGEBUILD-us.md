@@ -13,7 +13,7 @@ There are three sets of packages, each with its own build script:
 | Set | Packages | Script | Result (default) |
 |---|---|---|---|
 | skarnet.org | skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd, s6-dns, s6-networking | `dist/rpm/build-skarnet-rpms.sh` | `~/rpmbuild-skarnet/rpms` |
-| Core | uinitconverter, uinitconverterd, uinitconverter-gen, -runner, -timers | `packages/build-rpms.sh` | `~/rpmbuild-uinitconverter/rpms` |
+| Core | uinitconverter, uinitconverterd, uinitconverter-gen, -runner, -timers, -devices | `packages/build-rpms.sh` | `~/rpmbuild-uinitconverter/rpms` |
 | Standalone tools | uinitconverter-fdstore, -linkwatch, -journal-relay | `standalone/*/build-rpm.sh` | `~/rpmbuild-uinitconverter-standalone/rpms` |
 
 None of the scripts installs anything or needs sudo. rpmbuild builds without

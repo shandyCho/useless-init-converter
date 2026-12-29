@@ -72,6 +72,7 @@ Both large systemd-shaped parts are frozen at what they do now (audit of
   | systemd-run (logind's and GNOME's scopes, `--pipe`) | `StartTransientUnit`, `GetAll`, `InvocationID` |
   | uinitconverter's runner and timers | `LoadUnit`, `StartUnit`, `ActiveState` |
   | `systemd --user` | `AttachProcessesToUnit` |
+  | systemd-sleep | `FreezeUnit`, `ThawUnit` |
 
   The other methods are the systemctl verbs an admin uses. One method is
   called and not implemented, on purpose: `EnqueueUnitJobMany` (systemctl
@@ -215,7 +216,8 @@ To run it again: `tests/vm-bench.sh`, see [TESTING-us.md](../TESTING-us.md).
 uinitconverter is split by role. The **core** is one Cargo workspace (`crates/`):
 its parts work together and may depend on each other. The **standalone
 tools** (`standalone/`) are separate projects: each builds, installs and runs
-on its own. `initconvert init` needs only the fd store; the core works without the others.
+on its own. `initconvert init` needs the fd store, and the journal relay with `JOURNAL=no`
+(the default).
 
 **Core tools** (installed in `/usr/libexec/uinitconverter`):
 
@@ -242,7 +244,7 @@ with `Requires`. The source stays in the one workspace; the library crates
 are not packaged. The packages and how to build them:
 [packages/README-us.md](../packages/README-us.md).
 
-**Standalone tools** (each its own project and RPM; optional, except the fd store):
+**Standalone tools** (each its own project and RPM):
 
 | Project | Role | Without it |
 |---|---|---|
@@ -330,7 +332,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - `Type=simple|exec|notify|notify-reload|dbus|forking|oneshot|idle`. Readiness for each type is mapped onto s6's notification fd.
   As with systemd, every user may send to `$NOTIFY_SOCKET` (a daemon may switch to its own user before it sends `READY=1`), and the messages of other processes are refused only once received. So the socket's path has a random name, new for each start, that uinitconverter shows to no other user: it is in the service's environment and in a state file only root can read.
   Whoever knows the path can still hold up that one service's messages: a process of the service's own user, or one that gets the service's environment. Some programs also show it to others: podman puts it on the command line of a container's `conmon`, which every user can read (a root container in a `Type=notify` unit), and with `JOURNAL=yes` a core dump's journal entry has the crashed process's environment, for those who may read the system journal. With a `RUN_DIR` so long that the path would have 100 bytes or more, the socket is an abstract one, whose name every user can read in `/proc/net/unix` (not with the default `/run/uinitconverter`).
-- `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`, with the `-@+!:` prefixes and `$VAR`/`${VAR}` expansion.
+- `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`, with the `-@+!:` prefixes and `$VAR`/`${VAR}` expansion (`$VAR` is split into words as systemd does, quotes and backslashes in its value respected).
 - `User=`, `Group=`, `SupplementaryGroups=`. `DynamicUser=` is approximated by a persistent system user, with the protections that it implies under systemd (`NoNewPrivileges=`, `RestrictSUIDSGID=`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`), and its state, cache and log directories are 0700.
   As in systemd, they are resolved for a start; a user that is gone by the stop (GDM's greeter user)
   only fails the ExecStop*= commands it would run (217/USER), not the stop.
@@ -346,7 +348,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - `Runtime/State/Cache/Logs/ConfigurationDirectory=`. `ConfigurationDirectoryMode=` applies only to a directory that the start makes.
 - `RootDirectory=`: `ProtectSystem=` and the like and `+` paths apply to the host's paths, not to those inside it; the report names them.
 - `StandardInput/Output/Error=` (null, tty, file:, append:, truncate:; unlike systemd, a symlink in a file's path is followed only if it and its directory are root's and no one else can write the directory, or the start fails), `TTYPath=`, and the console settings of getty-style units (`getty@`, `serial-getty@`, `kmsconvt@`, `console-getty`, `container-getty@`), as systemd: `TTYVHangup=`; `TTYReset=` (sane line settings, no exclusive mode, a VT back in text mode, before the program starts and after it exits); `TTYVTDisallocate=` (the VT is freed with its scrollback after the program, or the screen and scrollback cleared when it is the visible one); `UtmpIdentifier=`/`UtmpMode=` (an `INIT_PROCESS` record in `/run/utmp` and `/var/log/wtmp` at the start and the `DEAD_PROCESS` logout record when the program exits, so `last` shows text-console logouts). Not done: giving the tty back to root:tty after the program (agetty does that when it starts again).
-- Socket activation for `Accept=no`: `ListenStream/Datagram/SequentialPacket/FIFO/Special`, with `LISTEN_FDS`, `LISTEN_PID` and `LISTEN_FDNAMES` set. A service that exits cleanly while it has sockets is started again on the next activity on them, as with systemd (systemd-rfkill exits when idle). Starting a `.socket` (`systemctl start`, udev's `SYSTEMD_WANTS`) starts its service with the socket.
+- Socket activation for `Accept=no`: `ListenStream/Datagram/SequentialPacket/FIFO/Special`, with `LISTEN_FDS`, `LISTEN_PID` and `LISTEN_FDNAMES` set. A service that exits cleanly while it has sockets is started again on the next activity on them, as with systemd (systemd-rfkill exits when idle). Starting a `.socket` (`systemctl start`, udev's `SYSTEMD_WANTS`) starts its service with the socket. `RemoveOnStop=` removes the socket files on a stop, not on a restart.
 - `BindToDevice=` limits a socket unit's IP sockets to one interface, with `Accept=no` and `Accept=yes`. As systemd waits for the interface's device unit, the start waits for the interface (up to 90 s, and no longer than `TimeoutStartSec=`); if it isn't there by then, or the kernel refuses, the start fails and nothing listens. A name no interface can have also fails the start, where systemd ignores it and listens on every interface. When one of a service's socket units has the setting, the IP sockets kept across a restart must be the ones the units describe now (name, type, address and interface); if one isn't, because `BindToDevice=` was set or changed or a port moved to another unit, all the service's sockets are bound anew. Taking the setting out of the last such unit takes effect after a stop and a start. An interface that is removed and made anew (`wg-quick down` and `up`) needs a restart of the service (with `Accept=yes`, of the socket).
 - `IPAddressDeny=` and `IPAddressAllow=` in a `.socket` unit (drop-ins included; an empty assignment takes them back) are not enforced, so a unit that has one of them and listens on at least one IP address or port is not opened at all, its unix sockets included. `initconvert plan` lists it as skipped, with the setting; the other units are generated and started as usual. With `Accept=no`, a service that would get the socket (it requires the socket, or the socket is enabled or was started by hand) fails to start with that message instead of running without it, and `systemctl start` of the socket is an error. A socket that only a service's `Sockets=` names is not opened with or without the setting; that service starts without it. With `Accept=yes` there is no s6 service for the socket. Other units that require the socket start without it, as with every skipped socket. A socket that is already open when the setting is added stays open for now. With `Accept=no`, run `systemctl daemon-reload` and then restart the socket: its port is closed, and its service is `failed`. With `Accept=yes`, stop the socket and then run `systemctl daemon-reload`. A reload that would stop something that runs is not applied to the running system (see "A reload never restarts a running service" below): here a running `Accept=yes` socket with the setting, or an instance service (`NAME@x.service`) that only its socket brings in. Then every such socket stays open to every address until the next boot, restarted or not; so stop what the reload names in the log and run `systemctl daemon-reload` again. To limit who may connect, use the firewall, or the settings in the service when it opens the port itself. Units that listen only on unix sockets, FIFOs and the like are opened; the settings have no effect there, and `initconvert plan` says they are ignored.
 - `Accept=yes` with one `ListenStream=`, a unix path (e.g. `polkit-agent-helper.socket`) or an IP port (e.g. `sshd.socket`): the socket is an s6 service of its own, where `s6-ipcserverd` (unix) or `s6-tcpserverd` (TCP, from the optional s6-networking package) accepts and starts one instance of the template per connection, named as systemd names it (`NAME@N-PID-UID.service`, or `NAME@N-LOCALIP:PORT-REMOTEIP:PORT.service`). TCP instances also get `REMOTE_ADDR` and `REMOTE_PORT`. The instance gets the connection on fd 3 (`LISTEN_FDS=1`, and `LISTEN_FDNAMES=` the socket's `FileDescriptorName=` or `connection`: systemd's varlink services such as `journalctl` serve only on an fd named `varlink`) and, with `StandardInput=`/`StandardOutput=socket`, on stdin/stdout. It runs `ExecStartPre=`, `ExecStart=`, `ExecStartPost=`, `ExecStop=` and `ExecStopPost=` with the template's user, sandbox and cgroup. Templates may be `Type=simple`, `exec` or `oneshot`. `MaxConnections=` (default 64) and `MaxConnectionsPerSource=` become the server's `-c`/`-C`, at most 1000 for unix sockets and 16384 for TCP. Without `s6-tcpserverd` a TCP socket is not generated, and `initconvert plan` says so. `systemctl status` shows `Accepted:` and `Connected:`. While a connection runs, its instance is a unit like any other: `systemctl list-units` lists it, `systemctl status` shows its main process, and `systemctl stop` sends it `KillSignal=` (SIGKILL after `TimeoutStopSec=`) and then runs `ExecStopPost=`. A main process ended by SIGTERM, SIGHUP, SIGINT or SIGPIPE counts as success, as with systemd. Stopping the socket leaves running connections alone, as with systemd. A socket that can't be bound (`sshd.socket` while `sshd.service` holds port 22: `Conflicts=` isn't enforced) is `failed` and isn't retried until it is started again.
@@ -428,6 +430,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - `ReadWriteOnly=` in `.mount` units: accepted without effect, so the report doesn't list it as ignored. A mount that can't be read-write falls back to read-only, util-linux `mount`'s default (systemd's `ReadWriteOnly=no`). No Fedora unit sets it.
 - `RestartMode=` (Fedora's malcontent services set `RestartMode=debug`), `SyslogFacility=` and `TimeoutAbortSec=`: accepted without effect.
 - `TimeoutStopFailureMode=`: a service that doesn't stop in time is killed with SIGKILL, as with systemd's own default `terminate`. Fedora's `service.d/10-timeout-abort.conf` sets `abort` for every service, which ends it with SIGABRT and leaves a core dump. The report names this setting once at the top, with the number of units, and not under each unit; "services without warnings" doesn't count it as a warning.
+- Freezing units (`systemctl freeze`): systemd-sleep suspends without freezing the user sessions.
 - Watchdog, credentials (`LoadCredential=`, `ImportCredential=`), `PrivatePIDs=`, `RemoveIPC=`, `KeyringMode=`, `RestrictFileSystems=` (a BPF LSM program in systemd), and IP accounting (`IPAccounting=`).
 - Cancelling a job that is already running.
 - Job modes: jobs on a unit run one after another, so `replace` cancels only a conflicting job that is still waiting, not a running one (systemd stops a running start). `ignore-dependencies` and `ignore-requirements` start a unit without its dependencies only when it runs outside s6-rc (instances, transient and user units); a unit in the s6-rc database still gets the dependencies s6-rc compiled in.
@@ -466,6 +469,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 | shadow-utils | `useradd` for the system users that stand in for `DynamicUser=` |
 | policycoreutils, policycoreutils-python-utils | `restorecon` and `semodule` for the SELinux module; `semanage` for `initconvert init` |
 | grubby | The boot entry (`initconvert init`) |
+| rsyslog or syslog-ng | The syslog daemon with `JOURNAL=no`, the default |
 
 **Libraries loaded at run time (recommended).** uinitconverter `dlopen()`s them, so
 none is needed to build. Without one, the matching feature is missing:
@@ -477,8 +481,7 @@ none is needed to build. Without one, the matching feature is missing:
 | `libseccomp.so.2` (libseccomp) | `SystemCallFilter=` is skipped with a message, as in systemd without seccomp. fwupd refuses to start |
 
 **Recommended packages:** earlyoom (replaces systemd-oomd), kbd (the console's
-keymap and font), chrony, NetworkManager, rsyslog or syslog-ng (only with
-`JOURNAL=no`, the default).
+keymap and font), chrony, NetworkManager.
 
 **Build:** cargo and rust. The core uses zbus, tokio, futures-util, libc,
 rustix, jiff and serde (`Cargo.toml`); the standalone tools libc and rustix
@@ -517,7 +520,8 @@ uinitconverter (remove, then install as new), see "Moving from sdcompat" in
 `initconvert init` **adds** a GRUB entry, "Fedora (s6 + uinitconverter)", and keeps the
 normal systemd boot as the default unless you pass `--default-s6`. It installs
 nothing: when a setting needs a package that is missing, it stops and prints
-the `dnf install` command. Backups of anything it overwrites go to
+the `dnf install` command. It also tries the fd store server, and stops when none
+works. Both come before it asks or changes anything. Backups of anything it overwrites go to
 `/var/lib/uinitconverter/setup-backup/`. It shows its plan, asks, and then:
 
 1. Shows the installed builds (`initconvert --version`): the core packages must
@@ -847,6 +851,10 @@ Notes:
   The package ships none of the bundle members
   `initconvert init` adds or removes, so an RPM update doesn't change the
   bundle behind its back.
+- **Before a live update** gen takes the supervisors of the services that are down
+  off s6-svscan, so that none starts again while s6-rc-update runs, which could
+  crash `s6-ftrigrd` (see [Compared with booting systemd](#compared-with-booting-systemd)).
+  s6-rc-update links them again.
 - `s6 live start/stop` and `s6 process restart` act below uinitconverter: there is
   no systemd job, so units are better started and stopped with `systemctl`.
   `s6 live stop` runs `ExecStop=` (through `UNIT.stop`, see above);
@@ -931,7 +939,7 @@ crates/                    the core (one Cargo workspace)
                            notify.rs (readiness helpers), status.rs (exit results),
                            connection.rs (Accept=yes: accept and connection)
     supervisor.rs          what the runner asks of s6-supervise
-  uinitconverter-timers/         timer and path unit runners (tool initconvert-timers)
+  uinitconverter-timers/         timer.rs, pathunit.rs: timer and path unit runners (tool initconvert-timers)
   uinitconverter-devices/        units wanted by devices, from udev (tool initconvert-devices)
   uinitconverterd/               D-Bus API: dispatch, properties, s6 backend, private socket,
                            on-demand instances (dynamic.rs), systemd-run (transient.rs),
@@ -985,7 +993,7 @@ together.
 |---|---|---|---|
 | The `result` state values (`success`, `exit-code`, ... and our `running`, shown as `success`) | `base/state.rs`, `state::result` | the runner writes, the daemon reads and exports `Result` | `state::tests`: no literal value beside `keys::RESULT` in the runner, the daemon or the timers |
 | The runner's and the timers' commands (`run`, `finish`, `up`, `down`, `stop-atom`, `accept`, ..., `timer-run`, `path-run`) | `base/config.rs`, `runner_cmd`, `timers_cmd` | gen's scripts, the daemon, `initconvert svc` (`confine`) and the runners | the runner's `Cmd` enum (an unhandled command doesn't build); `cmd_tests` (the list, `dist/s6`); `config::contract_tests` (no literal command in gen or the daemon) |
-| The fd store protocol, and the removals the store had no room for (`RUN_DIR/fdstore-drop`: initconvertd or the runner leaves them there, and either sends them later) | [fdstore-protocol-us.md](fdstore-protocol-us.md) | the core's client (`base/fdstore.rs`), the standalone `initconvert-fdstore` (no shared code), and others' servers | `tests/fdstore_server.rs`: a server against the protocol, through the core's client (the standalone one or `UINITCONVERTER_FDSTORE_BIN=`; without either skipped with a note); `fdstore::tests::a_removal_without_room_is_owed` |
+| The fd store protocol, and the removals the store had no room for (`RUN_DIR/fdstore-drop`: initconvertd or the runner leaves them there, and either sends them later) | [fdstore-protocol-us.md](fdstore-protocol-us.md) | the core's client (`base/fdstore.rs`), the standalone `initconvert-fdstore` (no shared code), and others' servers | `base/tests/fdstore_server.rs`: a server against the protocol, through the core's client (the standalone one or `UINITCONVERTER_FDSTORE_BIN=`; without either skipped with a note); `fdstore::tests::a_removal_without_room_is_owed` |
 | The keys of `uinitconverter.conf` | `base/config.rs`, `KEYS`, `REMOVED_KEYS` | the parser, `dist/uinitconverter.conf`, `initconvert init` | `config::contract_tests` (the parser's keys, the dist file); `init::tests::init_writes_known_keys` |
 | The unit snapshot: the units a database was generated from (a longrun's `data/unit`; the others and the index in the `uinitconverter-units` holder's `data/`) | `base/snapshot.rs` (format at the top) | gen writes it; the runner, the timers and the daemon read it | `snapshot::tests` (read back, it is the unit as loaded); gen's `database_carries_its_units`; `check.sh` (the holder in the live database, kept `usable`) |
 | What `initconvert-gen reload` and `plan` print | `base/genout.rs` (format at the top), `Reloaded`, `plan_entry` | gen prints, the daemon reads (a reload's unit count, database and set changes; why a unit isn't managed) | `genout::tests` (render and parse round trip; gen prints only through these functions) |

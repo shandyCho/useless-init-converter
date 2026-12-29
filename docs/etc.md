@@ -70,6 +70,7 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
   | systemd-run(logind와 GNOME의 scope, `--pipe`) | `StartTransientUnit`, `GetAll`, `InvocationID` |
   | uinitconverter의 러너와 타이머 | `LoadUnit`, `StartUnit`, `ActiveState` |
   | `systemd --user` | `AttachProcessesToUnit` |
+  | systemd-sleep | `FreezeUnit`, `ThawUnit` |
 
   나머지 메서드는 관리자가 쓰는 systemctl 명령용입니다. 호출되지만 일부러 구현하지 않은 메서드가 하나
   있습니다. `EnqueueUnitJobMany`(systemd-update-helper의 systemctl)이며, 없어도 계속 동작합니다.
@@ -197,7 +198,8 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
 
 uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작업공간 하나(`crates/`)로,
 서로 함께 동작하며 서로에게 의존할 수 있습니다. **독립 도구**(`standalone/`)는
-각각 별도의 프로젝트로, 독립적으로 빌드·설치·실행됩니다. `initconvert init`은 fd 저장소만 꼭 필요로 하고, 나머지는 없어도 동작합니다.
+각각 별도의 프로젝트로, 독립적으로 빌드·설치·실행됩니다. `initconvert init`에는 fd 저장소가 필요하고, 기본값인
+`JOURNAL=no`이면 journal relay도 필요합니다.
 
 **본체 도구** (`/usr/libexec/uinitconverter`에 설치):
 
@@ -223,7 +225,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 빌드할 때만 쓰이고 패키지가 되지 않습니다. 패키지 구성과 빌드 방법:
 [packages/README.md](../packages/README.md).
 
-**독립 도구** (각각 별도 프로젝트와 RPM, fd 저장소를 빼면 선택):
+**독립 도구** (각각 별도 프로젝트와 RPM):
 
 | 프로젝트 | 역할 | 없으면 |
 |---|---|---|
@@ -307,7 +309,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `Type=simple|exec|notify|notify-reload|dbus|forking|oneshot|idle`. 유형마다 준비 완료(readiness) 신호를 s6의 notification fd에 연결합니다.
   systemd처럼 `$NOTIFY_SOCKET`에는 모든 사용자가 보낼 수 있고(데몬이 자신의 사용자로 바꾼 뒤에 `READY=1`을 보내기도 합니다), 다른 프로세스의 메시지는 받은 뒤에야 거부됩니다. 그래서 소켓 경로에는 시작할 때마다 새로 정하는 임의의 이름이 들어가며, uinitconverter는 이 경로를 다른 사용자에게 보여 주지 않습니다. 경로는 서비스의 환경 변수와 root만 읽을 수 있는 상태 파일에만 있습니다.
   경로를 아는 프로세스(서비스와 같은 사용자의 프로세스, 서비스의 환경 변수를 넘겨받은 프로세스)는 여전히 그 서비스 하나의 메시지 처리를 막을 수 있습니다. 경로를 다른 사용자에게 드러내는 프로그램도 있습니다. podman은 컨테이너의 `conmon` 명령줄에 경로를 넣는데 이것은 모든 사용자가 읽을 수 있고(`Type=notify` 유닛에서 root로 실행하는 컨테이너), `JOURNAL=yes`에서는 코어 덤프의 저널 항목에 종료된 프로세스의 환경 변수가 들어가 시스템 저널을 읽을 수 있는 사용자가 볼 수 있습니다. `RUN_DIR`이 길어서 경로가 100바이트 이상이 되면 추상 소켓을 쓰는데, 그 이름은 모든 사용자가 `/proc/net/unix`에서 읽을 수 있습니다(기본값 `/run/uinitconverter`에서는 해당하지 않습니다).
-- `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`와 `-@+!:` 접두사, `$VAR`/`${VAR}` 확장.
+- `ExecStartPre/Post`, `ExecCondition`, `ExecStop`, `ExecStopPost`, `ExecReload`와 `-@+!:` 접두사, `$VAR`/`${VAR}` 확장(`$VAR`은 systemd처럼 값 안의 따옴표와 백슬래시를 지켜 단어로 나눕니다).
 - `User=`, `Group=`, `SupplementaryGroups=`. `DynamicUser=`는 영구 시스템 사용자로 근사하고, systemd에서 함께 적용되는 보호(`NoNewPrivileges=`, `RestrictSUIDSGID=`, `ProtectSystem=strict`, `ProtectHome=read-only`, `PrivateTmp=`)도 적용합니다. 상태, 캐시, 로그 디렉터리는 0700입니다.
   systemd처럼 시작할 때 사용자를 확인합니다. 정지할 때 이미 사라진 사용자(GDM의 greeter 사용자)는
   그 사용자로 실행할 ExecStop*= 명령만 실패시키고(217/USER) 정지 자체는 막지 않습니다.
@@ -323,7 +325,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `Runtime/State/Cache/Logs/ConfigurationDirectory=`. `ConfigurationDirectoryMode=`는 시작이 새로 만든 디렉터리에만 적용합니다.
 - `RootDirectory=`: `ProtectSystem=` 같은 설정과 `+` 경로는 그 안의 경로가 아니라 호스트의 경로에 적용되며, 보고서에 나옵니다.
 - `StandardInput/Output/Error=`(null, tty, file:, append:, truncate:. systemd와 달리 파일 경로의 심볼릭 링크는 링크와 그 디렉터리가 root의 것이고 다른 사용자가 그 디렉터리에 쓸 수 없을 때만 따라가며, 아니면 시작이 실패합니다), `TTYPath=`, 그리고 getty 계열 유닛(`getty@`, `serial-getty@`, `kmsconvt@`, `console-getty`, `container-getty@`)의 콘솔 설정을 systemd처럼 지원합니다. `TTYVHangup=`, `TTYReset=`(프로그램 시작 전과 종료 뒤에 줄 설정을 정상값으로 돌리고, 배타 모드를 풀고, VT를 텍스트 모드로 돌립니다), `TTYVTDisallocate=`(프로그램이 끝나면 VT를 스크롤백과 함께 해제하고, 화면에 보이는 VT라면 화면과 스크롤백을 지웁니다), `UtmpIdentifier=`/`UtmpMode=`(시작할 때 `/run/utmp`와 `/var/log/wtmp`에 `INIT_PROCESS` 기록을, 프로그램이 끝날 때 `DEAD_PROCESS` 로그아웃 기록을 씁니다. 그래서 `last`에 텍스트 콘솔 로그아웃이 나옵니다). 하지 않는 것: 프로그램이 끝난 뒤 tty 소유권을 root:tty로 돌리는 일(agetty가 다시 시작할 때 합니다).
-- `Accept=no` 소켓 활성화: `ListenStream/Datagram/SequentialPacket/FIFO/Special`와 `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`. 소켓이 있는 서비스가 정상 종료하면 systemd처럼 소켓에 다음 활동이 있을 때 다시 시작됩니다(systemd-rfkill은 할 일이 없으면 종료합니다). `.socket`을 시작하면(`systemctl start`, udev의 `SYSTEMD_WANTS`) 그 서비스가 소켓과 함께 시작됩니다.
+- `Accept=no` 소켓 활성화: `ListenStream/Datagram/SequentialPacket/FIFO/Special`와 `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES`. 소켓이 있는 서비스가 정상 종료하면 systemd처럼 소켓에 다음 활동이 있을 때 다시 시작됩니다(systemd-rfkill은 할 일이 없으면 종료합니다). `.socket`을 시작하면(`systemctl start`, udev의 `SYSTEMD_WANTS`) 그 서비스가 소켓과 함께 시작됩니다. `RemoveOnStop=`은 재시작이 아니라 정지할 때만 소켓 파일을 지웁니다.
 - `BindToDevice=`는 소켓 유닛의 IP 소켓을 한 인터페이스로 제한합니다(`Accept=no`와 `Accept=yes` 모두). systemd가 인터페이스의 device 유닛을 기다리듯 시작할 때 인터페이스를 기다립니다(최대 90초, `TimeoutStartSec=`를 넘지 않음). 그때까지 없거나 커널이 거부하면 시작이 실패하고 아무것도 열리지 않습니다. 인터페이스 이름이 될 수 없는 값도 시작이 실패합니다(systemd는 그 값을 무시하고 모든 인터페이스에서 엽니다). 서비스의 소켓 유닛 중 하나라도 이 설정이 있으면, 재시작 후에도 유지되는 IP 소켓은 지금 유닛들이 정한 것(이름, 종류, 주소, 인터페이스)과 같아야 합니다. `BindToDevice=`가 설정되거나 바뀌었거나 포트가 다른 유닛으로 옮겨져 하나라도 다르면 그 서비스의 소켓을 모두 새로 엽니다. 이 설정이 있는 마지막 유닛에서 설정을 빼면 서비스를 멈췄다가 다시 시작해야 적용됩니다. 인터페이스를 지웠다가 다시 만들면(`wg-quick down`과 `up`) 서비스를 재시작해야 합니다(`Accept=yes`는 소켓을).
 - `.socket` 유닛의 `IPAddressDeny=`와 `IPAddressAllow=`(드롭인 포함. 빈 값을 지정하면 취소됩니다)는 강제되지 않습니다. 그래서 둘 중 하나가 있고 IP 주소나 포트를 하나라도 여는 유닛은 유닉스 소켓까지 포함해 아예 열지 않습니다. `initconvert plan`은 그 유닛을 설정 이름과 함께 건너뛴 유닛으로 보여 주며, 나머지 유닛은 평소대로 생성되고 시작됩니다. `Accept=no`이면 그 소켓을 받을 서비스(소켓을 `Requires=` 등으로 요구하거나, 소켓이 활성화되었거나, 직접 시작된 경우)는 소켓 없이 실행되지 않고 같은 메시지와 함께 시작에 실패하며, 소켓에 대한 `systemctl start`는 오류가 됩니다. 서비스의 `Sockets=`에만 이름이 있는 소켓은 이 설정이 없어도 열리지 않으며, 그 서비스는 소켓 없이 시작됩니다. `Accept=yes`이면 그 소켓의 s6 서비스가 없습니다. 그 소켓을 요구하는 다른 유닛은 건너뛴 다른 소켓과 마찬가지로 소켓 없이 시작됩니다. 설정을 추가할 때 이미 열려 있던 소켓은 바로 닫히지 않습니다. `Accept=no`이면 `systemctl daemon-reload`를 실행한 다음 소켓을 재시작하세요. 포트가 닫히고 그 서비스는 `failed`가 됩니다. `Accept=yes`이면 소켓을 멈춘 다음 `systemctl daemon-reload`를 실행하세요. 실행 중인 것을 멈추게 될 reload는 실행 중인 시스템에 적용되지 않습니다(아래 "reload는 실행 중인 서비스를 재시작하지 않습니다" 참고). 여기서는 이 설정이 있는 `Accept=yes` 소켓이나, 소켓만이 불러오는 인스턴스 서비스(`NAME@x.service`)가 실행 중인 경우입니다. 그러면 이런 소켓은 모두 재시작해도 다음 부팅까지 모든 주소에 열려 있으니, reload가 로그에 적은 것을 멈추고 `systemctl daemon-reload`를 다시 실행하세요. 접속할 수 있는 주소를 제한하려면 방화벽을 쓰거나, 서비스가 포트를 직접 열면 서비스에 이 설정을 넣으세요. 유닉스 소켓, FIFO 등만 여는 유닛은 그대로 엽니다. 거기서는 이 설정이 효과가 없으며, `initconvert plan`이 무시된다고 알려 줍니다.
 - `ListenStream=` 하나인 `Accept=yes`, 유닉스 경로(예: `polkit-agent-helper.socket`)나 IP 포트(예: `sshd.socket`): 소켓이 따로 s6 서비스가 되어 `s6-ipcserverd`(유닉스)나 `s6-tcpserverd`(TCP, 선택 패키지 s6-networking)가 연결을 받고, 연결마다 템플릿의 인스턴스를 systemd와 같은 이름(`NAME@N-PID-UID.service` 또는 `NAME@N-LOCALIP:PORT-REMOTEIP:PORT.service`)으로 하나씩 시작합니다. TCP 인스턴스는 `REMOTE_ADDR`와 `REMOTE_PORT`도 받습니다. 인스턴스는 연결을 fd 3(`LISTEN_FDS=1`, `LISTEN_FDNAMES=`는 소켓의 `FileDescriptorName=`이거나 `connection`. `journalctl` 같은 systemd의 varlink 서비스는 이름이 `varlink`인 fd에서만 응답합니다)으로 받고, `StandardInput=`/`StandardOutput=socket`이면 표준 입출력으로도 받습니다. 템플릿의 사용자, 샌드박스, cgroup으로 `ExecStartPre=`, `ExecStart=`, `ExecStartPost=`, `ExecStop=`, `ExecStopPost=`를 실행합니다. 템플릿은 `Type=simple`, `exec`, `oneshot`만 됩니다. `MaxConnections=`(기본 64)와 `MaxConnectionsPerSource=`는 서버의 `-c`/`-C`가 되며 최대값은 유닉스 소켓이 1000, TCP가 16384입니다. `s6-tcpserverd`가 없으면 TCP 소켓은 생성되지 않고 `initconvert plan`이 그렇게 알려 줍니다. `systemctl status`에 `Accepted:`와 `Connected:`가 나옵니다. 연결이 실행되는 동안 그 인스턴스는 다른 유닛과 같습니다. `systemctl list-units`에 나오고, `systemctl status`에 주 프로세스가 보이며, `systemctl stop`은 `KillSignal=`을 보내고(`TimeoutStopSec=` 뒤에는 SIGKILL) `ExecStopPost=`를 실행합니다. systemd처럼 SIGTERM, SIGHUP, SIGINT, SIGPIPE로 끝난 주 프로세스는 성공으로 칩니다. 소켓을 멈춰도 systemd처럼 실행 중인 연결은 그대로 둡니다. 바인드할 수 없는 소켓(`sshd.service`가 22번 포트를 잡고 있을 때의 `sshd.socket`. `Conflicts=`는 강제되지 않습니다)은 `failed`가 되며, 다시 시작할 때까지 재시도하지 않습니다.
@@ -375,6 +377,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `.mount` 유닛의 `ReadWriteOnly=`. 허용되지만 효과가 없으며, 보고서에 무시됨(ignored)으로 나오지 않습니다. 읽기·쓰기로 마운트할 수 없으면 util-linux `mount`의 기본 동작대로 읽기 전용으로 마운트합니다(systemd의 `ReadWriteOnly=no`). 이 키를 쓰는 Fedora 유닛은 없습니다.
 - `RestartMode=`(Fedora의 malcontent 서비스가 `RestartMode=debug`를 씁니다), `SyslogFacility=`, `TimeoutAbortSec=`. 허용되지만 효과가 없습니다.
 - `TimeoutStopFailureMode=`. 제때 멈추지 않는 서비스는 systemd 자체의 기본값 `terminate`처럼 SIGKILL로 끝냅니다. Fedora의 `service.d/10-timeout-abort.conf`는 모든 서비스에 `abort`를 설정하는데, 이는 SIGABRT로 끝내고 코어 덤프를 남깁니다. 보고서는 이 설정을 유닛마다 적지 않고 맨 위에 유닛 수와 함께 한 번만 적으며, "services without warnings"는 이것을 경고로 세지 않습니다.
+- 유닛 얼리기(`systemctl freeze`): systemd-sleep은 사용자 세션을 얼리지 않고 절전합니다.
 - 워치독, 자격 증명(`LoadCredential=`, `ImportCredential=`), `PrivatePIDs=`, `RemoveIPC=`, `KeyringMode=`, `RestrictFileSystems=`(systemd에서는 BPF LSM 프로그램), IP 사용량 집계(`IPAccounting=`).
 - 이미 실행 중인 작업의 취소.
 - 작업 모드: 한 유닛의 작업은 차례로 실행되므로 `replace`는 아직 기다리는 충돌 작업만 취소하고 실행 중인 작업은 취소하지 않습니다(systemd는 실행 중인 시작을 멈춥니다). `ignore-dependencies`와 `ignore-requirements`는 s6-rc 밖에서 실행되는 유닛(인스턴스, 임시 유닛, 사용자 유닛)만 의존성 없이 시작합니다. s6-rc 데이터베이스의 유닛은 s6-rc에 컴파일된 의존성을 여전히 따릅니다.
@@ -410,6 +413,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 | shadow-utils | `DynamicUser=` 대신 쓰는 시스템 사용자를 만드는 `useradd` |
 | policycoreutils, policycoreutils-python-utils | SELinux 모듈용 `restorecon`, `semodule`. `initconvert init`용 `semanage` |
 | grubby | 부팅 항목(`initconvert init`) |
+| rsyslog 또는 syslog-ng | 기본값인 `JOURNAL=no`일 때의 syslog 데몬 |
 
 **실행 중에 불러오는 라이브러리 (권장).** uinitconverter가 `dlopen()`으로 불러오므로
 빌드에는 필요 없습니다. 없으면 해당 기능만 빠집니다:
@@ -421,7 +425,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 | `libseccomp.so.2` (libseccomp) | systemd가 seccomp 없이 빌드됐을 때처럼 `SystemCallFilter=`를 메시지와 함께 건너뜁니다. fwupd는 시작을 거부합니다 |
 
 **권장 패키지:** earlyoom(systemd-oomd 대신), kbd(콘솔 키맵과 글꼴), chrony,
-NetworkManager, rsyslog 또는 syslog-ng(기본값인 `JOURNAL=no`일 때만).
+NetworkManager.
 
 **빌드:** cargo와 rust. 본체는 zbus, tokio, futures-util, libc, rustix, jiff, serde를, 독립 도구는 libc와 rustix를 씁니다(`initconvert-linkwatch`는 rustix만)
 (`Cargo.toml`).
@@ -458,7 +462,8 @@ tests/sandbox.sh ~/sdc-sandbox stop
 
 `initconvert init`은 GRUB 항목 "Fedora (s6 + uinitconverter)"를 **추가**하고, `--default-s6`을 주지
 않으면 일반 systemd 부팅을 기본값으로 둡니다. 아무것도 설치하지 않습니다. 설정에 필요한 패키지가
-없으면 중단하고 `dnf install` 명령을 알려 줍니다. 덮어쓰는 파일은 `/var/lib/uinitconverter/setup-backup/`에
+없으면 중단하고 `dnf install` 명령을 알려 줍니다. fd 저장소 서버도 시험해 보고, 동작하는 것이 없으면
+중단합니다. 둘 다 확인을 받거나 무엇을 바꾸기 전에 합니다. 덮어쓰는 파일은 `/var/lib/uinitconverter/setup-backup/`에
 백업합니다. 계획을 보여 주고 확인을 받은 뒤 다음을 수행합니다.
 
 1. 설치된 빌드를 보여 줍니다(`initconvert --version`). 본체 패키지들은 한 빌드에서 나온 것이어야 합니다.
@@ -740,6 +745,9 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
   라이브 상태는 실행 중인 데이터베이스를 계속 씁니다. rc.init은 `s6-rc-init`에 부팅 링크가 아니라 데이터베이스
   디렉터리를 넘깁니다. 패키지는
   `initconvert init`이 넣고 빼는 번들 구성원을 하나도 넣지 않으므로, RPM 업데이트가 몰래 번들을 바꾸지 않습니다.
+- **라이브로 업데이트하기 전에** gen은 꺼져 있는 서비스의 supervisor를 s6-svscan에서 치웁니다. s6-rc-update가
+  도는 동안 다시 시작되는 것이 없게 하려는 것이며, 다시 시작되면 `s6-ftrigrd`가 크래시할 수 있습니다([systemd 부팅과
+  비교](#systemd-부팅과-비교) 참고). s6-rc-update가 다시 연결합니다.
 - `s6 live start/stop`과 `s6 process restart`는 uinitconverter 아래에서 동작합니다. systemd
   작업(job)이 없으므로 유닛의 시작과 중지는 `systemctl`이 낫습니다. `s6 live stop`은
   `ExecStop=`을 실행하고(`UNIT.stop`을 통해, 위 참고), `s6 process restart`는 실행하지 않습니다.
@@ -822,7 +830,7 @@ crates/                    본체 (Cargo 작업공간 하나)
                            notify.rs(준비 완료 도우미), status.rs(종료 결과),
                            connection.rs(Accept=yes: accept와 connection)
     supervisor.rs          러너가 s6-supervise에 묻는 것
-  uinitconverter-timers/         타이머와 path 유닛 러너 (도구 initconvert-timers)
+  uinitconverter-timers/         timer.rs, pathunit.rs: 타이머와 path 유닛 러너 (도구 initconvert-timers)
   uinitconverter-devices/        장치가 요청하는 유닛, udev에서 (도구 initconvert-devices)
   uinitconverterd/               D-Bus API: 디스패치, 속성, s6 백엔드, private 소켓,
                            요청 시 인스턴스(dynamic.rs), systemd-run(transient.rs),
@@ -875,7 +883,7 @@ tests/                     비특권 샌드박스, 시나리오 검사, systemct
 |---|---|---|---|
 | `result` 상태 값(`success`, `exit-code`, ... 그리고 `success`로 보이는 우리 값 `running`) | `base/state.rs`, `state::result` | 러너가 쓰고 데몬이 읽어 `Result`로 내보냄 | `state::tests`: 러너·데몬·타이머에서 `keys::RESULT` 옆에 리터럴 값이 없는지 |
 | 러너와 타이머의 명령(`run`, `finish`, `up`, `down`, `stop-atom`, `accept`, ..., `timer-run`, `path-run`) | `base/config.rs`, `runner_cmd`, `timers_cmd` | gen의 스크립트, 데몬, `initconvert svc`(`confine`), 러너 | 러너의 `Cmd` 열거형(처리하지 않은 명령은 빌드되지 않음), `cmd_tests`(목록, `dist/s6`), `config::contract_tests`(gen과 데몬에 리터럴 명령이 없는지) |
-| fd 저장소 프로토콜과, 저장소가 받을 자리가 없었던 삭제 요청(`RUN_DIR/fdstore-drop`: initconvertd나 러너가 남기고, 나중에 둘 중 하나가 보냄) | [fdstore-protocol.md](fdstore-protocol.md) | 본체의 클라이언트(`base/fdstore.rs`), 독립 도구 `initconvert-fdstore`(공유 코드 없음)와 다른 사람의 서버 | `tests/fdstore_server.rs`: 본체의 클라이언트로 서버를 규약과 대조(독립 도구나 `UINITCONVERTER_FDSTORE_BIN=`의 서버. 둘 다 없으면 메모를 남기고 건너뜀); `fdstore::tests::a_removal_without_room_is_owed` |
+| fd 저장소 프로토콜과, 저장소가 받을 자리가 없었던 삭제 요청(`RUN_DIR/fdstore-drop`: initconvertd나 러너가 남기고, 나중에 둘 중 하나가 보냄) | [fdstore-protocol.md](fdstore-protocol.md) | 본체의 클라이언트(`base/fdstore.rs`), 독립 도구 `initconvert-fdstore`(공유 코드 없음)와 다른 사람의 서버 | `base/tests/fdstore_server.rs`: 본체의 클라이언트로 서버를 규약과 대조(독립 도구나 `UINITCONVERTER_FDSTORE_BIN=`의 서버. 둘 다 없으면 메모를 남기고 건너뜀); `fdstore::tests::a_removal_without_room_is_owed` |
 | `uinitconverter.conf`의 키 | `base/config.rs`, `KEYS`, `REMOVED_KEYS` | 파서, `dist/uinitconverter.conf`, `initconvert init` | `config::contract_tests`(파서의 키, dist 파일), `init::tests::init_writes_known_keys` |
 | 유닛 스냅샷: 데이터베이스를 만든 유닛(longrun은 자기 `data/unit`, 나머지와 인덱스는 `uinitconverter-units` 보관 서비스의 `data/`) | `base/snapshot.rs`(형식은 맨 위) | gen이 쓰고, 러너, 타이머, 데몬이 읽음 | `snapshot::tests`(다시 읽으면 로드한 유닛과 같음), gen의 `database_carries_its_units`, `check.sh`(라이브 데이터베이스의 보관 서비스, `usable` 유지) |
 | `initconvert-gen reload`와 `plan`의 출력 | `base/genout.rs`(형식은 파일 맨 위), `Reloaded`, `plan_entry` | gen이 출력하고 데몬이 읽습니다(reload의 유닛 수, 데이터베이스, 세트 변경. 유닛을 관리할 수 없는 이유) | `genout::tests`(출력과 해석의 왕복. gen은 이 함수들로만 출력합니다) |

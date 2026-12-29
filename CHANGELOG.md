@@ -5,7 +5,7 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 미출시
 
 ### 수정
 - **절전할 때마다 `systemd-suspend.service`가 실패로 표시됐습니다.** 절전 자체는 됐습니다. 이제

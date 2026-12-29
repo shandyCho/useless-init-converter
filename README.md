@@ -27,14 +27,16 @@ D-Bus 클라이언트가 계속 동작하므로 dnf, SELinux enforcing, GNOME도
 
 | 묶음 | 패키지 | 필요 여부 | 받는 곳 |
 |---|---|---|---|
-| s6와 관련 도구 | skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd | 필수 | 직접 빌드(2단계) |
+| s6와 관련 도구 | skalibs, execline, s6, s6-rc, s6-linux-init | 필수 | 직접 빌드(2단계) |
+| s6 추가 도구 | s6-frontend, mdevd | 권장: s6-frontend가 없으면 `s6` 명령이 없고, mdevd가 없으면 s6 부팅이 Fedora의 initramfs를 씁니다 | 2단계에서 빌드 |
 | TCP 슈퍼서버 | s6-dns, s6-networking | 선택: `sshd.socket` 같은 TCP `Accept=yes` 소켓에만 필요 | 2단계에서 빌드. 빼려면 `dnf install` 전에 그 `.rpm` 파일을 지우세요 |
 | 본체 | `uinitconverter`, `uinitconverterd`, `uinitconverter-gen`, `uinitconverter-runner`, `uinitconverter-timers`, `uinitconverter-devices` | 필수 | 릴리스 또는 소스(3단계) |
-| 독립 도구 | 아래 네 가지 | 선택 | 릴리스 또는 소스(3단계) |
+| 독립 도구 | 아래 세 가지 | 아래 참고 | 릴리스 또는 소스(3단계) |
 
 독립 도구는 별도 프로젝트입니다. 각각 따로 빌드, 설치, 실행할 수 있습니다. `initconvert init`에는
-`uinitconverter-fdstore`나 [같은 규약](docs/fdstore-protocol.md)을 지키는 다른 서버가 꼭 필요하고, 나머지는 없어도
-동작하지만 마지막 열의 내용을 감수해야 합니다.
+`uinitconverter-fdstore`나 [같은 규약](docs/fdstore-protocol.md)을 지키는 다른 서버가 꼭 필요하고, 기본 로그
+방식(`--journal=no`)에서는 `uinitconverter-journal-relay`도 필요합니다. 각 도구가 없을 때 어떻게 되는지는
+마지막 열에 있습니다.
 
 | 도구 | 하는 일 | 없을 때 |
 |---|---|---|
@@ -119,7 +121,8 @@ sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 ### 3. uinitconverter와 독립 도구 설치
 
 하나를 고르세요. 어느 쪽이든 본체와 독립 도구 세 가지를 모두 설치합니다. 빼고 싶은 독립
-도구가 있으면(`uinitconverter-fdstore`는 다른 서버가 있을 때만) `dnf install` 줄을 실행하기 전에 그 `.rpm` 파일을 지우세요.
+도구가 있으면(`uinitconverter-fdstore`는 다른 서버가 있을 때만, `uinitconverter-journal-relay`는
+`--journal=yes`로 쓸 때만) `dnf install` 줄을 실행하기 전에 그 `.rpm` 파일을 지우세요.
 
 **방법 A: 릴리스에서 설치 (Fedora 45, x86_64)**
 

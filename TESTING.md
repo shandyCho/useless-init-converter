@@ -10,7 +10,7 @@ PID 1로 두고 Fedora의 GNOME 세션을 실행하는 것까지 다룹니다. �
 | 단계 | root 필요 | 시스템 변경 | 소요 시간 |
 |---|---|---|---|
 | 1. 코드와 도구 준비 | 예 (dnf) | 빌드 도구 설치 | 10분 |
-| 2. s6 RPM 빌드 | 예 (dnf) | 패키지 7개 설치 | 10분 |
+| 2. s6 RPM 빌드 | 예 (dnf) | 패키지 9개(와 그 -devel) 설치 | 10분 |
 | 3. 샌드박스 테스트 | 아니요 | 없음 | 5분 |
 | 4. 변환 미리보기 | 예 (읽기 전용) | 없음 | 2분 |
 | 5. 설치 | 예 | uinitconverter RPM 설치, 부팅 항목, `/etc/uinitconverter` 추가 | 15분 |
@@ -58,7 +58,8 @@ rpm -q pam libselinux libseccomp policycoreutils
 
 ## 2. s6 패키지 빌드와 설치
 
-Fedora는 skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd를 패키지로 제공하지 않습니다.
+Fedora는 skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd, s6-dns,
+s6-networking을 패키지로 제공하지 않습니다(마지막 둘은 TCP 포트를 여는 `Accept=yes` 소켓에만 필요합니다).
 먼저 `dist/skarnet.versions`에 적힌 버전의 릴리스 타르볼을 skarnet.org에서 직접
 `~/skarnet-sources`에 받습니다(파일 이름은 `이름-버전.tar.gz`. README.md의 "설치"
 참고). 빌드 스크립트는 아무것도 내려받지 않고, 타르볼을 고정된 SHA-256 값으로
@@ -79,7 +80,7 @@ RPM은 `~/rpmbuild-skarnet/rpms`에 생깁니다. 전부 설치하세요.
 
 ```sh
 sudo dnf install -y ~/rpmbuild-skarnet/rpms/*.rpm
-rpm -q skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd   # 일곱 개가 모두 나와야 합니다
+rpm -q skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd s6-dns s6-networking   # 아홉 개가 모두 나와야 합니다
 ```
 
 **패키지 빌드가 실패하면** 로그가 `~/rpmbuild-skarnet/<이름>.build.log`에 있습니다.
@@ -100,7 +101,7 @@ tests/check.sh ~/sdc 2>&1 | tee ~/sdc/check.out
 root만 바꿀 수 있어야 하며, 예를 들어 `/tmp` 아래의 디렉터리는 거부합니다. 인자가 없으면 `sandbox.sh`는
 `~/.cache/uinitconverter-sandbox`를 씁니다.
 
-**기대 결과:** 마지막 줄이 `passed: N  failed: 0`입니다(N은 310개 정도, `SANDBOX_JOURNAL=no`이면 조금 더 많습니다). 다음 줄은
+**기대 결과:** 마지막 줄이 `passed: N  failed: 0`입니다(N은 660개 정도, `SANDBOX_JOURNAL=no`이면 조금 더 많습니다). 다음 줄은
 정상이며 실패가 아닙니다.
 - `SKIP transient scope (needs a writable cgroup …)`. cgroup을 만들려면 root가 필요합니다.
 - `Call failed: Job type reload is not applicable …`. 오류가 제대로 반환되는지 확인하는 검사입니다.
@@ -279,7 +280,7 @@ tester의 자동 로그인 세션(자기 유닛 안의 gnome-shell, 세션 타�
 |---|---|
 | `default`(기본) | 모든 패키지. 이어서 s6 부팅에서 재부팅하고, 그 종료의 로그(6단계의 "이전 종료" 행)와 같은 항목, 그리고 절전 한 번을 확인 |
 | `old-config` | 모든 패키지, `uinitconverter.conf`에 `USER_MANAGER=s6`과 `USER_FALLBACK_ON=`을 남김(0.3.0의 s6 사용자 매니저가 쓰던 것): 무시됨 |
-| `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.1`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 바로 업데이트할 수 있는 가장 오래된 릴리스인 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음) |
+| `upgrade` | 이전 릴리스의 코어 RPM(`OLD_RPMS=`, 기본 `DIR/rpmbuild/core-0.5.1`)을 설치해 s6로 부팅하고, 거기서 README의 업데이트대로 새 RPM으로 `dnf upgrade`와 `initconvert init --yes`: `uinitconverter-devices` 설치, `JOURNAL=`/`RESOLVED=`와 sysinit 번들 유지, 그동안 데몬이 계속 버스에 있음, 그 뒤 재부팅하고 확인. `OLD_RPMS=DIR/rpmbuild/core-0.4.0`이면 바로 업데이트할 수 있는 가장 오래된 릴리스인 0.4.0에서 업그레이드(아직 `uinitconverter-devices` 없음). `OLD_RPMS=`에 이전 릴리스의 독립 도구 RPM도 있으면 함께 업데이트 |
 | `rollback` | 확인 뒤 `rbtest.service`를 켜고 `daemon-reload` 한 번(두 번째 데이터베이스). `uinitconverter.db=previous`로 부팅하면 첫 번째 데이터베이스(그 인덱스, `rbtest` 없음, 확인 항목), 옵션 없이 부팅하면 두 번째 |
 | `stuck` | 확인 뒤, 끝나지 않는 시작이 있는 동안 세 번 재부팅(`Type=notify` 서비스, 켜 둔 서비스가 붙잡은 부팅 자체의 변경, oneshot). 종료마다 25초 미만, 그 서비스들이 필요로 하는 서비스의 `ExecStop=`이 그 뒤에 실행됨, s6-rc가 멈춘 서비스 100개 이상, 거부 없음. 멈춰 있는 부팅에서는 부팅이 아직 시작하고 있는 서비스와 oneshot의 `systemctl stop`도 확인(그 시작은 끝나고 부팅의 변경은 계속됨). 그다음 확인 항목을 다시 |
 | `update` | s6 부팅에서 Fedora 자체의 업데이트: tuned, tuned-ppd, cups를 업그레이드한 뒤 다시 설치(reinstall)하고, 이어서 설정이 없어 꺼져 있는 sssd도 다시 설치(꺼진 채로 있어야 함). 매번 셋 모두 재시작되어 다시 활성화되어야 하고, `Job for ... failed`, `cannot be managed`, 보류된 reload, 새로 실패한 유닛, s6rc-fdholder에 빠진 로거 파이프, AVC 거부가 없어야 하고, 그 트랜잭션에서 새로 생긴 서비스가 시작되어 로그를 남겨야 합니다. 이어서 새 커널: 재부팅 전에 기본 항목이 새 커널의 s6 항목이고 s6 initramfs가 있어야 하며, 재부팅 뒤에는 그 커널이 실행되고 그 종료의 로그와 확인 항목이 통과해야 합니다. 기본 이미지에 이미 최신 커널이 있으면 커널 부분은 `SKIP`을 출력합니다. 네트워크 필요(Fedora 업데이트) |
@@ -629,7 +630,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 | 사건 | 할 일 | 기대 결과 |
 |---|---|---|
 | 패키지 업데이트 | `sudo dnf upgrade`, 그다음 `sudo grep -h -E 'not applied to the running system\|stopped by the update\|installing the set failed' /run/uncaught-logs/current` | `stopped by the update` 줄 없음(0.5.1부터 기록됨; 6단계의 chronyd처럼 패키지 업데이트 자체가 재시작하는 서비스는 해당하지 않음). `not applied to the running system`: 알려진 문제 1(업데이트는 다음 부팅을 기다림; 곧 재부팅하세요). `installing the set failed`: 알려진 문제 2; 횟수를 세세요. `stopped by the update` 줄은 버그입니다: 압축 파일을 보내 주세요 |
-| 절전 | `systemctl suspend`(또는 덮개를 닫기), 깨우고 잠금 해제; 그다음 `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | 잠금이 풀림; `running`; 몇 초 안에 `connected`; 세션이 그대로 있음 |
+| 절전 | `systemctl suspend`(또는 덮개를 닫기), 깨우고 잠금 해제; 그다음 `systemctl is-system-running; nmcli -t -f STATE general; loginctl` | 잠금이 풀림; `running`; 몇 초 안에 `connected`; 세션이 그대로 있음. 0.6.0까지는 절전할 때마다 `systemd-suspend.service`가 실패로 남아 `degraded`가 나옵니다. 해가 없고 `sudo systemctl reset-failed systemd-suspend.service`로 지웁니다 |
 | 로그아웃 후 다시 로그인 | GNOME에서 로그아웃하고 다시 로그인; 1분 뒤 `loginctl list-sessions`와 `findmnt -n /run/user/$UID \| wc -l` | 이전 세션이 사라짐(`closing`으로 남은 것 없음); `1` |
 | 다른 사용자 | GNOME 메뉴에서 두 번째 사용자로 로그인, 로그아웃, 그다음 원래 사용자로 | 두 세션 모두 동작; 두 번째 세션은 로그아웃할 때 끝남 |
 | USB 메모리 | 꽂기; GNOME 파일에 보임; 거기서 꺼내기 | `/run/media/$USER/` 아래에 마운트됨; 오류 없이 꺼내짐 |
@@ -700,7 +701,8 @@ sudo initconvert init --uninstall
 sudo dnf remove uinitconverter uinitconverter-gen uinitconverter-runner uinitconverter-timers uinitconverter-devices uinitconverterd \
     uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch
 sudo dnf remove skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd \
-    skalibs-devel execline-devel s6-devel s6-rc-devel s6-linux-init-devel
+    s6-dns s6-networking skalibs-devel execline-devel s6-devel s6-rc-devel \
+    s6-linux-init-devel s6-dns-devel s6-networking-devel
 ```
 
 `/etc/uinitconverter`, `/var/lib/uinitconverter`, 활성화한 유닛은 남습니다. systemd 부팅에서는 아무

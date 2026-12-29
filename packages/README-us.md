@@ -14,7 +14,7 @@ executables, so they are used only to build and are not packaged.
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (timers start units through the daemon) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (the units devices want are started through the daemon) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (the generated services run them) |
-| `uinitconverter` | the `initconvert` command (with `initconvert init`, the boot setup), `early`, configuration, s6 services, s6-linux-init skeleton, SELinux module, kernel-install plugin, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, util-linux, policycoreutils-python-utils, grubby, and the four tool packages above |
+| `uinitconverter` | the `initconvert` command (with `initconvert init`, the boot setup), `early`, configuration, s6 services, s6-linux-init skeleton, SELinux module, kernel-install plugin, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog or syslog-ng, and the five tool packages above |
 
 - `dnf install uinitconverter` installs everything. The boot configuration and the
   SELinux module are in the `uinitconverter` package, so booting with s6 needs it.
@@ -126,8 +126,8 @@ want to support. Users first build and install the skarnet.org packages
 from the release's tag:
 
 ```sh
-git clone --branch vVERSION https://github.com/shandyCho/useless-init-converter.git
 sudo dnf install git rpm-build gcc make cpio
+git clone --branch vVERSION https://github.com/shandyCho/useless-init-converter.git
 useless-init-converter/dist/rpm/build-skarnet-rpms.sh            # tarballs downloaded into ~/skarnet-sources first (README-us.md)
 sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 ```
@@ -170,9 +170,9 @@ initconvert --version                                  # which build is installe
 
 On a running s6 boot, the new initconvertd is used once the daemon restarts
 (`s6-svc -r /run/service/uinitconverterd`). The runner and timers are used the next
-time a service starts, and initconvert-gen at the next `initconvert reload`
-(`systemctl daemon-reload` runs initconvertd's copy, so it changes once the
-daemon restarts). Nothing is regenerated at boot.
+time a service starts, and initconvert-gen at the next reload (`initconvert reload`
+or `systemctl daemon-reload`: initconvertd runs the installed program). Nothing
+is regenerated at boot.
 
 The s6-linux-init skeleton (`rc.init`, `rc.shutdown`, `rc.shutdown.final`)
 is different: the package installs the copy init works from, but the boot
