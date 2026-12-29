@@ -15097,3 +15097,24 @@ The owner asked for a licence without problems, the dependencies included, and f
 2. The next release: the suspend fix, the licence and the missing licence texts.
 3. On the real machine, after the next package update from Fedora: no `unable to chdir` lines in the catch-all log and no failed units.
 4. Part 312's steps 3 and 4.
+
+## 2026-12-29, part 317: MIT where it is possible
+
+The owner asked whether everything could be MIT with systemd's code removed, then chose a licence per package. Commit eaeefbc. This replaces part 316's one licence for all, which was never pushed.
+
+- **LGPL-2.1-or-later:** `uinitconverterd`, `uinitconverter-runner` and the crate only those two link, `uinitconverter-exec`. **MIT:** all other crates and packages, the three standalone tools, the scripts and docs. Holder in LICENSE-MIT: "uinitconverter developers", as in the specs' changelogs.
+- **How it was decided:** the code and this file were searched for what was written from systemd's sources, and all of it compared by script with systemd 262.2's: equal runs of 8 words, equal strings, names of its functions. In the LGPL crates: syscall-groups.txt (its data), access.rs (ported), seccomp/restrictions.rs, bpf/, tty.rs (rules and order follow the sources), some error messages. In the MIT ones: one sentence, the text of /run/nologin, now ours. The script finds copied text, not a translation into Rust; for that there are only this file's notes and the comments.
+- **Judged, kept as MIT:** envfile.rs follows parse_env_file_internal()'s rule for quotes, in code of its own structure. Names, formats and behaviour that match systemd's elsewhere are interfaces. Not legal advice.
+- **Kept that way:** `packages/build-rpms.sh` stops when a spec says MIT and its program links an LGPL crate of ours; a rule in CLAUDE.md says where ported code may go.
+
+**All MIT, if wanted later:** take the groups from the installed `systemd-analyze syscall-filter` instead of our file (the same list on this machine, on the s6 boot), and write access.rs, restrictions.rs, bpf/ and tty.rs anew from the man pages and the kernel's docs, in a session that hasn't read systemd's sources; then every sandbox and VM check again. Not started.
+
+**Tests.** `cargo test --workspace` 265, none failed; the core RPMs (`--test`) and the standalone ones (with %check) build, all 9 with the right tag and texts; a runner spec that says MIT is refused.
+
+### Current state
+
+0.6.0 is published. Local, not pushed: parts 313 to 317. The real machine has 0.6.0 installed; its next reboot runs all of it.
+
+### Next steps
+
+Those of part 316.
