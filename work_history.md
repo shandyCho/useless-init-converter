@@ -15278,3 +15278,36 @@ The owner had the weaknesses in `REMAINING.ko.md` put in order of severity and f
 1. Owner: whether to report the finding in another project's program that the local memo describes.
 2. Owner: when to release these fixes, and part 323's question of the LGPL notice. With the push their description is public before a release.
 3. Part 322's steps 2 and 3 (the real machine).
+
+## 2026-12-30, part 325: what initconvertd could leave to s6
+
+The owner asked which functions of initconvertd could go to s6, had the first candidate done and the second one examined. Most of the daemon (D-Bus, transient units, scopes, `Conflicts=` and the like, the start beside a running change) has no counterpart in s6; two candidates were left.
+
+**1. Stopping an instance: done (2b8b73a, -84 +25 lines).** `s6-svc -wD -d` and `s6-svunlink -t 5000` again instead of the daemon's own writes to s6's control FIFOs and its poll of `supervise/status`. This reverses part 189, whose reason was the logout of the s6 user manager (dozens of units), removed in part 205. The owner's condition: part 189's version stays if a 5 s stall or a crash of s6-ftrigrd shows up in the comparison. None did.
+
+| | part 189's | s6's tools |
+| --- | --- | --- |
+| one stop, median of each run | 41-45 ms | 39-43 ms |
+| 30 stops at once, mean (max) of 48 | 168 (217) ms | 198 (295) ms |
+| 18 instances (3 user@) at a reboot, median (max) of 12 | 0.52 (0.72) s | 0.53 (0.72) s |
+
+Two VMs, the two daemons (ede8b9b's and this one) in turn, 12 reboots each; the scripts are not in the repository.
+
+**2. The services that are up: `s6-rc --no-lock -a list` instead of reading s6-rc's `state` file. Examined with a prototype, not committed; the owner decides.** -120 +60 lines: the reader of the undocumented file, its check against `s6-rc -a list` and the order of the database go. The answer is kept while `state` is the same file.
+- Same answers as the plain list: 3965 and 3963 comparisons while services were started and stopped, 200 idle, none different. While a change runs the plain list is refused and this one answers.
+- `ListUnits` takes 10-11 ms (median) with both.
+- The option is in s6-rc 0.8.0.2's source only, not in its documentation; s6-rc-update calls s6-rc with it.
+- With an s6-rc that refuses it (a wrapper), the prototype falls back to the plain list: 674 of 677. The three failures are starts during a running change, which refuses the plain list; after 3 s the prototype then takes everything for down. If it is done, it should return the last answer instead.
+
+**Not recommended:** `restart_longrun` through `s6-svc -d` and `-u` for s6-supervise's own SIGKILL: the runner tells a restart from a stop by "want up".
+
+**Tests**, 0 failed: `cargo test --workspace` 275; sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678 (the prototype: the same numbers); VM with RPMs of this change `default` 121, `upgrade` from 0.6.1 76. Not run: the other VM modes, the prototype in a VM, the real machine.
+
+### Current state
+
+0.6.1 is published. Local, not pushed: parts 323 and 324, ede8b9b, 2b8b73a and this part.
+
+### Next steps
+
+1. Owner: whether item 2 is done.
+2. Part 324's steps.
