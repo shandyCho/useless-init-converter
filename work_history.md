@@ -15136,3 +15136,23 @@ The owner asked where the parser that part 317 judged and kept as MIT is used, t
 ### Next steps
 
 Those of part 316.
+
+## 2026-12-29, part 319: 0.6.1 stopped, the licences removed
+
+The owner had pushed parts 313 to 318 and asked for release 0.6.1. Commit 17a093d ("Release 0.6.1": version, changelogs, notes; standalone tools 0.3.1, 0.3.1, 0.3.3) was made and its RPMs were being built when the owner stopped the work and asked to remove all copyright notices and the licences. Commit e4c6594.
+
+- **Removed:** the LICENSE files, the `license` fields, the licence sections of the READMEs, the licence rule in CLAUDE.md and its check in build-rpms.sh, and what 0.6.1's changelog and notes said about it. The specs say `License: TBD` again: RPM needs the tag.
+- **Kept, as they are others' notices:** THIRD-PARTY-LICENSES in the RPMs (the crates' licences ask for it), the notes in access.rs and syscall-groups.txt on what is systemd's, skarnet's ISC tags in dist/rpm.
+- **Not undone:** the pushed commits 25328c1 to 1c3b932 have the licence files in the public history. No history was rewritten.
+- The splits of part 317 and 318 (envfile.rs in exec, keyvalue.rs in base, the text of /run/nologin) stay.
+
+**Tests.** `cargo test`: core 269, standalone 13, 14 and 10, none failed (on 17a093d). After the removal the core RPMs (`--test`) and linkwatch's build. Not run for 0.6.1: the release build, the sandbox, the VM.
+
+### Current state
+
+0.6.0 is published. 0.6.1 is prepared in the tree but not built or tested; local, not pushed: 17a093d and this part. ~/uinitconverter-release/assets has 0.6.0's files again, also kept in ~/uinitconverter-vm/rpmbuild/core-0.6.0 for `upgrade`.
+
+### Next steps
+
+1. The owner decides whether and when 0.6.1 goes on: `packages/github-release.sh`, the three sandbox runs, the VM modes (`upgrade` from 0.6.0 too).
+2. Part 316's steps 3 and 4.
