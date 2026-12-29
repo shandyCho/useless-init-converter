@@ -9,8 +9,8 @@ Name:           uinitconverter-devices
 Version:        %{uinitconverter_version}
 Release:        %{uinitconverter_release}%{?dist}
 Summary:        Starts the units udev's devices want under s6
-# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
-License:        MIT AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND Unicode-3.0
+# Not chosen. The crates in the binary have theirs in THIRD-PARTY-LICENSES.
+License:        TBD
 Source0:        uinitconverter-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -56,7 +56,7 @@ cargo test --release --offline -p uinitconverter-devices -p uinitconverter-base 
 install -Dm0755 target/release/initconvert-devices %{buildroot}%{_libexecdir}/uinitconverter/initconvert-devices
 
 %files
-%license LICENSE-MIT THIRD-PARTY-LICENSES
+%license THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-devices
 

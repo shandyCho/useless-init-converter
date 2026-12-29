@@ -7,13 +7,11 @@
 
 ## 0.6.1 (2026-12-29)
 
-0.6.0 이후의 변경: 라이선스를 정했고, 절전 뒤에 남던 실패 표시를 고쳤습니다. 자세한 내용은
+0.6.0 이후의 변경: 절전 뒤에 남던 실패 표시를 고쳤습니다. 자세한 내용은
 `work_history.md` 314~319부에 있습니다.
 
 ### 추가
-- **라이선스: MIT.** systemd에서 옮겨 온 부분이 있는 `uinitconverterd`와 `uinitconverter-runner`는 systemd와
-  같은 `LGPL-2.1-or-later`입니다.
-  이제 RPM에 프로그램에 들어가는 Rust 크레이트의 라이선스도 들어 있습니다(`THIRD-PARTY-LICENSES`). 전에는
+- **RPM에 프로그램에 들어가는 Rust 크레이트의 라이선스가 들어 있습니다**(`THIRD-PARTY-LICENSES`). 전에는
   빠져 있었습니다.
 
 ### 변경

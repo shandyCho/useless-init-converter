@@ -90,10 +90,6 @@ if they turned out to be wrong.
   Fix things on uinitconverter's side (SELinux module, skel scripts, setup,
   crates); if that isn't possible, describe the upstream behaviour and
   leave the decision to the owner.
-- Licences (work_history part 317): `uinitconverterd`, `uinitconverter-runner` and
-  `uinitconverter-exec` are LGPL-2.1-or-later, everything else MIT. Code ported
-  from systemd's sources, and its data, go only into those three;
-  `packages/build-rpms.sh` refuses an MIT program that links one of them.
 - Contracts between the tools (the `result` values, the runner's and the
   timers' commands, the fd store protocol, the config keys, the index): each
   has one definition in `uinitconverter-base` (the fd store protocol: in its

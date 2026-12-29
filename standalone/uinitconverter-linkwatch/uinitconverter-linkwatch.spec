@@ -7,8 +7,8 @@ Name:           uinitconverter-linkwatch
 Version:        0.3.3
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Unblocks s6-rc-update waits that missed a supervisor's start
-# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
-License:        MIT AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
+# Not chosen. The crates in the binary have theirs in THIRD-PARTY-LICENSES.
+License:        TBD
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -38,13 +38,13 @@ cargo test --release --offline
 install -Dm0755 target/release/initconvert-linkwatch %{buildroot}%{_libexecdir}/uinitconverter/initconvert-linkwatch
 
 %files
-%license LICENSE THIRD-PARTY-LICENSES
+%license THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-linkwatch
 
 %changelog
 * Tue Dec 29 2026 uinitconverter developers - 0.3.3-1
-- MIT license; the licenses of the Rust crates in the program are included
+- The licenses of the Rust crates in the program are included
 
 * Mon Dec 28 2026 uinitconverter developers - 0.3.2-1
 - Acts only on waits in its own namespaces, and opens the control and lock

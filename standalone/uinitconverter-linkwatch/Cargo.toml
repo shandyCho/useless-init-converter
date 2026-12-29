@@ -2,7 +2,6 @@
 name = "uinitconverter-linkwatch"
 version = "0.3.3"
 edition = "2021"
-license = "MIT"
 description = "Unblocks s6-rc-update and s6-svlink when they missed a new supervisor's start event"
 
 # The command is initconvert-linkwatch; the crate and the package keep their names.

@@ -9,8 +9,8 @@ Name:           uinitconverter-runner
 Version:        %{uinitconverter_version}
 Release:        %{uinitconverter_release}%{?dist}
 Summary:        Runs services with systemd's execution semantics under s6
-# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
-License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND MIT AND Unicode-3.0
+# Not chosen. The crates in the binary have theirs in THIRD-PARTY-LICENSES.
+License:        TBD
 Source0:        uinitconverter-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -59,7 +59,7 @@ cargo test --release --offline -p uinitconverter-runner -p uinitconverter-base -
 install -Dm0755 target/release/initconvert-runner %{buildroot}%{_libexecdir}/uinitconverter/initconvert-runner
 
 %files
-%license LICENSE-LGPL-2.1 LICENSE-MIT THIRD-PARTY-LICENSES
+%license THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-runner
 

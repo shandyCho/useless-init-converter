@@ -2,7 +2,6 @@
 name = "uinitconverter-gen"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 description = "Translate systemd units into an s6-rc database (initconvert-gen)"
 
 # The command is initconvert-gen; the crate and the package keep their names.

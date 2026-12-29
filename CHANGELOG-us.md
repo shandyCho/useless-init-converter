@@ -7,12 +7,11 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## 0.6.1 (2026-12-29)
 
-Changes since 0.6.0: licenses, and no failed unit after a suspend. Details in
+Changes since 0.6.0: no failed unit after a suspend. Details in
 `work_history.md`, parts 314-319.
 
 ### Added
-- **Licenses: MIT,** and `LGPL-2.1-or-later`, systemd's own, for `uinitconverterd` and
-  `uinitconverter-runner`, which have parts ported from it. The RPMs now have the licenses of the Rust crates in the programs
+- **The RPMs have the licenses of the Rust crates in the programs**
   (`THIRD-PARTY-LICENSES`), which were missing.
 
 ### Changed

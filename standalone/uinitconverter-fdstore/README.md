@@ -53,8 +53,3 @@ uinitconverter와 함께 쓸 때는
 
 [fd 저장소 규약 버전 1](../../docs/fdstore-protocol.md)을 구현합니다. 다른 서버를 만들어 이 도구 대신 쓸
 수도 있습니다. 이 서버는 요청마다 스레드를 따로 쓰고, 한 키에서 최대 16개의 요청이 기다릴 수 있습니다.
-
-## 라이선스
-
-MIT([LICENSE](LICENSE)). RPM의 `THIRD-PARTY-LICENSES`에 프로그램에 들어가는 Rust
-크레이트의 라이선스가 있습니다.

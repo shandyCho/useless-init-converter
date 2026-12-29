@@ -148,11 +148,9 @@ does not see new releases: download the next release's files and run
 `sudo dnf upgrade ./*.rpm`, then `sudo initconvert init --yes`. The skarnet
 packages need rebuilding only when `dist/skarnet.versions` changes.
 
-`uinitconverterd` and `uinitconverter-runner` are under `LGPL-2.1-or-later`, the others
-under MIT (see the [README](../README-us.md#license)); the build stops if a program under
-MIT contains one of our LGPL crates. The specs' `License:` also names those of the crates in the binaries, and the build
-script puts their texts in `THIRD-PARTY-LICENSES`. It stops at a crate that
-doesn't offer MIT: check that such a license goes with ours before adding it.
+No license is chosen: the specs say `License: TBD`. The build script puts the license texts
+of the Rust crates in the binaries in `THIRD-PARTY-LICENSES`, and stops at a crate that
+doesn't offer MIT.
 
 ## Installing local builds
 

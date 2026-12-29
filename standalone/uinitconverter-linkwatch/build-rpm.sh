@@ -71,8 +71,8 @@ check_dir() {
 }
 # What THIRD-PARTY-LICENSES says: the licence texts of the crates in the
 # binaries and of Rust's library, which want them in every copy. Run in the
-# source tree with its vendor/. Each crate must offer MIT, which goes with
-# ours; look at any other one before letting it in.
+# source tree with its vendor/. Each crate must offer MIT; look at
+# any other one before letting it in.
 third_party() {
     local list p l d f rust
     list=$(cargo tree --offline --locked -e normal,no-proc-macro --no-dedupe --prefix none -f '{p}|{l}' \
@@ -123,7 +123,7 @@ stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/$NAME-$VERSION
 mkdir -p "$src/.cargo"
-cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/src" "$HERE/LICENSE" "$src/"
+cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/src" "$src/"
 (cd "$src" && cargo vendor --quiet --locked vendor)
 cat >"$src/.cargo/config.toml" <<'EOF'
 [source.crates-io]

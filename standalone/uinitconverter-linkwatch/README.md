@@ -94,8 +94,3 @@ initconvert-linkwatch [--after 초] [--interval 초] [--under 디렉터리] [--o
 
 보낸 이벤트마다 stderr에 기록합니다:
 `initconvert-linkwatch: s6-rc-update (pid N) waited 12 s for DIR, whose supervisor runs: sent its start event`.
-
-## 라이선스
-
-MIT([LICENSE](LICENSE)). RPM의 `THIRD-PARTY-LICENSES`에 프로그램에 들어가는 Rust
-크레이트의 라이선스가 있습니다.

@@ -2,7 +2,6 @@
 name = "uinitconverter-fdstore"
 version = "0.3.1"
 edition = "2021"
-license = "MIT"
 description = "Holds file descriptors (systemd's FDSTORE=) for services, apart from the service manager"
 
 # The command is initconvert-fdstore; the crate and the package keep their names.
