@@ -9,11 +9,10 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Write};
 use std::os::unix::fs::{symlink, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command, Stdio};
+use std::process::{exit, Child, Command, Stdio};
 use std::time::Duration;
 
 mod build;
@@ -48,5 +47,6 @@ mod tests {
         assert!(wants_luks(ct, ""));
         assert!(wants_luks("", "ro rd.luks.uuid=x"));
         assert!(!wants_luks("# only\n\n", "ro"));
+        assert_eq!(init_args("a\n\nb c\n"), ["a", "b c"]);
     }
 }

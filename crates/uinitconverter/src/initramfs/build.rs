@@ -109,75 +109,49 @@ impl Builder {
     }
 }
 
-/// Every path under DIR (DIR itself as "."), relative, sorted: what `find .
-/// -print0 | sort -z` gives cpio, directories before what they hold.
-fn tree_list(dir: &Path) -> Vec<String> {
-    fn walk(base: &Path, rel: &Path, out: &mut Vec<String>) {
-        let Ok(rd) = fs::read_dir(base.join(rel)) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let r = rel.join(e.file_name());
-            out.push(format!("./{}", r.display()));
-            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                walk(base, &r, out);
-            }
-        }
+/// Start writing a newc cpio archive of DIR (owned by root whoever builds it)
+/// to OUT. Sorted: every directory before what it holds.
+fn cpio(dir: &Path, out: Stdio) -> std::io::Result<Child> {
+    let list = dir.with_extension("list");
+    let found = Command::new("find")
+        .args([".", "-print0"])
+        .current_dir(dir)
+        .stdout(fs::File::create(&list)?)
+        .status()?;
+    let sorted = Command::new("sort")
+        .args(["-z", "-o"])
+        .args([&list, &list])
+        .env("LC_ALL", "C")
+        .status()?;
+    if !found.success() || !sorted.success() {
+        return Err(std::io::Error::other("no list of its files"));
     }
-    let mut out = vec![".".to_string()];
-    walk(dir, Path::new(""), &mut out);
-    out.sort();
-    out
-}
-
-/// A newc cpio archive of DIR (owned by root whoever builds it).
-fn cpio(dir: &Path) -> Vec<u8> {
-    let list: Vec<u8> = tree_list(dir)
-        .into_iter()
-        .flat_map(|p| {
-            let mut b = p.into_bytes();
-            b.push(0);
-            b
-        })
-        .collect();
-    let mut c = Command::new("cpio")
+    Command::new("cpio")
         .args(["--null", "-o", "-H", "newc", "-R", "0:0", "--quiet"])
         .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdin(fs::File::open(&list)?)
+        .stdout(out)
         .spawn()
-        .unwrap_or_else(|e| die(&format!("cpio: {e}")));
-    let mut stdin = c.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&list);
-    });
-    let mut out = Vec::new();
-    let _ = c.stdout.take().unwrap().read_to_end(&mut out);
-    let _ = writer.join();
-    if !c.wait().map(|s| s.success()).unwrap_or(false) {
-        die("cpio failed");
-    }
-    out
 }
 
-fn zstd(data: Vec<u8>) -> Vec<u8> {
-    let mut c = Command::new("zstd")
-        .args(["-q", "-15", "-T0", "-c"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| die(&format!("zstd: {e}")));
-    let mut stdin = c.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(&data);
-    });
-    let mut out = Vec::new();
-    let _ = c.stdout.take().unwrap().read_to_end(&mut out);
-    let _ = writer.join();
-    if !c.wait().map(|s| s.success()).unwrap_or(false) {
-        die("zstd failed");
+/// Write the image to OUT: EARLY, uncompressed as the kernel wants it, then
+/// ROOT.
+fn archive(early: Option<&Path>, root: &Path, out: &fs::File) -> std::io::Result<()> {
+    let ended = |mut c: Child, what: &str| match c.wait()?.success() {
+        true => Ok(()),
+        false => Err(std::io::Error::other(format!("{what} failed"))),
+    };
+    if let Some(early) = early {
+        ended(cpio(early, out.try_clone()?.into())?, "cpio")?;
     }
-    out
+    let mut packed = cpio(root, Stdio::piped())?;
+    let zstd = Command::new("zstd")
+        .args(["-q", "-15", "-T0", "-c"])
+        .stdin(packed.stdout.take().unwrap())
+        .stdout(out.try_clone()?)
+        .spawn()?;
+    ended(zstd, "zstd")?;
+    ended(packed, "cpio")
 }
 
 /// The early microcode file for this CPU (/proc/cpuinfo's first entry).
@@ -514,8 +488,8 @@ fn build(b: &Builder, a: &BuildArgs) {
         .env("PATH", &b.path)
         .status()
         .ok();
-    // Early microcode: an uncompressed cpio in front, as the kernel wants it.
-    let mut image = Vec::new();
+    // Early microcode.
+    let mut early = None;
     if a.microcode {
         if let Some((vendor, uc)) =
             microcode_file(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default())
@@ -525,33 +499,34 @@ fn build(b: &Builder, a: &BuildArgs) {
                 let d = e.join("kernel/x86/microcode");
                 let _ = fs::create_dir_all(&d);
                 let _ = fs::copy(&uc, d.join(format!("{vendor}.bin")));
-                image.extend(cpio(&e));
+                early = Some(e);
             }
         }
     }
-    image.extend(zstd(cpio(r)));
     // Owned by root in the archive whoever builds it; 0600.
     let tmp = format!("{}.tmp.{}", a.out, std::process::id());
-    let w = fs::OpenOptions::new()
+    let written = fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&tmp)
-        .and_then(|mut f| f.write_all(&image));
-    if w.is_err() {
-        let _ = fs::remove_file(&tmp);
-        die(&format!("writing {} failed", a.out));
+        .and_then(|f| {
+            archive(early.as_deref(), r, &f)?;
+            f.metadata()
+        })
+        .and_then(|m| fs::rename(&tmp, a.out).map(|()| m.len()));
+    match written {
+        Ok(size) => println!(
+            "mkinitramfs: {} ({}M, kernel {kv})",
+            a.out,
+            size.div_ceil(1 << 20)
+        ),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            die(&format!("writing {} failed: {e}", a.out));
+        }
     }
-    if fs::rename(&tmp, a.out).is_err() {
-        let _ = fs::remove_file(&tmp);
-        die(&format!("writing {} failed", a.out));
-    }
-    println!(
-        "mkinitramfs: {} ({}M, kernel {kv})",
-        a.out,
-        image.len().div_ceil(1 << 20)
-    );
 }
 
 #[cfg(test)]
@@ -593,17 +568,5 @@ mod tests {
         // No directory to make it in: an error, not a build elsewhere.
         assert!(work_dir(&t.join("missing")).is_err());
         let _ = fs::remove_dir_all(&t);
-    }
-
-    #[test]
-    fn listing_order() {
-        let t = std::env::temp_dir().join(format!("uinitconverter-cpio-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&t);
-        fs::create_dir_all(t.join("b/c")).unwrap();
-        fs::write(t.join("a"), "").unwrap();
-        fs::write(t.join("b/c/d"), "").unwrap();
-        assert_eq!(tree_list(&t), [".", "./a", "./b", "./b/c", "./b/c/d"]);
-        let _ = fs::remove_dir_all(&t);
-        assert_eq!(init_args("a\n\nb c\n"), ["a", "b c"]);
     }
 }
