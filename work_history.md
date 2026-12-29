@@ -15118,3 +15118,21 @@ The owner asked whether everything could be MIT with systemd's code removed, the
 ### Next steps
 
 Those of part 316.
+
+## 2026-12-29, part 318: the environment file parser split
+
+The owner asked where the parser that part 317 judged and kept as MIT is used, then to split it. Commit d0a1e8d.
+
+- **envfile.rs** moved unchanged to `uinitconverter-exec` (LGPL): `EnvironmentFile=`, locale.conf, manager.env. Only the runner and initconvertd read these.
+- **keyvalue.rs**, new in `uinitconverter-base` (MIT): uinitconverter.conf and /etc/os-release (the specifiers %o, %w, %B, %W, %A, %M). Written from os-release(5). So part 317's point about envfile.rs is settled.
+- **Differs for uinitconverter.conf:** a comment after a quoted value is allowed; an unclosed quote loses its line, not the rest of the file; no `export`, no joining with a backslash at a line's end, and a backslash without quotes is literal. In the changelogs' Unreleased section.
+
+**Tests**, none failed: `cargo test --workspace` 269 (4 new); both parsers gave the same for this machine's os-release, locale.conf and uinitconverter.conf and for dist/uinitconverter.conf with every key set (a check not kept); sandbox with `SANDBOX_S6NET_BIN` 665, `SANDBOX_JOURNAL=no` 679. Not run: the VM.
+
+### Current state
+
+0.6.0 is published. Local, not pushed: parts 313 to 318. The real machine has 0.6.0 installed; its next reboot runs all of it.
+
+### Next steps
+
+Those of part 316.
