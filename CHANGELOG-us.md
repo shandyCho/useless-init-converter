@@ -25,6 +25,10 @@ Changes since 0.6.0: no failed unit after a suspend. Details in
   the suspend worked. `FreezeUnit` and `ThawUnit` now answer "not supported",
   for which systemd-sleep goes on without freezing the user sessions.
 
+### Security
+- **What the second security review found is now public,** in the Security section of
+  0.5.3 below, which has the fixes. 0.6.1 has no new ones.
+
 ## 0.6.0 (2026-12-29)
 
 Changes since 0.5.3: less runs as root, one fd store with a protocol of its
@@ -110,7 +114,57 @@ and restarts closer to systemd's. Details in `work_history.md`, parts 291-301.
 ### Security
 - **Fixes from a second security review** (the core, the standalone tools, the
   build and test scripts). Updating to 0.5.3 is recommended.
-  Details follow after the release.
+- What it found (published on 2026-12-29). The review listed 2 findings of high, 45
+  of medium and 91 of low severity; some describe the same fault. It read the
+  code and did not run it. Treat every release up to 0.5.2 as affected. In an
+  installed system, all need a local account, a compromised service or a certain
+  setting in a unit; only some of those under "Protections that were missing"
+  concern access from the network.
+  - **High: a local user could become root through the boot image** (0.4.0 to
+    0.5.2). `mkinitramfs` built the s6 initramfs as root in a directory below
+    `/tmp` whose name could be guessed. A user who owned that directory first
+    could change what went into the image, which also asks for the LUKS
+    passphrase. Only where the s6 initramfs is used. The update to 0.5.3 or
+    newer builds the images again.
+  - **Ways from a service or a limited account to root or its files:**
+    - `StandardOutput=file:` and the like, a socket's directory and
+      `MakeDirectory=` followed a symlink that the service's user had made.
+    - `.mount` units mounted over the target of a symlink in `Where=`.
+    - A user allowed to start the instances of one template could add arguments
+      or commands through the instance's name.
+    - `!!` in `Exec*=` ran the command as root instead of the unit's `User=`.
+    - `ReadOnlyPaths=` together with `ProtectSystem=strict` left `/proc/sys`,
+      `/sys` and the cgroups writable.
+    - With `RootDirectory=` and a missing optional `WorkingDirectory=`, the
+      service kept a directory outside its root.
+    - `initconvert-linkwatch` could be made to start other services by a confined
+      root process.
+  - **Any local user could stop the system's service management.** Very long
+    lists in D-Bus calls (`ListUnits*`, `AttachProcessesToUnit`) used up
+    `initconvertd`'s memory or its two threads, and deeply nested cgroups its file
+    descriptors. A file descriptor that blocks when it is closed held up
+    `initconvertd`, the fd store, the journal relay or a service's start.
+  - **One service could disturb others:** a worker process could stop its service
+    or replace its main process (`NotifyAccess=` was not followed), and a service
+    with `PrivateTmp=` could fill `/run`.
+  - **Protections that were missing without a word:** `BindToDevice=`,
+    `IPAddressDeny=` and `IPAddressAllow=` of a `.socket` unit; the system call,
+    address and device limits of a transient unit; `UMask=` and directory modes
+    of a transient unit (read as other numbers); the options in an
+    `EnvironmentFile=` that the service's user couldn't read; and at boot, the
+    network could be up before the firewall.
+  - **Building and testing:** the build and test scripts used directories below
+    `/tmp` that another user could prepare, and so run programs as the developer;
+    the memtest scripts wrote as root in a user's directory (if you installed
+    their boot service, run `sudo tests/memtest.sh install` again); the VM image's
+    hash was also read from the unsigned part of its file.
+  - **Low:** ways around single sandbox settings, signals to a process that had
+    got a reused PID, D-Bus calls checked for an alias instead of the unit behind
+    it, missing limits for each user, control characters in logs, and copies of
+    root-only unit files that others could read.
+  - **Left as they are,** on purpose: a few of the low findings, where the
+    behaviour is systemd 262's (`work_history.md`, part 298).
+  - Which commit fixed what is in `work_history.md`, part 320.
 - What changes with them:
   - **At boot, a firewall starts before the network.** Until now firewalld and
     NetworkManager started side by side. The boot waits up to 30 s for it and

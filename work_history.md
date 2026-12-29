@@ -15156,3 +15156,33 @@ The owner had pushed parts 313 to 318 and asked for release 0.6.1. Commit 17a093
 
 1. The owner decides whether and when 0.6.1 goes on: `packages/github-release.sh`, the three sandbox runs, the VM modes (`upgrade` from 0.6.0 too).
 2. Part 316's steps 3 and 4.
+
+## 2026-12-29, part 320: the second review's findings published
+
+No code change. The owner decided to publish what part 294's review found, which 0.5.3's changelog had promised. The descriptions are in 0.5.3's Security section of the changelog pair; 0.6.1's section points there. As in part 293, no attack commands are given.
+
+**What was fixed where** (F numbers of the local report; every commit is an ancestor of v0.5.3, checked):
+
+- **High:** F1, F2 5e242c3 (mkinitramfs; the code is in v0.4.0 to v0.5.2, not in v0.3.0).
+- **Medium, runner and sandbox:** F5 99ee0b2, F8 and F16 9647eff, F9 831bfd5, F17 70a9783, F40 118a606, F41 e86d79f, F44 d6039bd, F45 c1b4659 and 72ddfa7, F46 dc3d2fd, F49 2d9f3e7, F21 and F60 452e2c0, F63 76b19a6.
+- **Medium, daemon:** F3, F7, F12 and F20 0bc8943, F4 d711dfa, F18 and F58 4c2c1c2, F38 5302a8f, F39 1099d09, F43 bc5c339, F61 152c194.
+- **Medium, sockets and boot:** F47 2e03035, F57 0f8198c, F62 9832e23.
+- **Medium, standalone tools:** F6 and F59 b402793, F15, F19 and F55 5d15e44, F48 cad96d0.
+- **Medium, build and tests:** F10 9a76e10, F11 3e10acb, F13, F14, F50, F54 and F56 b76c682, F42 and F51 4cebfce, F52 fe8b497 and 2a31c4e, F53 2e68869.
+- **Low (91):** the commits of part 298, by area. 9 were already fixed by the above, 4 are left as they are ("Left as recorded before" there).
+
+**Decisions**
+- **The report itself stays local.** Its notes also have weaknesses that the reviews saw beside the findings and that are not fixed (`REMAINING.ko.md`), and patches that did not pass. Only what is fixed is described, or was public already.
+- **The report says it ran no code**, so the changelog doesn't say "reproduced", unlike 0.5.2's.
+- "Security check results" was read as this review, not as the hardening comparison (`tests/hardencompare.sh`), whose summary is in the docs/etc pair already.
+
+**Tests:** none needed for the text; links and the ko/en structure checked.
+
+### Current state
+
+0.6.0 is published. 0.6.1 is prepared in the tree but not built or tested. Local, not pushed: 17a093d and parts 319 and 320; the findings are public only with the push.
+
+### Next steps
+
+1. Those of part 319.
+2. The weaknesses in `REMAINING.ko.md` that are not fixed: the owner decides which.
