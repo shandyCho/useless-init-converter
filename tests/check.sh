@@ -31,6 +31,9 @@ bad() { fail=$((fail + 1)); echo "FAIL $*"; }
 
 upath() { $B call $MGR GetUnit s "$1" | cut -d'"' -f2; }
 prop() { $B get-property $DEST "$(upath "$1")" "org.freedesktop.systemd1.$2" "$3" | cut -d' ' -f2- | tr -d '"'; }
+# The unit names in a reply, one per line.
+listed() { $B --json=short call $MGR "$@" | python3 -c 'import json, sys
+for u in json.load(sys.stdin)["data"][0]: print(u[0].split("/")[-1])' 2>&1; }
 state() { echo "$(prop "$1" Unit ActiveState)/$(prop "$1" Unit SubState)"; }
 call() { $B call $MGR "$@" >/dev/null 2>"$W/last-error" || { cat "$W/last-error"; return 1; }; }
 
@@ -293,8 +296,9 @@ fi
 
 section "system state"
 expect_eq "SystemState degraded" "$($B get-property $MGR SystemState | cut -d'"' -f2)" "degraded"
-# failing, flappy, bad.service and badacc.socket (fail at boot on purpose)
-expect_eq "NFailedUnits" "$($B get-property $MGR NFailedUnits | cut -d' ' -f2)" "4"
+# These fail at boot on purpose; the mount is "a mount that failed" below.
+expect_eq "failed units" "$(listed ListUnitsFiltered as 1 failed | sed 's/.*mnt\.d\.mount$/mnt.d.mount/' | sort | tr '\n' ' ')" "bad.service badacc.socket failing.service flappy.service mnt.d.mount "
+expect_eq "NFailedUnits" "$($B get-property $MGR NFailedUnits | cut -d' ' -f2)" "5"
 
 section "reload / restart / stop"
 call ReloadUnit ss reloadable.service replace && sleep 1.5
@@ -450,9 +454,6 @@ kill $sp 2>/dev/null
 section "list methods"
 # They take up to 4096 entries (LIST_MAX in daemon/manager.rs).
 some() { seq -f 'list@%g.service' "$1"; }
-# The names in a reply, one per line, and what is refused.
-listed() { $B --json=short call $MGR "$@" | python3 -c 'import json, sys
-for u in json.load(sys.stdin)["data"][0]: print(u[0].split("/")[-1])' 2>&1; }
 over() { $B call $MGR "$@" 2>&1 | grep -q "has more than\|have more than"; }
 for n in 300 4096; do
     { echo once.service; some $((n - 2)); echo hello.service; } > "$W/list"
@@ -775,6 +776,19 @@ touch "$R/bad-ok"
 call StartUnit ss needs-bad.service replace
 expect_state needs-bad.service active/running
 expect_state bad.service active/exited
+
+section "a mount that failed"
+expect_state on-mount.service inactive/dead
+expect_eq "the boot tried it once" "$(lines "$R/mount.out")" 1
+call StartUnit ss late-mount.service replace >/dev/null
+for _ in $(seq 50); do [ "$(lines "$R/mount.out")" -ge 2 ] && break; sleep 0.1; done
+expect_state late-mount.service inactive/dead
+[ "$(lines "$R/mount.out")" -ge 2 ] && ok "a start tries the mount again" || bad "mount(8) ran $(lines "$R/mount.out") times"
+touch "$R/mount-ok"
+for u in on-mount late-mount; do
+    call StartUnit ss "$u.service" replace
+    expect_state "$u.service" active/running
+done
 
 section "conditions are re-checked on start"
 call StartUnit ss cond2.service replace

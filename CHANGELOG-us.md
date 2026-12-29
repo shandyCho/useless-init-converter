@@ -5,6 +5,27 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+Details in `work_history.md`, part 324.
+
+### Security
+All of these need a setup that Fedora doesn't have by default.
+- **Directories of a service** (`StateDirectory=` and the like, a socket's directory): root
+  could be led elsewhere by a symlink in a FUSE filesystem that the service's user mounted
+  over a directory of theirs, or by one of theirs left in a directory that is root's now.
+- **A service with `RequiresMountsFor=` started although the mount had failed,** and wrote
+  into the directory below. It is not started now, as with `Requires=`; starting it tries
+  the mount again.
+- **`/etc/fstab` with a mount point in a user's directory:** the user could replace it with
+  a symlink and have the filesystem mounted elsewhere at the next boot. Such a line is not
+  mounted now; symlinks of root's work as before.
+- **Stopping a `.mount` unit in a user's directory:** the user could have another
+  filesystem unmounted instead.
+- **`RestrictNetworkInterfaces=`, `IPIngressFilterPath=` and `IPEgressFilterPath=` in a
+  `.socket` unit** were ignored. A unit that has one and listens on an IP address or port is
+  not opened now, as with `IPAddressDeny=`.
+
 ## 0.6.1 (2026-12-29)
 
 Changes since 0.6.0: no failed unit after a suspend, and a security fix. Details in

@@ -216,7 +216,8 @@ impl Runner {
         (u != u64::MAX).then(|| std::time::Duration::from_micros(u))
     }
 
-    /// A required unit (Requires=/Requisite=/BindsTo=) that failed or was
+    /// A required unit (Requires=/Requisite=/BindsTo=, or a mount unit of
+    /// RequiresMountsFor=) that failed or was
     /// stopped during its start. s6-rc only orders units; requirement
     /// failures are enforced here.
     fn failed_requirement(&self) -> Option<String> {
@@ -225,6 +226,12 @@ impl Runner {
         deps.extend(self.unit.get_words("Unit", "Requisite"));
         deps.extend(self.unit.get_words("Unit", "BindsTo"));
         deps.extend(self.dir_deps("requires"));
+        // Without them the service would write below the mount point.
+        deps.extend(crate::mountunit::required_for(&self.unit));
+        // Mounted since, by whomever.
+        let mounted = |d: &str| {
+            d.ends_with(".mount") && crate::mountunit::is_mounted(&crate::mountunit::path_of(d))
+        };
         for d in deps {
             let d = idx.resolve(&d).to_string();
             if d == self.unit.id {
@@ -234,6 +241,7 @@ impl Runner {
             if [keys::START_FAILED, keys::DEPENDENCY_FAILED, keys::PARKED]
                 .into_iter()
                 .any(|k| st.has(k))
+                && !mounted(&d)
             {
                 return Some(d);
             }
@@ -241,7 +249,10 @@ impl Runner {
                 .get(keys::RESULT)
                 .map(|r| result::is_failure(&r))
                 .unwrap_or(false);
-            if failed && st.get_u64(keys::INACTIVE_ENTER) >= st.get_u64(keys::INACTIVE_EXIT) {
+            if failed
+                && st.get_u64(keys::INACTIVE_ENTER) >= st.get_u64(keys::INACTIVE_EXIT)
+                && !mounted(&d)
+            {
                 return Some(d);
             }
         }

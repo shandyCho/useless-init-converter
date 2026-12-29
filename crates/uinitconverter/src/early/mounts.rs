@@ -1,5 +1,10 @@
 //! The API and local filesystems: mount-api, mount-fs, umount-fs.
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+
+use uinitconverter_base::{mountunit, owndir};
+
 use super::*;
 
 /// mount -t FSTYPE -o OPTIONS FSTYPE TARGET, unless TARGET is a mount point.
@@ -174,10 +179,59 @@ pub(super) fn mount_fs() {
     } else {
         quiet("mount", &["-o", "remount,rw", "/"]);
     }
-    if run("mount", &["-a", "-O", "no_netdev"]) != Some(0) {
+    if !mount_fstab(
+        Path::new("/etc/fstab"),
+        Path::new("/run/uinitconverter-fstab"),
+    ) {
         warn("mount -a: some filesystems did not mount");
     }
     quiet("swapon", &["-a"]);
+}
+
+/// `mount -a`, a line of `fstab` at a time (alone in the file `one`): a mount
+/// point may be below an earlier one (/home), and mount(8) follows every
+/// symlink. One that a user left there would have the filesystem mounted
+/// wherever they like, so only root's are followed, as in owndir. No user's
+/// process runs yet that could change the path after the check.
+fn mount_fstab(fstab: &Path, one: &Path) -> bool {
+    let mut ok = true;
+    for line in fs::read(fstab).unwrap_or_default().split(|&b| b == b'\n') {
+        let Some(target) = fstab_target(line) else {
+            continue;
+        };
+        let refused = owndir::open_file(&target, libc::O_PATH)
+            .err()
+            .filter(|e| e.raw_os_error().is_none());
+        if let Some(e) = refused {
+            warn(&format!("{} not mounted: {e}", target.display()));
+            ok = false;
+            continue;
+        }
+        if let Err(e) = fs::write(one, [line, b"\n"].concat()) {
+            warn(&format!("{}: {e}", one.display()));
+            ok = false;
+            continue;
+        }
+        let one = one.to_string_lossy();
+        ok &= run("mount", &["-a", "-O", "no_netdev", "-T", &one]) == Some(0);
+    }
+    let _ = fs::remove_file(one);
+    ok
+}
+
+/// The mount point of a line of fstab that `mount -a -O no_netdev` mounts.
+/// "/" is mounted already.
+fn fstab_target(line: &[u8]) -> Option<PathBuf> {
+    let mut fields = line.split(|b| b" \t".contains(b)).filter(|f| !f.is_empty());
+    let (what, target) = (fields.next()?, fields.next()?);
+    let options = fields.nth(1).unwrap_or_default();
+    let skipped = |o: &[u8]| o == b"noauto" || o == b"_netdev";
+    let target = PathBuf::from(OsString::from_vec(mountunit::decode_octal_bytes(target)));
+    (!what.starts_with(b"#")
+        && target.is_absolute()
+        && target.parent().is_some()
+        && !options.split(|&b| b == b',').any(skipped))
+    .then_some(target)
 }
 
 pub(super) fn umount_fs() {
@@ -189,6 +243,77 @@ pub(super) fn umount_fs() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fstab_lines_that_are_mounted() {
+        let t = |l: &str| fstab_target(l.as_bytes()).map(|p| p.display().to_string());
+        for (line, target) in [
+            (
+                "UUID=a /home btrfs subvol=home,compress=zstd:1 0 0",
+                "/home",
+            ),
+            ("\tLABEL=b \t /mnt/a\\040b/  ext4", "/mnt/a b/"),
+            ("/dev/sdb1 /mnt/x auto defaults,noautox 0 0", "/mnt/x"),
+        ] {
+            assert_eq!(t(line).as_deref(), Some(target), "{line}");
+        }
+        for line in [
+            "",
+            "   ",
+            "# /dev/sda1 /x ext4 defaults 0 0",
+            "#/dev/sda1 /x ext4 defaults 0 0",
+            "/dev/sda1",
+            "UUID=a / btrfs subvol=root 0 0",
+            "UUID=c none swap defaults 0 0",
+            "/dev/sda1 /x ext4 ro,noauto 0 0",
+            "srv:/x /x nfs _netdev 0 0",
+        ] {
+            assert_eq!(t(line), None, "{line}");
+        }
+    }
+
+    /// Needs root with a second user and a mount namespace of its own:
+    /// unshare --map-root-user --map-auto -m cargo test a_users_symlink
+    #[test]
+    fn fstab_is_not_mounted_through_a_users_symlink() {
+        use std::os::unix::fs::{lchown, symlink};
+        let own_ns =
+            fs::read_link("/proc/self/ns/user").ok() != fs::read_link("/proc/1/ns/user").ok();
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let d = tmp.join(format!("uinitconverter-fstab-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("etc")).unwrap();
+        fs::create_dir_all(d.join("home")).unwrap();
+        fs::create_dir_all(d.join("disk")).unwrap();
+        // What an earlier line mounts, with the user's symlink in it.
+        fs::create_dir_all(d.join("homefs/u/dir")).unwrap();
+        symlink(d.join("etc"), d.join("homefs/u/data")).unwrap();
+        symlink("disk", d.join("ours")).unwrap();
+        let user = |p: &str| lchown(d.join(p), Some(1), Some(1)).is_ok();
+        if own_ns && user("homefs/u") && user("homefs/u/data") && user("homefs/u/dir") {
+            let fstab = format!(
+                "{0}/homefs {0}/home none bind 0 0\n\
+                 none {0}/home/u/data tmpfs defaults 0 0\n\
+                 none {0}/home/u/dir tmpfs defaults 0 0\n\
+                 none {0}/ours tmpfs defaults 0 0\n\
+                 none {0}/etc tmpfs noauto 0 0\n",
+                d.display()
+            );
+            fs::write(d.join("fstab"), fstab).unwrap();
+            let one = d.join("one");
+            assert!(!mount_fstab(&d.join("fstab"), &one));
+            assert!(!one.exists());
+            let mounted = |p: &str| mountunit::is_mounted(&d.join(p).display().to_string());
+            assert!(mounted("home") && mounted("home/u/dir") && mounted("disk"));
+            assert!(!mounted("etc"));
+            for p in ["home/u/dir", "home", "disk"] {
+                assert!(quiet("umount", &[&d.join(p).display().to_string()]));
+            }
+        } else {
+            eprintln!("can't mount, skipping");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn run_labels_kept() {

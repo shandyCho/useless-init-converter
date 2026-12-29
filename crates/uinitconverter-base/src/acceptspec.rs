@@ -97,11 +97,20 @@ pub fn listener(sock: &Unit) -> Option<Listener> {
     }
 }
 
+/// The [Socket] settings that limit who may reach a socket.
+const REACH: [&str; 5] = [
+    "IPAddressDeny",
+    "IPAddressAllow",
+    "RestrictNetworkInterfaces",
+    "IPIngressFilterPath",
+    "IPEgressFilterPath",
+];
+
 /// Why a .socket unit, with Accept=yes or no, must not be opened, or None: it
 /// limits who may reach its IP addresses and ports, and nothing here enforces
 /// that. On unix sockets, FIFOs and the like the settings have no effect.
 pub fn refused(sock: &Unit) -> Option<String> {
-    let key = ["IPAddressDeny", "IPAddressAllow"]
+    let key = REACH
         .into_iter()
         .find(|k| !sock.get_all("Socket", k).is_empty())?;
     ["ListenStream", "ListenDatagram", "ListenSequentialPacket"]
@@ -280,7 +289,7 @@ mod tests {
             "ListenStream=/run/w\nListenStream=80",
         ] {
             assert_eq!(why(listen), None, "{listen}");
-            for key in ["IPAddressDeny", "IPAddressAllow"] {
+            for key in REACH {
                 let w = why(&format!("{listen}\n{key}=192.0.2.0/24\n")).expect(listen);
                 assert!(w.contains(&format!("{key}= ")), "{w}");
                 assert_eq!(why(&format!("{listen}\n{key}=any\n{key}=\n")), None);

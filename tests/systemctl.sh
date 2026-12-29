@@ -22,8 +22,9 @@ else
 fi
 [ -S "$SB/private" ] || { echo "sandbox not running (tests/sandbox.sh)" >&2; exit 1; }
 
-BIND=${TMPDIR:-/tmp}/uinitconverter-ns-$(id -u)
-mkdir -p "$BIND"
+# Only to keep $RU in sight while /run is replaced, and only in the private
+# mount namespace: a directory every Fedora has.
+BIND=/mnt
 
 exec unshare -rm --propagation private sh -c '
     ru=$1 bind=$2 sb=$3 sysctl=$4 libs=$5

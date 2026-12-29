@@ -2,10 +2,12 @@
 //! is read from the kernel (mountinfo, /proc/swaps), not from s6-rc.
 
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::Command;
 
 use rustix::fs::Mode;
+use rustix::mount::{unmount, UnmountFlags};
 
 use crate::loader::Unit;
 use crate::owndir;
@@ -17,12 +19,34 @@ pub fn where_of(unit: &Unit) -> String {
     if let Some(w) = unit.get("Mount", "Where") {
         return w;
     }
-    let stem = unit.id.trim_end_matches(".mount");
+    path_of(&unit.id)
+}
+
+/// The mount point that a .mount unit's name stands for.
+pub fn path_of(id: &str) -> String {
+    let stem = id.trim_end_matches(".mount");
     if stem == "-" {
         "/".into()
     } else {
         format!("/{}", util::unit_name_unescape(stem))
     }
+}
+
+/// The .mount units that RequiresMountsFor= requires if they exist: one for
+/// each path and each directory above it, without "/".
+pub fn required_for(unit: &Unit) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in unit.get_words("Unit", "RequiresMountsFor") {
+        for p in Path::new(&path).ancestors() {
+            if p.is_absolute() && p.parent().is_some() {
+                let id = util::unit_name_path_escape(&p.to_string_lossy()) + ".mount";
+                if id != unit.id && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Mount points currently mounted (octal escapes in mountinfo decoded).
@@ -59,7 +83,11 @@ pub fn mounts_read_only() -> Vec<(std::path::PathBuf, bool)> {
 }
 
 fn decode_octal(s: &str) -> String {
-    let b = s.as_bytes();
+    String::from_utf8_lossy(&decode_octal_bytes(s.as_bytes())).into_owned()
+}
+
+/// A field of mountinfo or fstab.
+pub fn decode_octal_bytes(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
@@ -77,7 +105,7 @@ fn decode_octal(s: &str) -> String {
         out.push(b[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 pub fn is_mounted(where_: &str) -> bool {
@@ -156,11 +184,35 @@ pub fn mount_down(unit: &Unit) -> i32 {
     if !is_mounted(&where_) {
         return 0;
     }
+    let lazy = unit.get_bool("Mount", "LazyUnmount", false);
+    let force = unit.get_bool("Mount", "ForceUnmount", false);
+    // umount(8) looks the path up again and follows symlinks. Where another
+    // user could change the path meanwhile, the kernel is asked to unmount
+    // this name in this directory (without a umount.TYPE program, then).
+    let unmounted = owndir::others_parent(Path::new(&where_)).and_then(|others| {
+        let Some((dir, name)) = others else {
+            return Ok(false);
+        };
+        let mut flags = UnmountFlags::NOFOLLOW;
+        flags.set(UnmountFlags::DETACH, lazy);
+        flags.set(UnmountFlags::FORCE, force);
+        let dir = format!("/proc/self/fd/{}", dir.as_raw_fd());
+        unmount(Path::new(&dir).join(name), flags)?;
+        Ok(true)
+    });
+    match unmounted {
+        Ok(true) => return 0,
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("uinitconverter: {}: {where_} not unmounted: {e}", unit.id);
+            return 1;
+        }
+    }
     let mut cmd = Command::new(tools::path("umount"));
-    if unit.get_bool("Mount", "LazyUnmount", false) {
+    if lazy {
         cmd.arg("-l");
     }
-    if unit.get_bool("Mount", "ForceUnmount", false) {
+    if force {
         cmd.arg("-f");
     }
     cmd.arg(&where_);
@@ -216,6 +268,74 @@ mod tests {
         assert_eq!(points(info), ["/run", "/home/a b", "/home/share\u{a0}x\r"]);
     }
 
+    fn unit(id: &str, text: &str) -> Unit {
+        let mut file = UnitFile::default();
+        file.parse_str(text);
+        Unit {
+            id: id.into(),
+            names: Vec::new(),
+            fragment: None,
+            dropins: Vec::new(),
+            load_state: LoadState::Loaded,
+            load_error: None,
+            file,
+        }
+    }
+
+    #[test]
+    fn the_mount_units_a_path_requires() {
+        let of =
+            |id, paths| required_for(&unit(id, &format!("[Unit]\nRequiresMountsFor={paths}\n")));
+        assert_eq!(
+            of("a.service", "/var/lib/a-b /var/log/ / var"),
+            [
+                "var-lib-a\\x2db.mount",
+                "var-lib.mount",
+                "var.mount",
+                "var-log.mount"
+            ]
+        );
+        assert_eq!(of("var-lib.mount", "/var/lib"), ["var.mount"]);
+        assert!(of("a.service", "").is_empty());
+        assert_eq!(path_of("var-lib-a\\x2db.mount"), "/var/lib/a-b");
+    }
+
+    /// Where others can write in the directory, no program looks the path up
+    /// again (`false` in umount(8)'s place). Needs root and a mount namespace
+    /// of its own: unshare -Urm cargo test unmounts_without_a_lookup
+    #[test]
+    fn unmounts_without_a_lookup_where_others_could_change_it() {
+        let _l = tools::TEST_LOCK.lock().unwrap();
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let d = tmp.join(format!("uinitconverter-mount-down-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("others/m")).unwrap();
+        fs::set_permissions(d.join("others"), fs::Permissions::from_mode(0o777)).unwrap();
+        let m = d.join("others/m").display().to_string();
+        let own_ns =
+            fs::read_link("/proc/self/ns/user").ok() != fs::read_link("/proc/1/ns/user").ok();
+        let mounted = own_ns
+            && Command::new("mount")
+                .args(["-t", "tmpfs", "none", &m])
+                .status()
+                .is_ok_and(|s| s.success());
+        if mounted {
+            tools::configure("umount=false").unwrap();
+            let u = unit("x.mount", &format!("[Mount]\nWhere={m}\n"));
+            // In use: an error, unless lazily.
+            let busy = fs::File::open(&m).unwrap();
+            assert_eq!(mount_down(&u), 1);
+            assert!(is_mounted(&m));
+            drop(busy);
+            assert_eq!(mount_down(&u), 0);
+            assert!(!is_mounted(&m));
+            tools::configure("").unwrap();
+        } else {
+            eprintln!("can't mount, skipping");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// With cp in mount(8)'s place: it puts What= (a file) into Where=.
     #[test]
     fn mounts_only_at_the_real_path() {
@@ -230,20 +350,11 @@ mod tests {
         fs::set_permissions(d.join("dir/sub"), fs::Permissions::from_mode(0o700)).unwrap();
         symlink("dir", d.join("link")).unwrap();
         let up = |where_: &str| {
-            let mut file = UnitFile::default();
-            file.parse_str(&format!(
+            let text = format!(
                 "[Mount]\nWhat={0}/what\nWhere={0}/{where_}\nDirectoryMode=0711\n",
                 d.display()
-            ));
-            mount_up(&Unit {
-                id: "x.mount".into(),
-                names: Vec::new(),
-                fragment: None,
-                dropins: Vec::new(),
-                load_state: LoadState::Loaded,
-                load_error: None,
-                file,
-            })
+            );
+            mount_up(&unit("x.mount", &text))
         };
         let mode = |p: &str| fs::metadata(d.join(p)).unwrap().mode() & 0o7777;
 

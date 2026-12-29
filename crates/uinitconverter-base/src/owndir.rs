@@ -12,8 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
-    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType,
-    Mode, OFlags, ResolveFlags, StatxFlags, CWD,
+    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statat, statx, AtFlags,
+    FileType, Mode, OFlags, ResolveFlags, StatxFlags, CWD,
 };
 use rustix::io::Errno;
 
@@ -52,6 +52,11 @@ fn users_fuse(dir: impl AsFd) -> bool {
         .is_ok_and(|st| mounted_by_root(&String::from_utf8_lossy(&mounts), st.stx_mnt_id))
 }
 
+/// ours(), as far as that can be believed.
+fn only_ours(dir: &OwnedFd) -> bool {
+    ours(dir) && !users_fuse(dir)
+}
+
 /// Whether `mountinfo` has the mount `id`, without a user_id= (the user who
 /// mounted a FUSE filesystem) other than root's. virtiofs shows none.
 fn mounted_by_root(mountinfo: &str, id: u64) -> bool {
@@ -69,7 +74,7 @@ fn mounted_by_root(mountinfo: &str, id: u64) -> bool {
 
 /// Make `rel` below `base` (0755) and open it. A symlink is followed where
 /// only root could have put it (/var/lib/NAME moved to another disk by the
-/// admin); one in a directory of someone else's is an error.
+/// admin); one of someone else's, or in a directory of theirs, is an error.
 /// Also whether `rel` itself is new.
 pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
     let mut path = base.to_path_buf();
@@ -91,9 +96,9 @@ pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
         let next = match enter(&dir, name) {
             Err(Errno::LOOP | Errno::NOTDIR) => {
                 return Err(format!(
-                    "{}: not a directory, or a symlink in a directory that isn't root's",
-                    path.display()
-                ))
+                "{}: not a directory, or a symlink that isn't root's, or in a directory that isn't",
+                path.display()
+            ))
             }
             r => r,
         };
@@ -103,13 +108,44 @@ pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
 }
 
 /// The directory `name` in `dir`; through a symlink only where only root or
-/// this process's user could have put it.
+/// this process's user could have put it. The symlink's own owner counts too:
+/// `dir` may have been a user's before.
 fn enter(dir: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
     match openat(dir, name, DIR | OFlags::NOFOLLOW, Mode::empty()) {
         // O_DIRECTORY with O_NOFOLLOW: ENOTDIR for a symlink.
-        Err(Errno::LOOP | Errno::NOTDIR) if ours(dir) => openat(dir, name, DIR, Mode::empty()),
+        Err(Errno::LOOP | Errno::NOTDIR)
+            if only_ours(dir)
+                && statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
+                    .is_ok_and(|st| our_uid(st.st_uid)) =>
+        {
+            openat(dir, name, DIR, Mode::empty())
+        }
         r => r,
     }
+}
+
+/// The directory that `path` is in, and its name there, if someone other than
+/// root and this process's user can lead `path` elsewhere; None if nobody can.
+/// No component before the last may be a symlink.
+pub fn others_parent(path: &Path) -> io::Result<Option<(OwnedFd, &OsStr)>> {
+    let mut names = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::Normal(n) => names.push(n),
+            Component::RootDir => {}
+            _ => return Err(Errno::INVAL.into()),
+        }
+    }
+    let Some(last) = names.pop() else {
+        return Ok(None); // "/"
+    };
+    let mut dir = open("/", WALK, Mode::empty())?;
+    let mut only = only_ours(&dir);
+    for name in names {
+        dir = openat(&dir, name, WALK | OFlags::DIRECTORY, Mode::empty())?;
+        only &= only_ours(&dir);
+    }
+    Ok((!only).then_some((dir, last)))
 }
 
 /// Remove `rel` below `base` with what is in it, on the way make() takes.
@@ -263,7 +299,7 @@ pub fn open_file(path: &Path, flags: i32) -> io::Result<OwnedFd> {
             }
             (dir, rest) = (next, after);
         };
-        if !ours(&dir) || !our_uid(owner) || users_fuse(&dir) {
+        if !only_ours(&dir) || !our_uid(owner) {
             return Err(io::Error::other(format!(
                 "{} is a symlink that isn't root's, or in a directory that isn't",
                 String::from_utf8_lossy(&name)
@@ -316,7 +352,7 @@ fn open_own_from(mut dir: OwnedFd, path: &Path) -> io::Result<File> {
         let st = fstat(&next)?;
         let kind = FileType::from_raw_mode(st.st_mode);
         let link = kind == FileType::Symlink;
-        if !our_uid(st.st_uid) || !link && (!ours(&next) || users_fuse(&next)) {
+        if !our_uid(st.st_uid) || !link && !only_ours(&next) {
             let name = name.display();
             return Err(io::Error::other(format!("{name} isn't only root's")));
         }
@@ -371,6 +407,24 @@ mod tests {
         assert!(!d.join("target/x").exists());
 
         assert!(make(&base, Path::new("../target")).is_err());
+
+        // Who can lead a path elsewhere: nobody (as far as the directories
+        // above the test's allow it), whoever can write in base/svc.
+        assert!(others_parent(Path::new("/")).unwrap().is_none());
+        // (In a user namespace "/" can be nobody's.)
+        if our_uid(fs::metadata("/").unwrap().uid()) {
+            assert!(others_parent(Path::new("/usr/bin")).unwrap().is_none());
+        }
+        let real = fs::canonicalize(base.join("svc")).unwrap();
+        fs::create_dir_all(real.join("in/deep")).unwrap();
+        for (p, at, name) in [("x", ".", "x"), ("in/deep", "in", "deep")] {
+            let path = real.join(p);
+            let (dir, n) = others_parent(&path).unwrap().unwrap();
+            assert_eq!(ino(&dir), fs::metadata(real.join(at)).unwrap().ino());
+            assert_eq!(n, name);
+        }
+        assert!(others_parent(&real.join("data/x")).is_err()); // a symlink
+        assert!(others_parent(Path::new("/usr/../etc")).is_err());
 
         // remove() takes the same way, and only what it was asked to.
         fs::create_dir_all(d.join("target/in/deep")).unwrap();
@@ -745,6 +799,23 @@ mod tests {
         }
         make_canonical(&d.join("a/b"), None).unwrap();
         assert_eq!(mode(&d.join("a/b")), plain);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Needs root, as the next one: a directory that was a user's is root's now.
+    #[test]
+    fn makes_nothing_through_what_a_user_left_in_a_directory() {
+        let d = tree("make-left");
+        symlink("dir", d.join("planted")).unwrap();
+        symlink("dir", d.join("ours")).unwrap();
+        if lchown(d.join("planted"), Some(1), Some(1)).is_ok() {
+            assert!(make(&d, Path::new("planted")).is_err());
+            assert!(make(&d, Path::new("planted/new")).is_err());
+            assert!(!d.join("dir/new").exists());
+            assert!(make(&d, Path::new("ours/new")).is_ok());
+        } else {
+            eprintln!("not root, skipping");
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -107,8 +107,17 @@ exit 111
 EOF
 chmod +x "$W/bin/s6-rc-set-install-fails"
 
+# mount(8) for .mount units, which can't mount anything here: fails until
+# $R/mount-ok exists (check.sh, "a mount that failed").
+cat > "$W/bin/mount-fails" <<EOF
+#!/bin/sh
+echo "\$*" >> "$R/mount.out"
+[ -e "$R/mount-ok" ]
+EOF
+chmod +x "$W/bin/mount-fails"
+
 cat > "$W/uinitconverter.conf" <<EOF
-TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-set-install=$W/bin/s6-rc-set-install-fails"
+TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-set-install=$W/bin/s6-rc-set-install-fails mount=$W/bin/mount-fails"
 UNIT_PATH=$U
 RUNTIME_UNIT_DIR=$R/units
 PRESET_PATH=$W/presets
@@ -719,6 +728,13 @@ After=bad.service
 [Service]
 ExecStart=/bin/sleep 1000
 EOF
+# RequiresMountsFor= a path below a mount point: started at boot, and later.
+mnt=$(printf '%s' "${R#/}/mnt.d" | sed 's/-/\\x2d/g; s,/,-,g').mount
+printf '[Mount]\nWhat=none\nWhere=%s\nType=tmpfs\n[Install]\nWantedBy=multi-user.target\n' "$R/mnt.d" > "$U/$mnt"
+for u in on-mount late-mount; do
+    printf '[Unit]\nRequiresMountsFor=%s\n[Service]\nExecStart=/bin/sleep 1000\n' "$R/mnt.d/sub/dir" > "$U/$u.service"
+done
+printf '[Install]\nWantedBy=multi-user.target\n' >> "$U/on-mount.service"
 cat > "$U/t.target" <<EOF
 [Unit]
 Wants=bad.service
@@ -1412,7 +1428,7 @@ WantedBy=multi-user.target
 EOF
 
 C="--config $W/uinitconverter.conf"
-"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service mk-main.service fw.service fw-gate.service fw-note.service fw-set.service fw-tab.service net.service >/dev/null
+"$GEN" $C enable hello.service sock.socket tick.timer cal.timer persist.timer winner.service loser.service vl-varlink.socket lazy.socket lazydep.socket dev.socket dev-lo.socket echo.socket rawfd.socket badacc.socket tcpacc.socket ${TCP6:+"$TCP6"} watch.path chg.path lvl.path bad.service after-bad.service stopper.service stopcond.service snap.service mk-slow.service mk-after.service mk-main.service fw.service fw-gate.service fw-note.service fw-set.service fw-tab.service net.service on-mount.service "$mnt" >/dev/null
 
 # Stand-in for journald's stdout stream socket: records each connection.
 mkdir -p "$R/journal"

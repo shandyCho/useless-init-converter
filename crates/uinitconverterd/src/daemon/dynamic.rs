@@ -174,6 +174,11 @@ impl Daemon {
         for d in self.dir_deps(unit, "requires") {
             out.push((d, true));
         }
+        for d in crate::mountunit::required_for(unit) {
+            if self.kind_of(&d).is_some() {
+                out.push((d, true));
+            }
+        }
         let mut wants = unit.get_words("Unit", "Wants");
         wants.extend(self.dir_deps(unit, "wants"));
         for d in wants {

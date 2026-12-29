@@ -365,6 +365,7 @@ impl Daemon {
         }
         let mut deps = unit.get_words("Unit", "Requires");
         deps.extend(unit.get_words("Unit", "BindsTo"));
+        deps.extend(crate::mountunit::required_for(unit));
         for d in deps {
             let (did, du) = self.load_unit(&d);
             // Also one that this job is starting: units that need each other.
