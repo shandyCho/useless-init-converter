@@ -5,6 +5,57 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## 0.6.0 (2026-12-29)
+
+Changes since 0.5.3: less runs as root, one fd store with a protocol of its
+own, two things removed, and safer reloads. Details in `work_history.md`, parts
+305-311.
+
+### Removed
+- **Direct updates from 0.3.0 and older.** Update to 0.4.0 first, reboot, then
+  to this version (README, "Update"). A direct update can lock users out until
+  the next reboot.
+- **`initconvert-notify`** (package `uinitconverter-notify`, and
+  `initconvert notify`). `systemd-notify` does the same. The update removes the
+  package.
+- **`initconvertd`'s own fd store.** `initconvert-fdstore` is the only one now.
+
+### Changed
+- **`initconvert init` needs an fd store server.** Without one that works it
+  says what to install and ends before it changes anything. Install
+  `uinitconverter-fdstore`, or write a server of your own: the protocol is in
+  `docs/fdstore-protocol-us.md`.
+- **What needs no root runs as a user of its own,** without capabilities: the
+  loggers (`uinitconverter-log`; the new key `LOG_USER=`), the journal relay
+  (`uinitconverter-relay`) and the fd store (`uinitconverter-fdstore`). The
+  packages create the users. The table of what still runs as root is in
+  `docs/etc-us.md`.
+- `initconvert init` warns when `uinitconverter-linkwatch` isn't installed.
+- **Socket passing, death counts and the start of earlyoom** are left to
+  execline, s6 and the runner. udevd falls back after three deaths within two
+  minutes.
+- `docs/etc-us.md` has a benchmark of memory, boot and shutdown against systemd.
+
+### Fixed
+- **A reload (`systemctl daemon-reload`, every package update) could, rarely,
+  end every service, the session included.** s6 2.15.1.1's `s6-ftrigrd` can
+  crash when a supervisor starts again during the update. A reload now takes the
+  supervisors of the services that are down away first, so none does. Seen once,
+  in a VM; the code in 0.5.3 and earlier has it too.
+- **After an update of sssd, its units failed** on a machine that doesn't use
+  it: the package's restart started what was off. A try-restart now leaves a
+  unit alone that doesn't run, also when others wait for it.
+- **A service or timer that started in the moment a reload switched databases
+  failed** with "not in the live database".
+- **`systemctl restart` removed the socket file of a `RemoveOnStop=` socket:**
+  after `systemctl restart cups`, `/run/cups/cups.sock` was gone.
+- **`$VAR` in `ExecStart=` respects quotes and backslashes in its value,** as
+  with systemd. A quoted value with a blank became two arguments.
+- **`SYSLOG=syslog-ng` with SELinux enforcing:** nothing was logged any more
+  after a restart of the syslog service.
+- **Without the journal relay, the fd store or linkwatch installed,** its s6
+  service was started over and over.
+
 ## 0.5.3 (2026-12-28)
 
 Changes since 0.5.2: the fixes of a second security review, and starts, stops

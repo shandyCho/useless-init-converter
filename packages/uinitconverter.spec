@@ -55,7 +55,7 @@ Recommends:     uinitconverter-fdstore
 # (initconvert init --journal=no).
 Recommends:     uinitconverter-linkwatch
 Suggests:       uinitconverter-journal-relay
-# Removed after 0.5.3: systemd-notify does the same.
+# Removed in 0.6.0: systemd-notify does the same.
 Obsoletes:      uinitconverter-notify < 0.3
 
 %description
@@ -179,6 +179,9 @@ fi
 %dir %attr(0750,root,wheel) %{_localstatedir}/log/uinitconverter
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers
+- 0.6.0, see CHANGELOG-us.md
+
 * Mon Dec 28 2026 uinitconverter developers
 - 0.5.3, see CHANGELOG-us.md
 

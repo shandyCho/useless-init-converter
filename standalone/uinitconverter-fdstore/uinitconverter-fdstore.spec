@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-fdstore
-Version:        0.2.2
+Version:        0.3.0
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Holds file descriptors for services across restarts
 # Choose a license before distributing.
@@ -43,6 +43,10 @@ install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconvert
 %{_prefix}/lib/sysusers.d/uinitconverter-fdstore.conf
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers - 0.3.0-1
+- Runs as the user uinitconverter-fdstore once its socket is bound (--user)
+- PUT needs <max>; the protocol is docs/fdstore-protocol.md
+
 * Mon Dec 28 2026 uinitconverter developers - 0.2.2-1
 - Answers each request by itself, so that one that waits holds up nobody
 - Doesn't poll files, whose file system could keep it waiting

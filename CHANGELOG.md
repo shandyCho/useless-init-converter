@@ -5,6 +5,50 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
+## 0.6.0 (2026-12-29)
+
+0.5.3 이후의 변경: root로 실행하는 것을 줄였고, fd store를 하나로 합쳐 규약을 정했고, 두 가지를
+삭제했고, 재적재가 더 안전해졌습니다. 자세한 내용은 `work_history.md` 305~311부에 있습니다.
+
+### 삭제
+- **0.3.0 이하에서의 직접 업데이트.** 먼저 0.4.0으로 업데이트하고 재부팅한 뒤 이 버전으로
+  업데이트하세요(README의 "업데이트"). 직접 업데이트하면 다음 재부팅까지 로그인하지 못할 수 있습니다.
+- **`initconvert-notify`**(`uinitconverter-notify` 패키지와 `initconvert notify`).
+  `systemd-notify`가 같은 일을 합니다. 업데이트할 때 이 패키지는 제거됩니다.
+- **`initconvertd`에 들어 있던 fd store.** 이제 `initconvert-fdstore` 하나만 있습니다.
+
+### 변경
+- **`initconvert init`에 fd store 서버가 필요합니다.** 작동하는 서버가 없으면 무엇을 설치할지
+  알려 주고, 아무것도 바꾸지 않은 채 끝납니다. `uinitconverter-fdstore`를 설치하거나 직접 만든
+  서버를 쓰세요. 규약은 `docs/fdstore-protocol.md`에 있습니다.
+- **root가 필요 없는 것은 권한(capability) 없이 전용 사용자로 실행합니다:** 로거
+  (`uinitconverter-log`, 새 키 `LOG_USER=`), journal relay(`uinitconverter-relay`), fd store
+  (`uinitconverter-fdstore`). 사용자는 패키지가 만듭니다. 아직 root로 실행하는 것의 표는
+  `docs/etc.md`에 있습니다.
+- `uinitconverter-linkwatch`가 설치되어 있지 않으면 `initconvert init`이 경고합니다.
+- **소켓 전달, 종료 횟수 세기, earlyoom의 시작**을 execline과 s6, runner에 맡겼습니다. udevd는
+  2분 안에 세 번 종료하면 대체 방식으로 넘어갑니다.
+- `docs/etc.md`에 메모리, 부팅, 종료 시간을 systemd와 비교한 벤치마크가 있습니다.
+
+### 수정
+- **재적재(`systemctl daemon-reload`, 모든 패키지 업데이트)가 드물게 세션을 포함한 모든 서비스를
+  끝낼 수 있었습니다.** s6 2.15.1.1의 `s6-ftrigrd`는 업데이트 중에 supervisor가 다시 시작되면
+  충돌할 수 있습니다. 이제 재적재는 꺼져 있는 서비스의 supervisor를 먼저 치워 다시 시작될 것을
+  없앱니다. VM에서 한 번 보았고, 0.5.3 이하의 코드에도 있는 문제입니다.
+- **sssd를 업데이트하면 sssd를 쓰지 않는 머신에서 그 유닛들이 실패했습니다.** 패키지의 재시작이
+  꺼져 있던 것을 시작했습니다. 이제 try-restart는 실행 중이 아닌 유닛을 건드리지 않습니다. 다른
+  유닛이 그것을 기다리고 있어도 같습니다.
+- **재적재가 데이터베이스를 바꾸는 순간에 시작한 서비스나 타이머**가 "not in the live
+  database"로 실패했습니다.
+- **`systemctl restart`가 `RemoveOnStop=` 소켓의 파일을 지웠습니다.** `systemctl restart cups`
+  뒤에 `/run/cups/cups.sock`이 없었습니다.
+- **`ExecStart=`의 `$VAR`는 systemd처럼 값 안의 따옴표와 백슬래시를 따릅니다.** 전에는 공백이
+  있는 따옴표 값이 인자 두 개가 됐습니다.
+- **SELinux enforcing에서 `SYSLOG=syslog-ng`:** syslog 서비스를 재시작한 뒤에는 로그가 남지
+  않았습니다.
+- **journal relay, fd store, linkwatch가 설치되어 있지 않으면** 그 s6 서비스가 끝없이 다시
+  시작했습니다.
+
 ## 0.5.3 (2026-12-28)
 
 0.5.2 이후의 변경: 두 번째 보안 점검의 수정, systemd에 더 가까운 시작·정지·재시작.

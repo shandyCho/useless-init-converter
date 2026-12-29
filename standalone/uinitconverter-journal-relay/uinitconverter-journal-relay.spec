@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-journal-relay
-Version:        0.2.2
+Version:        0.3.0
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        journald's client sockets, forwarded to syslog
 # Choose a license before distributing.
@@ -44,6 +44,9 @@ install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconvert
 %{_prefix}/lib/sysusers.d/uinitconverter-journal-relay.conf
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers - 0.3.0-1
+- Runs as the user uinitconverter-relay once its sockets are bound (--user)
+
 * Mon Dec 28 2026 uinitconverter developers - 0.2.2-1
 - Refuses file descriptors on its native socket (Linux 6.16 and newer)
 - Limits the streams and messages of each user but root, and logs how many
