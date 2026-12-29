@@ -29,6 +29,11 @@
 (filecon "/run/uinitconverter(/.*)?" any (system_u object_r init_var_run_t ((s0) (s0))))
 (typetransition init_t var_run_t dir "uinitconverter" init_var_run_t)
 ;
+; systemd-tmpfiles makes /run/systemd/inaccessible (dist/tmpfiles/api.conf),
+; as systemd's PID 1 does with chr and blk, two device nodes no driver has.
+(allow systemd_tmpfiles_t init_var_run_t (chr_file (create getattr setattr relabelfrom relabelto)))
+(allow systemd_tmpfiles_t init_var_run_t (blk_file (create getattr setattr relabelfrom relabelto)))
+;
 ; s6-linux-init's catch-all logger (s6-log, init_t) keeps its log in
 ; /run/uncaught-logs and rotates it by renaming "current". init_t may not
 ; rename var_run_t files; label it like /run/systemd. Without this the

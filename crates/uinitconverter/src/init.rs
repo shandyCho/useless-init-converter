@@ -30,11 +30,12 @@ use options::*;
 use report::*;
 use s6::S6LI_BASE;
 
-use crate::paths::{BOOT_DEFAULT_FILE, BOOT_ONLY_S6_FILE, BOOT_ONLY_S6_OFF_FILE, BOOT_OPTIONS};
+use crate::paths::{
+    BOOT_DEFAULT_FILE, BOOT_ONLY_S6_FILE, BOOT_ONLY_S6_OFF_FILE, BOOT_OPTIONS, SHARE,
+};
 use uinitconverter_base::config::LIBEXEC;
 
 const TITLE: &str = "Fedora (s6 + uinitconverter)";
-const SHARE: &str = "/usr/share/uinitconverter";
 /// The kernel-install plugin, from the uinitconverter package.
 const KI_PLUGIN: &str = "/usr/lib/kernel/install.d/90-uinitconverter.install";
 const BLS_DIR: &str = "/boot/loader/entries";

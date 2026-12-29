@@ -977,7 +977,8 @@ standalone/                separate projects, each with its own README and spec
   uinitconverter-linkwatch/      unblocks s6-rc-update waits that missed a start event
 dist/                      config, D-Bus policy, s6 services (one-line execline runs),
                            s6-linux-init skeleton (one-line execline scripts),
-                           SELinux module (selinux/), the s6 initramfs's tree (initramfs/)
+                           SELinux module (selinux/), the s6 initramfs's tree (initramfs/),
+                           what the boot steps give systemd-tmpfiles (tmpfiles/)
 packages/                  RPM specs for the core tools (one per tool), their build script, github-release.sh
 dist/rpm/                  specs and build script for the skarnet packages in dist/skarnet.versions
 tests/                     unprivileged sandbox, scenario checks, systemctl wrapper,

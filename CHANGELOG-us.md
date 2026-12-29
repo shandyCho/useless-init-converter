@@ -7,7 +7,11 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## Unreleased
 
-Details in `work_history.md`, part 324.
+Details in `work_history.md`, parts 324-327.
+
+### Fixed
+- **A SELinux denial at every boot:** `/run/systemd/inaccessible/blk`, which systemd falls
+  back to when it hides a block device from a user service, couldn't be made.
 
 ### Security
 All of these need a setup that Fedora doesn't have by default.

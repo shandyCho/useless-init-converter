@@ -2,6 +2,9 @@
 //! The tools' directory, the configuration and RUN_DIR/STATE_DIR's
 //! defaults are in uinitconverter-base's config.
 
+/// What the package installs for this command and the boot steps.
+pub const SHARE: &str = "/usr/share/uinitconverter";
+
 /// Extra kernel options for the s6 boot entry: `initconvert init` writes
 /// it, the kernel-install plugin (kinstall) reads it.
 pub const BOOT_OPTIONS: &str = "/etc/uinitconverter/boot-options";

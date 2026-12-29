@@ -7,7 +7,11 @@
 
 ## 미배포
 
-자세한 내용은 `work_history.md` 324부에 있습니다.
+자세한 내용은 `work_history.md` 324~327부에 있습니다.
+
+### 수정
+- **부팅할 때마다 나던 SELinux 거부:** `/run/systemd/inaccessible/blk`를 만들지 못했습니다. systemd가 사용자
+  서비스에서 블록 장치를 숨길 때 대신 쓰는 파일입니다.
 
 ### 보안
 모두 Fedora의 기본 설정에는 없는 구성에서만 해당합니다.

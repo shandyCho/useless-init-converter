@@ -167,38 +167,13 @@ pub(super) fn sysctl() {
     }
 }
 
-const NO_RESOLVED_CONF: &str =
-    "# Written at boot by uinitconverter's \"resolv\" s6 service (RESOLVED=no).
-# rc-manager=symlink: Fedora's resolvconf is resolvectl, i.e. resolved.
-[main]
-dns=default
-rc-manager=symlink
-";
-
 /// RESOLVED=no (initconvert init --resolved=no): systemd-resolved does not
-/// run on this boot. NetworkManager handles DNS itself, and the stub file
-/// /etc/resolv.conf links to points at NetworkManager's copy. All of it is
-/// in /run, so the systemd boot keeps using resolved.
+/// run on this boot, NetworkManager handles DNS itself.
 pub(super) fn resolv() {
-    let nm = "/run/NetworkManager";
-    let _ = fs::create_dir_all(format!("{nm}/conf.d"));
-    let conf = format!("{nm}/conf.d/99-uinitconverter-no-resolved.conf");
-    if fs::write(&conf, NO_RESOLVED_CONF).is_err() {
-        warn(&format!("can't write {conf}"));
-    }
-    if let Some(t) = output("readlink", &["-m", "/etc/resolv.conf"]) {
-        let t = t.trim();
-        if t.starts_with("/run/systemd/resolve/") {
-            if let Some(parent) = Path::new(t).parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::remove_file(t);
-            if symlink(format!("{nm}/resolv.conf"), t).is_err() {
-                warn(&format!("can't link {t}"));
-            }
-        }
-    }
-    restorecon(&["-R", nm, "/run/systemd/resolve"]);
+    tmpfiles(
+        &["--create", &format!("{SHARE}/tmpfiles/resolv.conf")],
+        "systemd-tmpfiles resolv.conf",
+    );
 }
 
 #[cfg(test)]

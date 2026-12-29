@@ -868,7 +868,8 @@ standalone/                별도 프로젝트. 각각 README와 spec이 있습�
   uinitconverter-linkwatch/      시작 이벤트를 놓친 s6-rc-update의 대기를 해제
 dist/                      설정, D-Bus 정책, s6 서비스(execline 한 줄 run),
                            s6-linux-init 골격(execline 한 줄 스크립트),
-                           SELinux 모듈(selinux/), s6 initramfs의 트리(initramfs/)
+                           SELinux 모듈(selinux/), s6 initramfs의 트리(initramfs/),
+                           부팅 단계가 systemd-tmpfiles에 주는 목록(tmpfiles/)
 packages/                  본체 도구의 RPM spec(도구마다 하나), 빌드 스크립트, github-release.sh
 dist/rpm/                  dist/skarnet.versions에 있는 skarnet 패키지의 spec과 빌드 스크립트
 tests/                     비특권 샌드박스, 시나리오 검사, systemctl 래퍼,

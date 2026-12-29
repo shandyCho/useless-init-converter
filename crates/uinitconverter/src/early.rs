@@ -13,9 +13,10 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
+
+use crate::paths::SHARE;
 
 mod devices;
 mod mounts;

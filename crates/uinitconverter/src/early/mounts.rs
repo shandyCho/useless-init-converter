@@ -23,18 +23,6 @@ fn mnt(fstype: &str, target: &str, opts: &str, silent: bool) {
     }
 }
 
-fn mknod(path: &str, mode: libc::mode_t) -> bool {
-    let c = std::ffi::CString::new(path).unwrap();
-    // SAFETY: a valid C string; mknod doesn't keep the pointer.
-    unsafe { libc::mknod(c.as_ptr(), mode, 0) == 0 }
-}
-
-fn mkdir_mode(path: &str, mode: u32) {
-    let _ = fs::DirBuilder::new().mode(mode).create(path);
-    // The umask may have taken bits off.
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
-}
-
 pub(super) fn mount_api() {
     // Usually already mounted by the initramfs; harmless otherwise.
     mnt("proc", "/proc", "nosuid,nodev,noexec", false);
@@ -68,48 +56,6 @@ pub(super) fn mount_api() {
     // Filesystems mounted later (mount-fs) are shared as their parent is.
     if run("mount", &["--make-rshared", "/"]) != Some(0) {
         warn("mount --make-rshared / failed");
-    }
-    // systemd (PID 1) creates userdb for the services that serve user records
-    // there (gdm's org.gnome.DisplayManager); it needs its own label, not
-    // /run/systemd's.
-    let _ = fs::create_dir_all("/run/systemd/userdb");
-    // Also PID 1's: systemd-executor bind-mounts a unit's new root on
-    // mount-rootfs and can't create it itself in a user manager's user
-    // namespace, so every PrivateTmp/ProtectSystem/... user unit fails with
-    // 226/NAMESPACE without it (oo7-daemon). inaccessible/chr and blk are
-    // its fallback for nodes it can't mknod there.
-    if !Path::new("/run/systemd/mount-rootfs").is_dir() {
-        mkdir_mode("/run/systemd/mount-rootfs", 0o555);
-    }
-    let ina = "/run/systemd/inaccessible";
-    if !Path::new(ina).is_dir() {
-        mkdir_mode(ina, 0o755);
-        let reg = format!("{ina}/reg");
-        if fs::write(&reg, "").is_ok() {
-            let _ = fs::set_permissions(&reg, fs::Permissions::from_mode(0));
-        }
-        mkdir_mode(&format!("{ina}/dir"), 0);
-        mknod(&format!("{ina}/fifo"), libc::S_IFIFO);
-        mknod(&format!("{ina}/chr"), libc::S_IFCHR);
-        mknod(&format!("{ina}/blk"), libc::S_IFBLK);
-    }
-    // Also PID 1's (systemd's mount-setup): devtmpfs has no /dev/fd and
-    // stdio links. A systemd initramfs leaves them in the /dev it hands
-    // over; the s6 one (--boot-only-s6) doesn't, and without /dev/fd every
-    // bash process substitution fails ("/dev/fd/63: No such file").
-    for (l, t) in [
-        ("fd", "/proc/self/fd"),
-        ("stdin", "/proc/self/fd/0"),
-        ("stdout", "/proc/self/fd/1"),
-        ("stderr", "/proc/self/fd/2"),
-    ] {
-        let p = format!("/dev/{l}");
-        if fs::symlink_metadata(&p).is_err() && symlink(t, &p).is_err() {
-            warn(&format!("can't create {p}"));
-        }
-    }
-    if Path::new("/proc/kcore").exists() && fs::symlink_metadata("/dev/core").is_err() {
-        let _ = symlink("/proc/kcore", "/dev/core");
     }
     // kmod-static-nodes and systemd-tmpfiles-setup-dev-early, which EXCLUDE
     // drops: the nodes of modules that load when their node is first opened
@@ -156,6 +102,10 @@ pub(super) fn mount_api() {
             }
         }
     }
+    tmpfiles(
+        &["--create", &format!("{SHARE}/tmpfiles/api.conf")],
+        "systemd-tmpfiles api.conf",
+    );
     machine_id();
 }
 

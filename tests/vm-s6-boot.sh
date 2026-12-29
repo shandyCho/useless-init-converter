@@ -216,6 +216,10 @@ s6-rc -a list | grep -qx backlight && ok "backlight is up" || bad "backlight isn
 # Core dumps: systemd-coredump's listener, the coredump s6 service (rule 3:
 # abrt 2.17 reads systemd-coredump's journal entries, it doesn't replace it).
 [ "$(cat /proc/sys/kernel/core_pattern)" = "@@/run/systemd/coredumpd/kernel" ] && ok "core_pattern is systemd-coredump's socket" || bad "core_pattern: $(cat /proc/sys/kernel/core_pattern)"
+# What systemd's PID 1 makes (dist/tmpfiles/api.conf).
+x=$(cd /run/systemd && stat -c '%A %n' userdb mount-rootfs inaccessible inaccessible/* 2>&1 | tr '\n' ' '; readlink /dev/fd /dev/stdin /dev/stdout /dev/stderr /dev/core | tr '\n' ' ')
+[ "$x" = "drwxr-xr-x userdb dr-xr-xr-x mount-rootfs drwxr-xr-x inaccessible b--------- inaccessible/blk c--------- inaccessible/chr d--------- inaccessible/dir p--------- inaccessible/fifo ---------- inaccessible/reg /proc/self/fd /proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2 /proc/kcore " ] \
+    && ok "systemd's fixed files in /run and /dev" || bad "systemd's fixed files: $x"
 # Units wanted by devices: initconvert-devices (its own s6 service) asks the
 # daemon to start them.
 s6-rc -a list | grep -qx uinitconverter-devices && ok "uinitconverter-devices is up" || bad "uinitconverter-devices isn't up"
@@ -357,6 +361,12 @@ k=$(avc | grep -cE "$known")
 n=$(avc | grep -vcE "$known")
 [ "$n" = 0 ] && ok "no AVC denials" || bad "$n AVC denials"
 avc | grep -vE "$known" | sed -E 's/.*avc: +//' | sort | uniq -c | sort -rn | head -15 | cut -c1-200 | sed 's/^/   /'
+# A crash's core dump, by the coredump service. After the denials: over its
+# socket systemd-coredump asks for the process's limits, which the policy denies
+# for most domains (the stock boot uses a pipe).
+(ulimit -c unlimited; sh -c 'kill -SEGV $$') 2>/dev/null || :
+until_ok 'ls /var/lib/systemd/coredump/core.sh.* >/dev/null 2>&1' 15 && ok "a crash's core dump is stored" || bad "no core dump of a crash"
+rm -f /var/lib/systemd/coredump/core.sh.*
 echo "-- the runner's lines for user@:"
 logs | grep -E "(^|uinitconverter\[|: )user@[0-9]+\.service[]:]" | cut -c1-160 | tail -10 | sed 's/^/   /'
 echo "passed: $pass  failed: $fail"

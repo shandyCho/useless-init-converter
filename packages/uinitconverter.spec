@@ -111,6 +111,7 @@ install -Dm0644 dist/rsyslog.conf %{buildroot}%{_datadir}/uinitconverter/rsyslog
 install -Dm0644 dist/syslog-ng.conf %{buildroot}%{_datadir}/uinitconverter/syslog-ng.conf
 install -Dm0644 dist/sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconverter.conf
 install -Dm0644 dist/s6.conf %{buildroot}%{_datadir}/uinitconverter/s6.conf
+cp -a dist/tmpfiles %{buildroot}%{_datadir}/uinitconverter/tmpfiles
 cp -a dist/initramfs/root %{buildroot}%{_datadir}/uinitconverter/initramfs
 # PID 1 before s6-linux-init: initconvert by argv0 (rule 6).
 install -d %{buildroot}%{_sbindir}
