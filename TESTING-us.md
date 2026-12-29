@@ -111,7 +111,7 @@ lines are normal and not failures:
 - `uinitconverter[bad.service]: ExecStart=/bin/sh failed: exit status 1`, printed by `tests/sandbox.sh`.
   `bad.service` fails on purpose, to test how its dependents are handled.
 
-**`Broken pipe` on a database reload:** on a loaded machine `daemon.log` may show
+**`Broken pipe` on a database reload:** on a loaded machine `daemon.log` may, rarely, show
 `s6-rc-update: fatal: unable to manage new service directories in …: Broken pipe`
 followed by `uinitconverter: relinked …` lines. It is an s6-ftrigrd bug in s6 2.15.1.1;
 uinitconverter repairs what it leaves and retries, so the checks should still pass. If a
@@ -690,8 +690,8 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 ```
 
 Expected: `running` and no failed units; no denials; from the catch-all log
-only the lines of the known issues below (`s6-supervise ...: fatal: unable to
-chdir` after a reload is one of them); initconvertd's memory about the same from one day
+only the lines of the known issues below, and none that says `s6-supervise ...:
+fatal: unable to chdir` after a reload; initconvertd's memory about the same from one day
 to the next, and the total in step with the number of processes (one runner
 per running service; write both down).
 
@@ -709,10 +709,14 @@ per running service; write both down).
 
 Known issues: a reload that would restart running services is held back
 until the next boot, and until then units that only the new database has
-can't start; s6 2.15.1.1's `s6-ftrigrd` sometimes crashes during a reload,
-and gen relinks the services, makes the new services' logger pipes and
-retries. The crash costs a log line and a
-core file, and stops no service. 0.5.0's release notes say a few running
+can't start. s6 2.15.1.1's `s6-ftrigrd` can crash during a reload when
+s6-svscan starts a supervisor again meanwhile; up to 0.5.3 it sometimes did.
+Usually gen relinks the services, makes the new services' logger pipes and
+retries, and the crash costs a log line and a core file. If it comes with the
+last service directory, s6-rc-update ends every service, the session included
+(seen once, in the VM; work_history part 311). A reload now takes the
+supervisors of the services that are down away first, so there is none to
+start again. 0.5.0's release notes say a few running
 services can be stopped or restarted by it; that was wrong (CHANGELOG:
 0.5.1). On-demand D-Bus services such as hostnamed and localed exit
 when idle, and that is what was seen. How often the crash happens on a real

@@ -2030,6 +2030,33 @@ if [ "$journal" = no ]; then
     call StopUnit ss pipe-new.service replace
 fi
 
+section "a reload leaves s6-svscan nothing to start again"
+# A supervisor that s6-svscan starts again while s6-rc-update links the
+# service directories ends its s6-ftrigrd, and at worst every service
+# (work_history part 311): those of the services that are down go before.
+unsupervised() {
+    for d in "$R"/live/servicedirs/*; do s6-svok "$d" || echo "${d##*/}"; done
+}
+printf '[Service]\nExecStart=/bin/sleep 1000\n' > "$W/units/detach-new.service"
+expect_eq "every service directory has a supervisor" "$(unsupervised)" ""
+up=$(s6-svstat -o pid "$R/live/servicedirs/hello.service")
+echo unset > "$W/watch-install"
+call Reload && ok "the reload works" || bad "Reload: $(cat "$W/last-error")"
+expect_eq "no supervisor of a service that is down in the update" "$(cat "$W/watch-install")" ""
+rm "$W/watch-install"
+expect_eq "every one has its supervisor again" "$(unsupervised)" ""
+expect_eq "a running service goes on" "$(s6-svstat -o pid "$R/live/servicedirs/hello.service")" "$up"
+# An update that fails for good leaves them startable.
+printf '[Service]\nExecStart=/bin/sleep 1001\n' > "$W/units/detach-new.service"
+: > "$W/fail-install"
+call Reload >/dev/null && bad "the update didn't fail" || ok "the update fails"
+rm "$W/fail-install"
+expect_eq "every one has its supervisor after the failure" "$(unsupervised)" ""
+call StartUnit ss detach-new.service replace
+expect_state detach-new.service active/running
+call StopUnit ss detach-new.service replace
+call Reload && ok "the next reload works" || bad "Reload: $(cat "$W/last-error")"
+
 section "a path unit's service ends after a quiet time"
 # lvl.path looks every 60 s by now: the daemon's signal tells it.
 expect_state lvl.service active/running

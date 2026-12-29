@@ -107,7 +107,7 @@ root만 바꿀 수 있어야 하며, 예를 들어 `/tmp` 아래의 디렉터리
 - `tests/sandbox.sh`가 출력하는 `uinitconverter[bad.service]: ExecStart=/bin/sh failed: exit status 1`.
   `bad.service`는 의존성 처리를 검사하려고 일부러 실패하게 만든 유닛입니다.
 
-**데이터베이스를 다시 불러올 때의 `Broken pipe`:** 부하가 높은 머신에서는
+**데이터베이스를 다시 불러올 때의 `Broken pipe`:** 부하가 높은 머신에서는 드물게
 `daemon.log`에 `s6-rc-update: fatal: unable to manage new service directories in …:
 Broken pipe`와 그 뒤에 `uinitconverter: relinked …` 줄이 보일 수 있습니다. s6 2.15.1.1의
 s6-ftrigrd 버그이고, uinitconverter가 복구한 뒤 다시 시도하므로 검사는 통과해야 합니다. 그런데도
@@ -623,7 +623,7 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 ```
 
 기대 결과: `running`이고 실패한 유닛 없음; 거부(denial) 없음; catch-all 로그에는 아래 알려진 문제의
-줄만 있음(리로드 뒤의 `s6-supervise ...: fatal: unable to chdir`가 그중 하나); initconvertd의 메모리가
+줄만 있고, 리로드 뒤에 `s6-supervise ...: fatal: unable to chdir` 줄이 없음; initconvertd의 메모리가
 날마다 비슷하고, 전체는 프로세스 수에 비례함(실행 중인 서비스마다 runner 하나; 둘 다 적어 두세요).
 
 | 사건 | 할 일 | 기대 결과 |
@@ -639,9 +639,11 @@ ps -eo rss=,comm= | awk '/initconvert/ {n++; s+=$1} $2 == "initconvertd" {d=$1} 
 | 커널 업데이트 | [s6 부팅을 기본값으로 설정하기](#s6-부팅을-기본값으로-설정하기)와 같이 | 새 커널이 s6로 부팅됨 |
 
 알려진 문제: 실행 중인 서비스를 재시작하게 될 리로드는 다음 부팅까지 보류되고, 그때까지 새
-데이터베이스에만 있는 유닛은 시작할 수 없습니다; s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에 가끔
-크래시하고, gen이 서비스를 다시 연결하고 새 서비스의 로거 파이프를 만든 뒤 재시도합니다. 크래시의 비용은 로그 한 줄과 코어 파일이고,
-멈추는 서비스는 없습니다. 0.5.0 릴리스 노트는 그 때문에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
+데이터베이스에만 있는 유닛은 시작할 수 없습니다. s6 2.15.1.1의 `s6-ftrigrd`는 리로드 중에 s6-svscan이 supervisor를 다시
+시작하면 크래시할 수 있고, 0.5.3까지는 가끔 그랬습니다. 보통은 gen이 서비스를 다시 연결하고 새 서비스의
+로거 파이프를 만든 뒤 재시도하며, 크래시의 비용은 로그 한 줄과 코어 파일입니다. 마지막 서비스 디렉터리에서
+크래시하면 s6-rc-update가 세션을 포함한 모든 서비스를 끝냅니다(VM에서 한 번 관찰; work_history part 311).
+이제 리로드는 꺼져 있는 서비스의 supervisor를 먼저 치우므로 다시 시작될 것이 없습니다. 0.5.0 릴리스 노트는 그 때문에 실행 중인 서비스 몇 개가 멈추거나 재시작될 수
 있다고 하지만, 틀렸습니다(CHANGELOG: 0.5.1). hostnamed와 localed 같은 주문형 D-Bus 서비스는
 유휴 상태에서 스스로 종료하고, 관찰된 것은 그것입니다. 크래시가 실제 머신에서 얼마나 자주 일어나는지가
 이 일주일 동안 알아낼 것입니다.

@@ -20,6 +20,26 @@ pub fn lock_holder(path: &Path) -> Option<i32> {
     (r == 0 && fl.l_type != libc::F_UNLCK as libc::c_short).then_some(fl.l_pid)
 }
 
+/// A read lock on `path`, as skalibs' fd_lock() takes it, held until the
+/// file is dropped: with it on s6-rc's live `lock`, no change starts, and
+/// `s6-rc list` still answers. Waits for a change that runs, as `s6-rc -b`
+/// does. fcntl()'s locks go when this process closes any descriptor of the
+/// file: don't ask lock_held() about it meanwhile.
+pub fn lock_shared(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    let f = fs::File::open(path)?;
+    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+    fl.l_type = libc::F_RDLCK as libc::c_short;
+    fl.l_whence = libc::SEEK_SET as libc::c_short;
+    while unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLKW, &fl) } == -1 {
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+    Ok(f)
+}
+
 /// The oneshots that s6-rc is starting: `initconvert-runner up` below its
 /// oneshot runner (s6-ipcserverd, s6-sudod, the runner), with their
 /// arguments. Without mounts and swap: ending mount(8) half way gains

@@ -105,6 +105,105 @@ pub(super) fn relink_supervised(live: &Path) {
     }
 }
 
+/// Take the services that are down off s6-svscan before s6-rc-update runs,
+/// as s6-svunlink does it: their links, then one `an`, and wait until their
+/// supervisors are gone.
+///
+/// s6-rc-update ends these supervisors itself, but it doesn't wait: it links
+/// the new directories at once, while s6-svscan still has the names and
+/// starts a supervisor again for each one that exits. One that finds its new
+/// link reports its start while s6-rc-update still subscribes for the later
+/// ones, and s6 2.15.1.1's s6-ftrigrd dies of that (work_history part 262).
+/// If that comes with the last subscription, s6-rc-update sees it only after
+/// its scan command and then ends every supervisor, the running services'
+/// and initconvertd's too (part 311). With nothing to start again, no
+/// supervisor starts before that scan command.
+///
+/// A service that s6-rc has up, or that has a process, stays as it is. The
+/// links that s6-rc-update doesn't make (it failed before) come back with
+/// relink_all().
+pub(super) fn detach_down(cfg: &Config) -> Result<(), String> {
+    use uinitconverter_base::util::{lock_held, lock_shared, s6_control, CtlWrite};
+    let live = &cfg.live_dir;
+    // No s6-rc change may start a service whose supervisor goes.
+    let lock = live.join("lock");
+    let _lock = lock_shared(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    let list = run(Command::new(tools::path("s6-rc"))
+        .arg("-b")
+        .arg("-l")
+        .arg(live)
+        .arg("-a")
+        .arg("-c")
+        .arg("list"))?;
+    // The `an` ends the supervisors without a link: none of a running
+    // service may lack its own.
+    relink_supervised(live);
+    let prefix = fs::read_to_string(live.join("prefix")).unwrap_or_default();
+    let down = down_supervised(live, &up_services(&list));
+    if down.is_empty() {
+        return Ok(());
+    }
+    for name in &down {
+        let link = live.join("scandir").join(format!("{prefix}{name}"));
+        fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
+    }
+    let control = live.join("scandir/.s6-svscan/control");
+    match s6_control(&control, b"an") {
+        CtlWrite::Written => {}
+        w => return Err(format!("{}: {w:?}", control.display())),
+    }
+    let held = || {
+        down.iter()
+            .filter(|n| lock_held(&live.join("servicedirs").join(n).join("supervise/lock")))
+            .count()
+    };
+    for _ in 0..500 {
+        if held() == 0 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Err(format!("{} supervisors still run after 5 s", held()))
+}
+
+/// The live service directories with a supervisor and nothing for it to
+/// do: not in `up` (what s6-rc has up), no process, and none wanted.
+fn down_supervised(live: &Path, up: &BTreeSet<String>) -> Vec<String> {
+    use uinitconverter_base::util::{svstatus, SvRead};
+    let Ok(dir) = fs::read_dir(live.join("servicedirs")) else {
+        return Vec::new();
+    };
+    dir.flatten()
+        .filter(|e| matches!(svstatus(&e.path()), SvRead::Status(s) if s.pid == 0 && !s.wanted_up))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && !up.contains(n))
+        .collect()
+}
+
+/// After an update that failed for good: every live service directory has
+/// its link again (wait_supervised() then has s6-svscan start the
+/// supervisors). Without a supervisor no start of the service would end.
+/// `down` first, as s6-rc makes it: the supervisor must not start the
+/// service itself.
+pub(super) fn relink_all(live: &Path) {
+    let prefix = fs::read_to_string(live.join("prefix")).unwrap_or_default();
+    let Ok(dir) = fs::read_dir(live.join("servicedirs")) else {
+        return;
+    };
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let link = live.join("scandir").join(format!("{prefix}{name}"));
+        if name.starts_with('.') || fs::symlink_metadata(&link).is_ok() {
+            continue;
+        }
+        let made = fs::write(e.path().join("down"), "")
+            .and_then(|()| std::os::unix::fs::symlink(live.join("servicedirs").join(&name), &link));
+        if let Err(err) = made {
+            eprintln!("uinitconverter: relinking {}: {err}", link.display());
+        }
+    }
+}
+
 /// What s6rc-fdholder's pipes lack or have too many of: the loggers in
 /// AUTOFILLED (s6rc-fdholder's data/autofilled, a name per line) without
 /// their pair of pipes, and the ids in LIST (s6-fdholder-list's output) of

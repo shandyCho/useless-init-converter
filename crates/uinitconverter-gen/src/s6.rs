@@ -163,8 +163,14 @@ fn commit_and_install(
         .ok()
         .zip(cfg.boot_db().parent().map(Path::to_path_buf))
         .map(|(name, dir)| (name.clone(), dir.join(name)));
+    let detach = || {
+        if let Err(e) = detach_down(cfg) {
+            eprintln!("uinitconverter: taking the services that are down off s6-svscan: {e}");
+        }
+    };
     let mut attempt = 0;
     let mut first: Option<String> = None;
+    detach();
     let mut res = install(&[]);
     loop {
         let e = match res {
@@ -185,6 +191,8 @@ fn commit_and_install(
             if e.contains("manage new service directories") {
                 finish_linking(&cfg.live_dir);
             }
+            relink_all(&cfg.live_dir);
+            wait_supervised(&cfg.live_dir);
             return Err(match first {
                 Some(f) if f != e => format!("{}\n(last attempt: {})", f.trim(), e.trim()),
                 _ => e,
@@ -208,6 +216,7 @@ fn commit_and_install(
                 .status();
         }
         std::thread::sleep(std::time::Duration::from_millis(500 * attempt));
+        detach();
         let live_db = fs::canonicalize(cfg.live_dir.join("compiled")).ok();
         res = match &copy {
             Some((name, path)) if live_db.is_some() && live_db == fs::canonicalize(path).ok() => {

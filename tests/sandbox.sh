@@ -82,6 +82,17 @@ chmod +x "$W/bin/s6-svc-logged"
 # linking").
 cat > "$W/bin/s6-rc-set-install-fails" <<EOF
 #!/bin/sh
+# With $W/watch-install, the supervisors of services that are down go there
+# (check.sh, "nothing to start again"); with $W/fail-install it fails.
+if [ -e "$W/watch-install" ]; then
+    for d in $R/live/servicedirs/*; do
+        s6-svok "\$d" && [ "\$(s6-svstat -o up,wantedup "\$d")" = "false false" ] && echo "\${d##*/}"
+    done > "$W/watch-install"
+fi
+if [ -e "$W/fail-install" ]; then
+    echo "s6-rc-update: fatal: check.sh wants no update" >&2
+    exit 111
+fi
 [ -e "$W/fail-linking" ] || exec s6-rc-set-install "\$@"
 log=\$(cat "$W/fail-linking")
 rm "$W/fail-linking"

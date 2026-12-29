@@ -674,6 +674,9 @@ transaction() {
     timeout 30 systemctl start "$new"; r=$?
     [ $r = 0 ] && until_ok 'grep -q "new and running" "/var/log/uinitconverter/'"$new"'/current"' 10 \
         && ok "$label: a service new in it starts and logs" || bad "$label: $new: start exit $r, $(systemctl is-active "$new")"
+    # What makes s6-ftrigrd crash in a reload (work_history part 311).
+    x=$(grep -c 'unable to chdir\|supervisors still run\|off s6-svscan' <<<"$since")
+    [ "$x" = 0 ] && ok "$label: s6-svscan started no supervisor again in a reload" || { bad "$label: $x lines of supervisors started again"; grep 'unable to chdir\|supervisors still run\|off s6-svscan' <<<"$since" | head -5 | cut -c1-200 | sed 's/^/   /'; }
     # Known issue 2, upstream: gen retries. Shown, not counted.
     echo "   reloads: $(grep -c 'initconvertd: reloaded' <<<"$since"), s6-ftrigrd died $(grep -c 's6-ftrigrd.*abnormally' <<<"$since") times; gen made logger pipes $(grep -c 'made the logger pipes' <<<"$since") times"
     x=$(comm -13 <(echo "$f0") <(failed_units) | tr '\n' ' ')

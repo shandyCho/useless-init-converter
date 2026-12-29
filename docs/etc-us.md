@@ -138,9 +138,11 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
   been seen since, but gnome-shell hung twice while its session ended and was aborted after
   5 s (2026-11-01 and 2026-11-20; with systemd, none of 61), cause unknown. The second is the
   only one of the 30 sessions that ended on the development machine from 2026-11-20 to
-  2026-12-28. In the benchmark's 33 s6 shutdowns in the VM neither left a core dump. `s6-ftrigrd` can crash during a reload that adds services, which is
-  upstream behaviour: the reload retries and recovers (the new services' logger
-  pipes included), and a core file is left. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
+  2026-12-28. In the benchmark's 33 s6 shutdowns in the VM neither left a core dump. `s6-ftrigrd` can crash during a reload when s6-svscan
+  starts a supervisor again meanwhile, which is upstream behaviour. A reload takes the
+  supervisors of the services that are down away first, so that there is none to start again.
+  If it crashes all the same, the reload retries and recovers in most cases (the new services'
+  logger pipes included), and a core file is left; at worst every service stops. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
   are readable by root and the `wheel` group.
 - **More to maintain:** about 50,000 lines of Rust (tests included), much of it running as
   root, plus the skarnet packages you have to build yourself.
