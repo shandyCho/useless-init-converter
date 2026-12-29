@@ -15207,3 +15207,26 @@ The owner asked why this weakness, seen while F18 was fixed, had been left, and 
 
 1. Those of part 319. This fix is a reason for 0.6.1 soon: with the push, its description is public.
 2. The other weaknesses in `REMAINING.ko.md`: the owner decides which.
+
+## 2026-12-29, part 322: 0.6.1 built and tested
+
+The owner had part 319's stopped release go on. `packages/github-release.sh` on 0100106, exit 0. ~/uinitconverter-release/assets: 9 RPMs (core 0.6.1-1.20261229195450.g0100106.fc45, fdstore 0.3.1, journal-relay 0.3.1, linkwatch 0.3.3) and SHA256SUMS, all sums right; also kept in ~/uinitconverter-vm/rpmbuild/core-0.6.1 for the next `upgrade`.
+
+**Tests**, none failed unless said:
+- `cargo test`: core 270, standalone 13, 14 and 10. Sandbox as in part 321 (the same code): 670, `SANDBOX_JOURNAL=no` 684, `SANDBOX_BUS=broker` 671.
+- VM, these RPMs, SELinux enforcing, two VMs at a time: `default` 121, with `BUS=broker SYSLOG=syslog-ng` 121, `update` 162, `upgrade` from 0.6.0 with its standalone tools 76, `rollback` 136, `old-config` 55; vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7.
+- `stuck`: 150 and **1 failed**, then twice 151/0. The failure is part 298's again: `stopping user-runtime-dir@1000.service took 3.9 s`, in the reboot during the boot's own change, no build running. That shutdown took 8 s in all and nothing was killed. dynamic.rs, which stops the user managers, is the same as in 0.6.0.
+- To catch it: the VMs of the two repeats kept, and 40 reboots 0 to 7 s after tester's login began. None had such a line. So the cause is still not known. If it comes again, keep the VM: /var/log/messages and /var/log/uinitconverter/user@1000.service/current hold that shutdown.
+- **Seen by hand:** six denials at every s6 boot in /var/log/messages, before auditd runs (restorecon and agetty on nodes of /dev that have no label yet, `early` making a block node). The `no AVC denials` check reads the audit log and doesn't see them. 0.6.0's boots have them too (bench/s6/serial.log). Not looked into; nothing failed from them.
+- Not run: tests/confine-vm.sh; these RPMs on the real machine.
+
+### Current state
+
+0.6.0 is published. The owner pushed up to 0100106 (19:54, before this build), so parts 320 and 321 are public; 0.6.1 is built and waits to be published. Not pushed: this part. The programs have no licence since part 319, while initconvertd and initconvert-runner contain code from systemd (LGPL-2.1-or-later): the owner was told.
+
+### Next steps
+
+1. Owner: decide on that code's LGPL notice; then the release with the tag v0.6.1 on 0100106 (docs/PACKAGEBUILD pair, 2.4), soon, since part 321's weakness is public already.
+2. On the real machine: the release RPMs, a reboot, a suspend (`systemd-suspend.service` not failed).
+3. After the next Fedora package update there: no `unable to chdir` lines in the catch-all log and no failed units.
+4. The weaknesses in `REMAINING.ko.md`: the owner decides which.
