@@ -14993,3 +14993,27 @@ Part 311 is on the real machine (RPMs g28359c3, installed and rebooted the same 
 1. On the real machine, after the next package update: no `unable to chdir` lines in the catch-all log, and no failed units.
 2. The release, when the owner wants it.
 3. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs; s6-fdholderd per unit.
+
+## 2026-12-29, part 312: 0.6.0 built and tested
+
+The owner chose the version 0.6.0. Commit d463690 ("Release 0.6.0"): the version, the changelog and release notes pairs (parts 305 to 311), the specs. `uinitconverter-fdstore` and `uinitconverter-journal-relay` are 0.3.0 (users of their own; PUT needs <max>), `uinitconverter-linkwatch` stays at 0.3.2 (only a test changed). Parts 307 to 311 are pushed.
+
+`packages/github-release.sh` on d463690, exit 0. ~/uinitconverter-release/assets: 9 RPMs (core 0.6.0-1.20261229110947.gd463690.fc45) and SHA256SUMS, all sums right.
+
+**Tests**, none failed unless said:
+- On the release tree: `cargo test --workspace` 265, the standalone projects 13, 14 and 10; sandbox with `SANDBOX_S6NET_BIN` 663, `SANDBOX_JOURNAL=no` 677, `SANDBOX_BUS=broker` 664. `tests/confine-vm.sh` 155 on 28359c3, the same program code but for the versions.
+- VM, these RPMs, SELinux enforcing: `default` 118, with `BUS=broker SYSLOG=syslog-ng` 118, `stuck` 151, `rollback` 136, `old-config` 55, `update` twice 162 each, `upgrade` from 0.5.3 with its standalone tools 75 and from 0.4.0 74; vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7. No s6-ftrigrd crash in the reloads of `update`.
+- A first `update` had 9 failures: the laptop slept for 54 minutes without network, so dnf resolved no host, and one start was cut off by its time limit. Run again (the two above).
+- a5dee83, after the release commit: `upgrade` updates the old release's standalone tools with the core, as a user does, if they are in OLD_RPMS.
+- Not run: these RPMs on the real machine, which has the same program code (g28359c3).
+
+### Current state
+
+0.5.3 is published; 0.6.0 is built and waits for the owner to push and publish it.
+
+### Next steps
+
+1. Owner: push main, then the release with the tag v0.6.0 on d463690 (docs/PACKAGEBUILD pair, 2.4).
+2. On the real machine: the release RPMs, and after the next package update no `unable to chdir` lines in the catch-all log and no failed units.
+3. When the owner says so (users need time to update): the details of parts 294, 295 and 298 in the changelog pair, and in those parts. 0.5.3's changelog promises them.
+4. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs; s6-fdholderd per unit.
