@@ -14964,3 +14964,32 @@ Parts 307 to 310 are local, not pushed and not on the real machine, which runs 0
 1. On the real machine: the new RPMs (the standalone ones too), `sudo initconvert init --yes`, a reboot, then TESTING's row "Users of the helpers" and `systemctl restart cups` with /run/cups/cups.sock still there.
 2. The release, when the owner wants it.
 3. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs (426 lines; systemd's, not s6's); s6-fdholderd per unit.
+
+## 2026-12-29, part 311: sssd failed after a package update; a reload could take every service down
+
+Commits 5ce7166, 859d5d6, 28359c3. Parts 307 to 310 are pushed, and the real machine runs them (RPMs g962404b): versions, the helpers' users and cups.sock over a restart are right, no AVC denials. There, `dnf upgrade` (sssd 2.13.2 to 2.13.3) left six sssd-* units failed.
+
+**sssd, two bugs (both in 0.5.3 too)**
+- **A waiting try-restart counted as "activating".** The package marks sssd.service and its sockets, all off on a machine without a configuration. The jobs waiting for the sockets' services made them look like units being started, so the restart of sssd.service (skipped by its condition, up for s6-rc) started them through BindsTo=. A try-restart of a unit that doesn't run is now done at once, as in systemd, and the relations look at what runs (`runs()`), not at waiting jobs.
+- **"not in the live database"** when a runner started in the ~60 ms in which s6-rc-update switches live directories. The runner and the timers look again for up to 3 s while the live directory exists (`Units::get_settled`).
+
+**The whole system went down in a reload** (VM, `update`, the first `dnf upgrade`; once). All supervisors ended, initconvertd's too, so nothing repaired it.
+- **Cause, from the sources:** s6-rc-update ends the supervisors of the services that are down and links the new directories at once; s6-svscan starts a supervisor again for each that exits. One that starts between two subscriptions crashes s6-ftrigrd (part 262). Mostly s6-rc-update notices at the next subscription and only removes links, which gen repairs. A crash at the last subscription is noticed after the scan command, and then s6-rc-update writes `xd` to every supervisor. This corrects part 265 ("so the crash is in a subscription" does not exclude this path) and the TESTING pair ("stops no service").
+- **Evidence:** killing s6-ftrigrd in a VM with the 0.5.3 release took everything down the same way, at the first try. The failed run left no record of a crash, so that it was this one is an inference from the same symptoms. It is older than this part's changes.
+- **Fix (gen, `detach_down`):** before s6-rc-update, under a read lock on the live state, gen removes the links of the services that are down, sends one `an` (what s6-svunlink does) and waits until their supervisors are gone. s6-svscan then has nothing to start again. An update that fails for good links them back (`relink_all`). skarnet's sources are untouched.
+- **Not covered:** an s6-ftrigrd that dies for another reason at that moment still takes everything down. Bringing the services back after that was not built.
+- **Measured** (sandbox, every core busy, old against new code): supervisors started again 194 to 0, first installs that failed 2 to 0, in 105 and 106 reloads. The crash is rare enough that the second pair alone proves little; the first is the condition for it.
+
+**Seen, not changed:** s6rc-fdholder's limit is fixed when it starts, about 10 loggers above what it has; adding more in one boot makes s6-rc-update restart it. Only the loggers of services that were down restarted.
+
+**Tests.** `cargo test --workspace` 265; sandbox default 663, `SANDBOX_JOURNAL=no` 677; `tests/confine-vm.sh` 155; none failed. The old code fails exactly the new checks (three for the markers, one for the supervisors). VM, SELinux enforcing, RPMs g28359c3: `update` twice (55, 31, 12, 1, 8, 55 each), `upgrade` from 0.5.3 (10, 10, 54), `rollback` (55, 5, 7, 55, 4, 10), `default` (55, 8, 55); none failed, no s6-ftrigrd crash, no supervisor started again. New in `update`: sssd reinstalled, and no supervisor started again in a reload. On 859d5d6, before the fix: 40 reloads in 20 package transactions, 85 other reloads, no crash.
+
+### Current state
+
+Part 311 is local, not pushed, and not on the real machine, which runs g962404b. Versions and changelogs are left for the release: it must name the two removals, the way from 0.3.0, the fd store server that init asks for, and the cups, sssd and reload fixes.
+
+### Next steps
+
+1. On the real machine: the core RPMs g28359c3 (the standalone ones are unchanged), `sudo initconvert init --yes`, a reboot; then no `unable to chdir` lines in the catch-all log after a package update, and sssd-* not failed.
+2. The release, when the owner wants it.
+3. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs; s6-fdholderd per unit.
