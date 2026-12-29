@@ -441,50 +441,34 @@ impl Daemon {
             self.run_runner(runner_cmd::STOP_EXEC, id, Some(sv.pid))
                 .await;
         }
-        let svdir = self.scandir(id);
-        let _ = tokio::join!(
-            self.svc_down_wait(&svdir, Duration::from_secs(120)),
-            self.signal_rest_at_stop(id, unit, true)
-        );
+        let stop = Command::new(tools::path("s6-svc"))
+            .args(["-wD", "-d", "-T", "120000"])
+            .arg(self.scandir(id))
+            .status();
+        let _ = tokio::join!(stop, self.signal_rest_at_stop(id, unit, true));
         if let Ok(scan) = fs::canonicalize(self.cfg.live_dir.join("scandir")) {
-            // What s6-svunlink does, without its processes: the link goes,
-            // s6-svscan is told to rescan (`an`), and the wait for its
-            // supervisors to exit is the lock poll below. The link must go
-            // before the directory: a dangling entry makes s6-svscan abort
-            // every scan, and then no supervisor is ended.
-            let link = scan.join(id);
-            match fs::remove_file(&link) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    eprintln!(
-                        "initconvertd: {id}: {}: {e}; keeping its service directory",
-                        link.display()
-                    );
-                    self.drop_stored_fds(id).await;
-                    return "done";
-                }
-            }
-            use crate::util::{s6_control, CtlWrite};
-            match s6_control(&scan.join(".s6-svscan/control"), b"an") {
-                CtlWrite::Written | CtlWrite::NoReader => {}
-                CtlWrite::Missing | CtlWrite::Failed => {
-                    let _ = Command::new(tools::path("s6-svscanctl"))
-                        .arg("-an")
-                        .arg(&scan)
-                        .status()
-                        .await;
-                }
+            // With a limit: s6-svscan doesn't end the supervisors while an
+            // entry of the scan directory can't be stat'ed, and this stop,
+            // and every job behind it, hung. It exits 0 then, too.
+            let _ = Command::new(tools::path("s6-svunlink"))
+                .args(["-t", "5000"])
+                .arg(&scan)
+                .arg(id)
+                .status()
+                .await;
+            // It failed before it removed the link. The directory has to
+            // stay then: a dangling entry makes s6-svscan abort every scan.
+            if fs::symlink_metadata(scan.join(id)).is_ok() {
+                eprintln!("initconvertd: {id}: s6-svunlink failed; keeping its service directory");
+                self.drop_stored_fds(id).await;
+                return "done";
             }
         }
         self.drop_stored_fds(id).await;
-        // Wait for s6-supervise (and its logger's) to exit before removing
-        // its directory, as long as it takes, up to 5 s (s6-svunlink's
-        // limit before, part 187: s6-svscan doesn't end the supervisors
-        // while an entry of the scan directory can't be stat'ed; without a
-        // limit this stop, and every job behind it, hung).
+        // s6-supervise (and its logger's) says that it exits just before it
+        // does: a moment more before its directory goes.
         let dir = self.dyn_dir(id);
-        for _ in 0..500 {
+        for _ in 0..20 {
             if !super::s6::lock_held(&dir.join("supervise/lock"))
                 && !super::s6::lock_held(&dir.join("log/supervise/lock"))
             {
