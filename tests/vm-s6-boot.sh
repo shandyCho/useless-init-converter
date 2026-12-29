@@ -31,7 +31,8 @@
 # standalone ones, default DIR/rpmbuild/core/rpms and
 # DIR/rpmbuild/standalone/rpms (the newest build of each package);
 # SKARNET_RPMS: default ~/rpmbuild-skarnet/rpms (devel packages left out).
-# OLD_RPMS (upgrade): the previous release's core RPMs, default
+# OLD_RPMS (upgrade): the previous release's core RPMs, and its standalone
+# ones if they are to be updated with them, default
 # DIR/rpmbuild/core-0.5.1; DIR/rpmbuild/core-0.4.0, the oldest release that can
 # be updated directly, has no uinitconverter-devices yet.
 # UPGRADE_HOOK=FILE (upgrade): a script run as root in the VM between the
@@ -98,7 +99,11 @@ fi
 for p in uinitconverter-fdstore uinitconverter-linkwatch uinitconverter-journal-relay; do
     f=$(newest "$STANDALONE" $p)
     [ -n "$f" ] || { echo "no $p RPM in $STANDALONE (standalone/*/build-rpm.sh)" >&2; exit 1; }
-    cp "$f" "$S/rpms/"
+    # The old release's tool, if it was put beside its core RPMs, is updated
+    # with them.
+    o=
+    if [ "$MODE" = upgrade ]; then o=$(newest "$OLD" $p); fi
+    if [ -n "$o" ]; then cp "$o" "$S/rpms/"; cp "$f" "$S/new/"; else cp "$f" "$S/rpms/"; fi
 done
 for p in skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd s6-dns s6-networking; do
     f=$(newest "$SKARNET" $p)
