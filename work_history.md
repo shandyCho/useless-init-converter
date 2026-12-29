@@ -15029,3 +15029,23 @@ The owner pushed main and published v0.6.0 (13:11:00 KST), the latest release. C
 ### Next steps
 
 Part 312's steps 2 to 4.
+
+## 2026-12-29, part 314: a suspend no longer leaves a failed unit
+
+The owner installed 0.6.0's RPMs at 13:13 (not rebooted since) and ran the two checks: no `unable to chdir` line, but systemd-suspend.service failed, from the suspend of 11:31 to 12:25 (g28359c3). The suspend itself worked (suspend_stats: success 1, fail 0). Commit 7b729e8.
+
+- **Cause** (systemd 262.2's sleep.c and bus-unit-util.c, read): systemd-sleep calls `FreezeUnit` and `ThawUnit` for user.slice and exits 1 after the resume when the thaw fails. initconvertd answered UnknownMethod. Known since session 8 and left for a decision.
+- **Fix:** both answer `NotSupported`, for which systemd-sleep skips the freezing and ends with 0. The suspend goes as before.
+- **Not chosen:** writing `cgroup.freeze` (more surface, and a missed thaw leaves the session frozen; nothing here needs it: no homed, no resume from hibernation); `SYSTEMD_SLEEP_FREEZE_USER_SESSIONS=0` (systemd advises against it, and a drop-in would change the systemd boot too).
+
+**Tests.** Sandbox default 665, initconvertd's unit tests. New in `tests/vm-s6-boot.sh default`: a suspend with the kernel's pm_test (freezes the processes for 5 s). In the VM, SELinux enforcing: 0.6.0's RPMs fail exactly there, as on the real machine; with the fix 55, 8, 55, 3, none failed.
+
+### Current state
+
+0.6.0 is published. This fix is local, not pushed, in the changelogs' Unreleased section. The real machine has 0.6.0 installed; its next reboot runs all of it.
+
+### Next steps
+
+1. On the real machine, after the next package update from Fedora: no `unable to chdir` lines in the catch-all log and no failed units.
+2. This fix goes into the next release.
+3. Part 312's steps 3 and 4.
