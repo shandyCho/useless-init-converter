@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::envfile;
+use crate::keyvalue;
 
 pub const DEFAULT_CONFIG: &str = "/etc/uinitconverter/uinitconverter.conf";
 
@@ -438,7 +438,7 @@ impl Config {
             .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG));
         cfg.config_path = path.clone();
 
-        let vars = match envfile::load(&path) {
+        let vars = match keyvalue::load(&path) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !explicit => {
                 return Ok(cfg.finish())

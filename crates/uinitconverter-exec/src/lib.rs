@@ -2,11 +2,12 @@
 //! sandboxing and namespaces, seccomp, cgroup BPF, cgroups, SELinux labels,
 //! PAM sessions, listening sockets, command lines and conditions.
 
-pub use uinitconverter_base::{config, envfile, loader, mountunit, state, unit, util};
+pub use uinitconverter_base::{config, loader, mountunit, state, unit, util};
 
 pub mod bpf;
 pub mod cgroup;
 pub mod conditions;
+pub mod envfile;
 pub mod execcmd;
 pub mod pam;
 pub mod sandbox;

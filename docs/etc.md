@@ -765,7 +765,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 
 ## 설정
 
-`/etc/uinitconverter/uinitconverter.conf`(`KEY=VALUE` 형식, 모든 키와 기본값은 `dist/uinitconverter.conf` 참고).
+`/etc/uinitconverter/uinitconverter.conf`(os-release(5)처럼 `KEY=VALUE` 형식, 모든 키와 기본값은 `dist/uinitconverter.conf` 참고).
 가장 중요한 키:
 
 - `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: 어떤 유닛을 변환할지 정합니다.
@@ -792,7 +792,7 @@ crates/                    본체 (Cargo 작업공간 하나)
   uinitconverter-base/           본체의 모든 크레이트가 함께 쓰는 부분
     unit.rs                유닛 파일 파서, 단어 분리, 시간 간격
     loader.rs              검색 경로, 별칭, 템플릿, 드롭인, 지정자
-    config.rs, envfile.rs  uinitconverter.conf, EnvironmentFile= 형식
+    config.rs, keyvalue.rs uinitconverter.conf, 이 파일과 os-release의 형식
     util.rs                작은 도우미(glob 일치 등). util/: supervise.rs(s6-supervise의 파일),
                            users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: 다른 패키지에서 실행하는 프로그램
@@ -820,6 +820,7 @@ crates/                    본체 (Cargo 작업공간 하나)
     selinux.rs, pam.rs     레이블과 접근 검사(libselinux), PAMName=(libpam), 둘 다 dlopen으로
     socket.rs              소켓 유닛(sd_listen_fds)
     execcmd.rs, conditions.rs   Exec*= 명령줄, Condition*/Assert*
+    envfile.rs             EnvironmentFile=, locale.conf
   uinitconverter-client/         데몬용 작은 D-Bus 클라이언트
   uinitconverter-version/        --version이 보여 주는 빌드 버전(RPM 버전-릴리스 또는 git 커밋)
   uinitconverter-gen/            계획 → s6-rc 소스, 컴파일, s6-rc-update, 보고서 (도구 initconvert-gen):

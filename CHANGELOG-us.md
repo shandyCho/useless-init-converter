@@ -12,6 +12,12 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   `uinitconverter-runner`, which have parts ported from it. The RPMs now have the licenses of the Rust crates in the programs
   (`THIRD-PARTY-LICENSES`), which were missing.
 
+### Changed
+- **`uinitconverter.conf` is read as os-release(5) says.** `KEY=value` and `KEY="value"`
+  stay the same. New: a comment after a quoted value is allowed, and a missing closing
+  quote loses only its line. No longer read: `export KEY=value`, and a `\` that joins two
+  lines (put the value in quotes instead).
+
 ### Fixed
 - **`systemd-suspend.service` was shown as failed after every suspend,** though
   the suspend worked. `FreezeUnit` and `ThawUnit` now answer "not supported",

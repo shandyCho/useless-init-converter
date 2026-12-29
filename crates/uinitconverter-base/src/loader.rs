@@ -410,7 +410,7 @@ pub fn expand_specifiers(s: &str, unit: &Unit) -> String {
                     'A' => "IMAGE_VERSION",
                     _ => "IMAGE_ID",
                 };
-                let v = crate::envfile::load(Path::new("/etc/os-release"))
+                let v = crate::keyvalue::load(Path::new("/etc/os-release"))
                     .ok()
                     .and_then(|vars| vars.into_iter().find(|(k, _)| k == key).map(|(_, v)| v))
                     .unwrap_or_default();

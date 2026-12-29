@@ -874,7 +874,7 @@ Notes:
 
 ## Configuration
 
-`/etc/uinitconverter/uinitconverter.conf` (`KEY=VALUE`; see `dist/uinitconverter.conf` for all keys
+`/etc/uinitconverter/uinitconverter.conf` (`KEY=VALUE` as in os-release(5); see `dist/uinitconverter.conf` for all keys
 and defaults). The most important keys:
 
 - `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: which units are translated.
@@ -901,7 +901,7 @@ crates/                    the core (one Cargo workspace)
   uinitconverter-base/           shared by all core crates
     unit.rs                unit file parser, word splitting, time spans
     loader.rs              search path, aliases, templates, drop-ins, specifiers
-    config.rs, envfile.rs  uinitconverter.conf, EnvironmentFile= format
+    config.rs, keyvalue.rs uinitconverter.conf, the format of it and of os-release
     util.rs                small helpers (glob matching, ...); util/: supervise.rs (s6-supervise's
                            files), users.rs, names.rs, quote.rs, process.rs, syslog.rs
     tools.rs               TOOLS=: the programs run from other packages
@@ -929,6 +929,7 @@ crates/                    the core (one Cargo workspace)
     selinux.rs, pam.rs     labels and access checks (libselinux), PAMName= (libpam), both via dlopen
     socket.rs              socket units (sd_listen_fds)
     execcmd.rs, conditions.rs   Exec*= command lines, Condition*/Assert*
+    envfile.rs             EnvironmentFile=, locale.conf
   uinitconverter-client/         small D-Bus client for the daemon
   uinitconverter-version/        the build's version for --version (RPM version-release or git commit)
   uinitconverter-gen/            plan → s6-rc source, compile, s6-rc-update, report (tool initconvert-gen):

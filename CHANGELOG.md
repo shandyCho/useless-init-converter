@@ -13,6 +13,11 @@
   이제 RPM에 프로그램에 들어가는 Rust 크레이트의 라이선스도 들어 있습니다(`THIRD-PARTY-LICENSES`). 전에는
   빠져 있었습니다.
 
+### 변경
+- **`uinitconverter.conf`를 os-release(5)의 형식대로 읽습니다.** `KEY=값`과 `KEY="값"`은 그대로입니다.
+  이제 따옴표로 묶은 값 뒤에 주석을 쓸 수 있고, 닫는 따옴표가 없으면 그 줄만 건너뜁니다.
+  `export KEY=값`과 줄 끝의 `\`로 이어 쓰는 것은 더는 읽지 않습니다(이어 쓰려면 값을 따옴표로 묶으세요).
+
 ### 수정
 - **절전할 때마다 `systemd-suspend.service`가 실패로 표시됐습니다.** 절전 자체는 됐습니다. 이제
   `FreezeUnit`과 `ThawUnit`은 "지원하지 않음"으로 답하고, 그러면 systemd-sleep은 사용자 세션을

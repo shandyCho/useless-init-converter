@@ -1,4 +1,5 @@
-//! Parser for systemd EnvironmentFile= / os-release style KEY=VALUE files.
+//! Parser for EnvironmentFile= and the files systemd reads the same way
+//! (locale.conf, our manager.env).
 
 use std::io;
 use std::path::Path;
