@@ -15049,3 +15049,25 @@ The owner installed 0.6.0's RPMs at 13:13 (not rebooted since) and ran the two c
 1. On the real machine, after the next package update from Fedora: no `unable to chdir` lines in the catch-all log and no failed units.
 2. This fix goes into the next release.
 3. Part 312's steps 3 and 4.
+
+## 2026-12-29, part 315: the docs brought in line with 0.6.0
+
+The owner asked for the docs to be updated. Commit b5a1782; no code changed. Read against the code: README, etc, TESTING, PACKAGEBUILD, packages/README and the standalone READMEs; of the fd store protocol only its first half and its links. Links, anchors, named paths, the source layout and the Korean/English pairs were compared by script.
+
+What was wrong:
+
+- README: "four" standalone tools (three), all of them "optional" (init needs the fd store, and the journal relay with the default `JOURNAL=no`); s6-frontend and mdevd were "required" (the package recommends them).
+- packages/README: `systemctl daemon-reload` was said to run a copy of the generator inside initconvertd (it runs the installed `initconvert-gen`); dbus-tools and the syslog daemon were missing from the requirements; the clone came before git's install.
+- TESTING: "about 310" sandbox checks (about 660), 7 skarnet packages (9), the two missing from the removal; the suspend row now says what 0.6.0 and older show.
+- etc: rsyslog or syslog-ng is required, not recommended. New: what a reload does with the services that are down, init's test of the fd store server, `RemoveOnStop=`, `$VAR` splitting, no freezing of units, systemd-sleep in the caller table.
+- PACKAGEBUILD: uinitconverter-devices was missing from the core packages.
+
+**Tests.** `tests/initramfs.sh` 20/0, the number TESTING gives. The benchmark stays 0.5.3's and says so.
+
+### Current state
+
+As in part 314; nothing of parts 313 to 315 is pushed.
+
+### Next steps
+
+Those of part 314. For the owner: every spec of ours still says `License: TBD`, and the repository has no licence file, though releases are published.
