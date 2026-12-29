@@ -15329,3 +15329,28 @@ The owner had part 325's item 2 done, with the change proposed there. Commit 5d2
 ### Next steps
 
 1. Part 324's steps.
+
+## 2026-12-30, part 327: what initconvert could leave to other tools
+
+The owner asked the same of the `initconvert` command as part 325 of the daemon, and had the five proposed items done in order. -321 +153 lines in `crates/uinitconverter`, 36 new in `dist/tmpfiles`.
+
+1. **13df9dc: systemd-tmpfiles** makes what systemd's PID 1 makes itself (`/run/systemd/userdb`, `mount-rootfs`, `inaccessible/*`, `/dev/fd` and the like) and the RESOLVED=no files, from `dist/tmpfiles/{api,resolv}.conf` (installed in /usr/share/uinitconverter/tmpfiles, not in tmpfiles.d: the systemd boot must not read them). The steps `early mount-api` and `early resolv` stay: older databases call them. The module lets systemd_tmpfiles_t make the two device nodes; init_t's denial for `blk` at every boot (part 322) is gone.
+2. **ad5008e: s6-notifyoncheck** waits for systemd-coredump's socket and sets core_pattern, as udevd's service uses it. It reports to /dev/null, so that a machine without core dump support has no failed start.
+3. **e8157cb: mkinitramfs** gives files to `find`, `sort`, `cpio` and `zstd` instead of piping whole archives through memory. The image of the old and of the new code: the same 873 names and modes.
+4. **e10a1f8: `ls -v`** picks the newest kernel's entry (proposed as `sort -V`, the same order, which would need its input piped).
+5. **33a93ab: timeout(1)** bounds the shutdown's steps.
+
+**Not done, with the reason:** PID 1's limits by s6-softlimit (a failure would stop the boot, now it doesn't); backlight and rfkill back to systemd's programs (part 220); the API file systems by `mount -a` (it compares the source too: a second tmpfs could cover /run); the shutdown's handling of a start that holds s6-rc's lock (s6 has nothing for it); fstab line by line (part 324); the initramfs by dracut (about 3 s slower).
+
+**Tests**, 0 failed at the end: `cargo test --workspace` 274 (two tests of removed code gone, one new); sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678; `tests/initramfs.sh` 20; VM (core RPMs 0.6.1-1.20261230072230.g6b34375.dirty, 0.6.1's standalone ones) `default` 125, `upgrade` from 0.6.1 78. Not run: the other VM modes, a laptop's hardware, the real machine.
+
+**New VM checks:** the fixed files, and a crash's core dump. The second was wrong twice: `$$` in a unit's command is a `$` (systemd too), so nothing crashed; then it ran before the check for denials and brought one, `systemd_coredump_t` getrlimit on the crashed process. That one is older than this change (seen in part 280: over its socket systemd-coredump asks for the limit, the stock boot uses a pipe); the dump is stored. The module allows it for init_t only.
+
+### Current state
+
+0.6.1 is published. The owner pushed up to 6b34375 (07:09), so part 324's fixes and their description are public, in no release yet. Local, not pushed: 13df9dc to 33a93ab and this part. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+1. Part 324's steps.
+2. Owner: whether the module should allow that getrlimit for every domain (log lines only).
