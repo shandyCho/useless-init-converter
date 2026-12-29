@@ -207,8 +207,8 @@ impl Daemon {
         if self.s6rc_lock_held() {
             return false;
         }
-        let order = self.atom_order().await;
-        if !order.iter().any(|a| a.ends_with(".stop")) {
+        let atoms = self.atoms().await;
+        if !atoms.iter().any(|a| a.ends_with(".stop")) {
             return true;
         }
         let Ok(_guard) = self.s6.lock.try_lock() else {
@@ -218,7 +218,7 @@ impl Daemon {
         let mut names = Vec::new();
         let mut job_guards = Vec::new();
         let mut done = true;
-        for a in &order {
+        for a in &atoms {
             let Some(base) = a.strip_suffix(".stop") else {
                 continue;
             };

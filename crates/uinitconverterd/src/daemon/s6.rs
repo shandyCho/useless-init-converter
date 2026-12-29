@@ -19,8 +19,7 @@ use crate::util;
 
 /// What the s6 backend keeps in the daemon. The rest of the daemon reaches
 /// it only through Daemon's methods in this file, status.rs, beside.rs,
-/// startstop.rs and dynamic.rs, plus clear_caches() and database_changed()
-/// after a reload.
+/// startstop.rs and dynamic.rs, plus clear_caches() after a reload.
 #[derive(Default)]
 pub struct State {
     /// Held across s6-rc changes and database updates.
@@ -30,28 +29,22 @@ pub struct State {
     pub beside: Mutex<BTreeSet<String>>,
     /// Set while reload_db() holds `lock` (see reloading()).
     pub(super) reloading: AtomicBool,
-    /// (compiled db path, atom names in live state order)
-    pub atom_order: Mutex<Option<(PathBuf, Vec<String>)>>,
+    /// (compiled db path, its services)
+    pub atoms: Mutex<Option<(PathBuf, BTreeSet<String>)>>,
+    /// The services that are up, and the live `state` file that says so.
+    pub active: Mutex<Option<(FileIdent, BTreeSet<String>)>>,
     /// Short-lived s6-svstat answers, with when they were taken and the
     /// identity of the supervise/status file they came from (see
     /// svstat_cached()).
-    pub svstat_cache: Mutex<HashMap<String, (Instant, Option<(u64, u64, i64)>, SvStat)>>,
+    pub svstat_cache: Mutex<HashMap<String, (Instant, Option<FileIdent>, SvStat)>>,
     /// Bundle contents per database.
     pub bundle_cache: Mutex<HashMap<String, Vec<String>>>,
-    /// Whether the live state-file reader agrees with `s6-rc -a list`
-    /// (None = not verified yet for the current database).
-    pub state_reader: Mutex<(Option<bool>, Option<Instant>)>,
 }
 
 impl State {
     pub fn clear_caches(&self) {
         self.bundle_cache.lock().unwrap().clear();
         self.svstat_cache.lock().unwrap().clear();
-    }
-
-    /// A new database was installed: verify the state reader again.
-    pub fn database_changed(&self) {
-        *self.state_reader.lock().unwrap() = (None, None);
     }
 
     /// Marks a database update in progress until the guard is dropped:
@@ -81,6 +74,16 @@ pub struct SvStat {
 
 pub(super) use uinitconverter_base::util::lock_held;
 
+/// Device, inode and mtime: s6 and s6-rc rename a new file into place at
+/// every change, so the same identity is the same content.
+pub type FileIdent = (u64, u64, i64);
+
+pub(super) fn file_ident(path: &std::path::Path) -> Option<FileIdent> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.dev(), m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000))
+}
+
 impl Daemon {
     pub(super) fn runner_cmd(&self, sub: &str) -> Command {
         let mut c = Command::new(&self.cfg.runner);
@@ -102,12 +105,7 @@ impl Daemon {
     /// costs a stat() per instance and second, not a process. Without the
     /// file, answers are kept for 500 ms as before.
     pub(super) async fn svstat_cached(&self, atom: &str) -> Option<SvStat> {
-        let ident = {
-            use std::os::unix::fs::MetadataExt;
-            std::fs::metadata(self.scandir(atom).join("supervise/status"))
-                .ok()
-                .map(|m| (m.dev(), m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000))
-        };
+        let ident = file_ident(&self.scandir(atom).join("supervise/status"));
         if let Some((t, i, v)) = self.s6.svstat_cache.lock().unwrap().get(atom) {
             let same = match (ident, i) {
                 (Some(a), Some(b)) => a == *b,

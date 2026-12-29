@@ -487,7 +487,6 @@ impl Daemon {
         }
         self.refresh_runtime_snapshots();
         self.invalidate_caches();
-        self.s6.database_changed();
         self.emit(MANAGER_PATH, MANAGER_IFACE, "Reloading", &(false,))
             .await;
         res.map(|_| ())
@@ -631,7 +630,6 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         file_state_set_stamp: Mutex::new(Vec::new()),
         stored: stored::State::default(),
     });
-    daemon.verify_state_reader().await;
     daemon.load_dynamic();
     daemon
         .transient

@@ -201,7 +201,7 @@ impl Daemon {
                     }
                     // -p stops what is outside the selection: also the .stop
                     // oneshot of a longrun that stays, running its ExecStop=.
-                    let order = self.atom_order().await;
+                    let atoms = self.atoms().await;
                     let mut keep = BTreeSet::new();
                     for n in &names {
                         keep.extend(self.bundle_atoms(n).await.unwrap_or_default());
@@ -209,7 +209,7 @@ impl Daemon {
                     }
                     for a in keep {
                         let stop = stop_atom(&a);
-                        if order.contains(&stop) {
+                        if atoms.contains(&stop) {
                             names.push(stop);
                         }
                     }

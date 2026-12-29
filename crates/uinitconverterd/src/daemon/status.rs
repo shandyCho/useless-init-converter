@@ -2,7 +2,7 @@
 //! ActiveState=, SubState= and Result= are.
 
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::process::Command;
 
@@ -42,45 +42,22 @@ impl Daemon {
         })
     }
 
-    /// Atom names in the order of the live `state` file, cached per compiled db.
-    pub(super) async fn atom_order(&self) -> Vec<String> {
+    /// Every service of the live database, cached per compiled database.
+    pub(super) async fn atoms(&self) -> BTreeSet<String> {
         let db = std::fs::canonicalize(self.cfg.live_dir.join("compiled")).unwrap_or_default();
-        if let Some((cached_db, order)) = self.s6.atom_order.lock().unwrap().as_ref() {
+        if let Some((cached_db, atoms)) = self.s6.atoms.lock().unwrap().as_ref() {
             if *cached_db == db {
-                return order.clone();
+                return atoms.clone();
             }
         }
-        let (Some(longruns), Some(oneshots), Some(all)) = (
-            self.s6rc_db(["list", "longruns"]).await,
-            self.s6rc_db(["list", "oneshots"]).await,
-            self.s6rc_db(["list", "all"]).await,
-        ) else {
-            return Vec::new();
+        let Some(all) = self.s6rc_db(["list", "all"]).await else {
+            return BTreeSet::new();
         };
-        let atomic: BTreeSet<String> = longruns.into_iter().chain(oneshots).collect();
-        // s6-rc-db lists services in descending index order.
-        let mut order: Vec<String> = all.into_iter().filter(|n| atomic.contains(n)).collect();
-        order.reverse();
-        *self.s6.atom_order.lock().unwrap() = Some((db, order.clone()));
-        order
+        let atoms: BTreeSet<String> = all.into_iter().collect();
+        *self.s6.atoms.lock().unwrap() = Some((db, atoms.clone()));
+        atoms
     }
 
-    fn active_from_state_file(&self, order: &[String]) -> Option<BTreeSet<String>> {
-        let bytes = std::fs::read(self.cfg.live_dir.join("state")).ok()?;
-        (bytes.len() == order.len() && !order.is_empty()).then(|| {
-            order
-                .iter()
-                .zip(bytes.iter())
-                .filter(|(_, b)| *b & 1 != 0)
-                .map(|(n, _)| n.clone())
-                .collect()
-        })
-    }
-
-    /// Active atoms. Read from the live state file so queries never contend
-    /// for the s6-rc lock while a job runs; that layout is not documented, so
-    /// it is checked against `s6-rc -a list` for every database, and if they
-    /// disagree twice in a row the slower `s6-rc -a list` is used instead.
     /// Atoms that are up: s6-rc's view plus the longruns started beside an
     /// s6-rc change that s6-rc has not been told about yet.
     pub(super) async fn active_atoms(&self) -> BTreeSet<String> {
@@ -89,75 +66,43 @@ impl Daemon {
         active
     }
 
+    /// What `s6-rc -a list` says. --no-lock: without it s6-rc refuses to
+    /// answer while a change runs. s6-rc renames a new `state` into place at
+    /// every change, so the answer holds while that is the same file. The
+    /// option isn't documented (s6-rc-update uses it), so every other try is
+    /// without it, and the last answer stands in when s6-rc gives none.
     pub(super) async fn active_atoms_live(&self) -> BTreeSet<String> {
-        let order = self.atom_order().await;
-        let from_file = self.active_from_state_file(&order);
-        let (trusted, last) = *self.s6.state_reader.lock().unwrap();
-        match trusted {
-            Some(true) => {
-                if let Some(f) = from_file {
-                    return f;
+        for i in 0..30 {
+            // One live directory throughout: s6-rc-update may replace it.
+            let live = std::fs::canonicalize(&self.cfg.live_dir).unwrap_or_default();
+            let ident = super::s6::file_ident(&live.join("state"));
+            if let Some((of, up)) = self.s6.active.lock().unwrap().as_ref() {
+                if ident == Some(*of) || i > 2 {
+                    return up.clone();
                 }
             }
-            Some(false) => {}
-            None => {
-                let due = last
-                    .map(|t| t.elapsed() > Duration::from_secs(5))
-                    .unwrap_or(true);
-                if due {
-                    self.s6.state_reader.lock().unwrap().1 = Some(Instant::now());
-                    if let (Some(f), Some(r)) = (&from_file, self.active_atoms_s6rc().await) {
-                        let mut agree = *f == r;
-                        if !agree {
-                            // A transition may have happened in between: look again.
-                            tokio::time::sleep(Duration::from_millis(300)).await;
-                            let f2 = self.active_from_state_file(&order);
-                            agree = match (f2, self.active_atoms_s6rc().await) {
-                                (Some(a), Some(b)) => a == b,
-                                _ => true,
-                            };
-                        }
-                        if !agree {
-                            eprintln!("initconvertd: the s6-rc state file layout is not what uinitconverter expects; using `s6-rc -a list` (slower)");
-                        }
-                        self.s6.state_reader.lock().unwrap().0 = Some(agree);
-                        return r;
-                    }
+            if let Some(ident) = ident {
+                let out = Command::new(tools::path("s6-rc"))
+                    .arg("-l")
+                    .arg(&live)
+                    .args(["--no-lock", "-a", "list"].iter().skip(i % 2))
+                    .output()
+                    .await;
+                if let Some(out) = out.ok().filter(|o| o.status.success()) {
+                    let up: BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .map(String::from)
+                        .collect();
+                    *self.s6.active.lock().unwrap() = Some((ident, up.clone()));
+                    return up;
                 }
-                if let Some(f) = from_file {
-                    return f;
-                }
+            }
+            // The other form at once, then a moment for the change to end.
+            if i % 2 == 1 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        for _ in 0..30 {
-            if let Some(r) = self.active_atoms_s6rc().await {
-                return r;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        from_file.unwrap_or_default()
-    }
-
-    pub(super) async fn active_atoms_s6rc(&self) -> Option<BTreeSet<String>> {
-        let out = Command::new(tools::path("s6-rc"))
-            .arg("-l")
-            .arg(&self.cfg.live_dir)
-            .args(["-a", "list"])
-            .output()
-            .await
-            .ok()?;
-        out.status.success().then(|| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect()
-        })
-    }
-
-    /// Startup: run the state-file check once.
-    pub(super) async fn verify_state_reader(&self) {
-        let _ = self.active_atoms().await;
+        BTreeSet::new()
     }
 
     /// Atoms contained in a bundle (flattened by s6-rc-db); None if unknown.
