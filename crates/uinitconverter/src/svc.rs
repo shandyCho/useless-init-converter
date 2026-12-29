@@ -291,38 +291,20 @@ fn coredump() -> ! {
     // What systemd-coredump-register.service does once the socket exists.
     // Not its systemd-sysctl --save: a plain write is all that init_t needs.
     // Crashes before this keep going to core_pattern's old handler, which
-    // drops them. A grandchild, so the manager has no child to reap.
-    unsafe {
-        let child = libc::fork();
-        if child == 0 {
-            if libc::fork() == 0 {
-                register_core_pattern(SOCK);
-            }
-            libc::_exit(0);
-        }
-        if child > 0 {
-            libc::waitpid(child, std::ptr::null_mut(), 0);
-        }
-    }
-    runner_confine("systemd-coredumpd.service", &[PROG, "--manager"])
-}
-
-/// Wait up to 10 s for the manager's socket, then point core_pattern at it.
-fn register_core_pattern(sock: &str) -> ! {
-    use std::os::unix::fs::FileTypeExt;
-    let is_socket = || fs::metadata(sock).is_ok_and(|m| m.file_type().is_socket());
-    for _ in 0..100 {
-        if is_socket() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    if !is_socket() {
-        say("coredump", "no socket after 10 s, core_pattern not set");
-    } else if fs::write("/proc/sys/kernel/core_pattern", format!("@@{sock}\n")).is_err() {
-        say("coredump", "can't set core_pattern");
-    }
-    exit(0)
+    // drops them. s6-notifyoncheck polls for the socket, outside the sandbox
+    // and as a grandchild (-d), so the manager has no child to reap. It
+    // reports to /dev/null: a coredump that stays down is no failed start.
+    let register =
+        format!("if {{ test -S {SOCK} }} redirfd -w 1 /proc/sys/kernel/core_pattern echo @@{SOCK}");
+    let runner = format!("{LIBEXEC}/initconvert-runner");
+    let confine = uinitconverter_base::config::runner_cmd::CONFINE;
+    #[rustfmt::skip]
+    let args = [
+        "-w", "3", "/dev/null",
+        "s6-notifyoncheck", "-d", "-3", "3", "-T", "10000", "-w", "100", "-n", "0", "-c", &register,
+        &runner, confine, "systemd-coredumpd.service", "--", PROG, "--manager",
+    ];
+    exec("redirfd", &args)
 }
 
 /// earlyoom replaces systemd-oomd under s6: earlyoom.service's own command
