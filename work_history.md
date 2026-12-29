@@ -15243,3 +15243,38 @@ The owner pushed main (31f1f62) and published v0.6.1 (22:37:15 KST), the latest 
 
 1. Owner: whether the LGPL notice for the code from systemd (initconvertd, initconvert-runner) comes back with the next release; 0.6.0 and 0.6.1 have none.
 2. Part 322's steps 2 to 4.
+
+## 2026-12-30, part 324: the weaknesses of the local memo
+
+The owner had the weaknesses in `REMAINING.ko.md` put in order of severity and fixed in that order. Commit ede8b9b. None of them can happen with Fedora's default configuration.
+
+- **Service directories (`owndir`).** A FUSE file system that a user mounted in their own directory is no longer walked into, whatever owner it shows. A symlink is followed only if it is root's, also in a directory that is root's now: a user could have left it there.
+- **`RequiresMountsFor=`.** A service whose mount had failed started and wrote below the empty mount point. Now it is refused as with `Requires=` (`dependency`), and starting the service tries the mount again (`required_for()` in mountunit.rs, used by the runner and the daemon). A mount point mounted by other means meanwhile counts as mounted.
+- **`/etc/fstab`.** Mounted one line at a time through `/run/uinitconverter-fstab`, since a mount point may be below an earlier one. A mount point behind a symlink that isn't root's is left out and logged.
+- **Unmounting a `.mount` unit.** Where another user can change the path, `umount2()` with `UMOUNT_NOFOLLOW` on the directory that was checked. Not `umount -c /proc/self/fd/N/NAME`: it follows a symlink in the last component. So no `umount.TYPE` helper runs there.
+- **`.socket` units.** `RestrictNetworkInterfaces=`, `IPIngressFilterPath=` and `IPEgressFilterPath=` refuse an IP listener, as `IPAddressDeny=` does.
+- **Tests.** tests/systemctl.sh used a predictable name in /tmp. confine-vm.sh and initramfs.sh needed no change.
+- **`build_env()` and a FIFO:** was fixed already (`read_regular`), only the memo was old.
+
+**The new check "a mount that failed" was wrong first,** not the code: the sandbox enabled neither the mount nor its service, so the boot never tried it and the check took the first try for a missing second one. In the VM the same mistake in another form: `daemon-reload` before `systemctl enable` has the set record a new unit as `usable`, and enabling it later doesn't change that (as documented).
+
+**Tests**, 0 failed at the end:
+- `cargo test --workspace` 275 (5 new). As mapped root in a mount namespace the fstab, unmount and symlink tests ran for real; `opens_as_open2_in_our_own_directories` fails there, also with the old code.
+- Sandbox: 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678. After that a helper in check.sh was changed; run again with the default only, 677.
+- VM, SELinux enforcing, core RPMs 0.6.1-1.20261229235622.gede8b9b (`--test`) with 0.6.1's standalone ones: `default` 121, `upgrade` from 0.6.1 76.
+- VM by hand, reboots with such an fstab and such units (18 checks): the user's symlink left out and what it pointed to untouched, root's symlink and the user's own directory mounted, Fedora's own lines (/boot, /home, /var, /boot/efi) mounted; the service of the failed mount refused, then started once it was mounted; the user's mount unmounted. No denial for the new file in /run. The denials of `early` making a block node are part 322's.
+- A first `default` run had 4 failures (fdstore and journal-relay as root): the script's default directory held the standalone RPMs 0.2.1, older than the change to users of their own. Give `STANDALONE_RPMS=` the current ones.
+- Seen again: `s6 live install` by hand failed with `Broken pipe`, s6-ftrigrd having crashed (known, see docs/etc.md); `initconvert reload` then installed the set.
+- Not run: the other VM modes, the real machine.
+
+**Documents.** At the owner's request a planning document and an architecture document in Korean, as Claude Docs private to the owner (not in the repository). They were written from the docs, this file and the sources as of 2026-12-29 and are not kept up with the code.
+
+### Current state
+
+0.6.1 is published. These fixes are in the changelog as unreleased. Local, not pushed: part 323, ede8b9b and this part. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+1. Owner: whether to report the finding in another project's program that the local memo describes.
+2. Owner: when to release these fixes, and part 323's question of the LGPL notice. With the push their description is public before a release.
+3. Part 322's steps 2 and 3 (the real machine).
