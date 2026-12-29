@@ -15017,3 +15017,15 @@ The owner chose the version 0.6.0. Commit d463690 ("Release 0.6.0"): the version
 2. On the real machine: the release RPMs, and after the next package update no `unable to chdir` lines in the catch-all log and no failed units.
 3. When the owner says so (users need time to update): the details of parts 294, 295 and 298 in the changelog pair, and in those parts. 0.5.3's changelog promises them.
 4. Not recommended, the owner's to decide: `systemd-analyze calendar` in place of calendar.rs; s6-fdholderd per unit.
+
+## 2026-12-29, part 313: 0.6.0 published
+
+The owner pushed main and published v0.6.0 (13:11:00 KST), the latest release. Checked from outside, without a login: the tag is on d463690, all 10 files download, the 9 sums are right and SHA256SUMS is the one built in part 312; the notes are NOTES.md and their links work.
+
+### Current state
+
+0.6.0 is published. The real machine runs g28359c3, the same program code.
+
+### Next steps
+
+Part 312's steps 2 to 4.
