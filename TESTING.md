@@ -493,15 +493,15 @@ s6, Fedora의 저널·DNS 리졸버·버스를 쓰는 s6, Fedora의 initramfs를
 메모리와, 부팅과 종료에 걸리는 시간을 잽니다.
 
 ```sh
-tests/vm-bench.sh ~/uinitconverter-vm prepare    # 디스크 이미지 네 개, 약 6분
+tests/vm-bench.sh ~/uinitconverter-vm prepare    # 디스크 이미지 네 개, 약 8분
 tests/vm-bench.sh ~/uinitconverter-vm memory 6   # 각각 6번 부팅, VM 세 대씩(각 3 GiB), 약 60분
 tests/vm-bench.sh ~/uinitconverter-vm boot 10    # 각각 10번 부팅과 종료, VM 한 대, 약 20분
 tests/vm-bench.sh ~/uinitconverter-vm report     # 결과를 다시
 ```
 
 `tests/gnome-vm.sh`의 VM과 `tests/vm-s6-boot.sh`와 같은 RPM 디렉터리를 씁니다. 이미지와
-결과는 `DIR/bench`에 있습니다. 비교할 이미지는 모두 같은 때에 준비하세요. 그때 GNOME 소프트웨어
-센터가 내려받은 것이 이미지에 남습니다. 최근 결과는 ["벤치마크"](docs/etc.md#벤치마크)에 있습니다.
+결과는 `DIR/bench`에 있습니다. 비교할 이미지는 한 번에 준비하세요. 그러면 내려받은 데이터가 모두 같아집니다.
+6시간 안에 재세요. 그래도 GNOME 소프트웨어의 메모리가 다르면 `report`가 경고합니다. 최근 결과는 ["벤치마크"](docs/etc.md#벤치마크)에 있습니다.
 
 **선택: 서비스 강화 설정 비교.** systemd 유닛의 샌드박스 설정
 (`NoNewPrivileges=`, `ProtectSystem=`, `CapabilityBoundingSet=`,

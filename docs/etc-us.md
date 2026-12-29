@@ -95,8 +95,8 @@ Both large systemd-shaped parts are frozen at what they do now (audit of
 **The main gain is control:** you get Fedora and GNOME with s6 as PID 1,
 managed with s6's tools. The boot is a few seconds faster, the shutdown a few
 seconds slower, and memory use is about the same. If you don't specifically want s6,
-plain systemd is the better choice. The numbers below are release 0.5.3's, from
-2026-12-28, and most are from a VM (see [Benchmark](#benchmark)).
+plain systemd is the better choice. The numbers below are release 0.6.0's, from
+2026-12-29, and most are from a VM (see [Benchmark](#benchmark)).
 
 **Real benefits**
 
@@ -106,9 +106,9 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
 - **Predictable boot.** The boot runs a compiled s6-rc database, and nothing
   is regenerated at boot. If a change goes wrong, `uinitconverter.db=previous`
   boots the database from before the last install.
-- **The boot is faster.** In the VM GNOME is ready 4.4 s after the kernel starts,
-  against 8.7 s with systemd. About 3 of these 4 s are uinitconverter's own initramfs: with Fedora's it
-  is 7.5 s. A real machine adds what neither init can change (firmware, a disk
+- **The boot is faster.** In the VM GNOME is ready 4.5 s after the kernel starts,
+  against 8.6 s with systemd. About 3 of these 4 s are uinitconverter's own initramfs: with Fedora's it
+  is 7.6 s. A real machine adds what neither init can change (firmware, a disk
   passphrase, slower devices).
 - **More of systemd can be replaced.** uinitconverter's own initramfs removes
   systemd from the initramfs wherever it can boot the root (`--boot-only-s6=auto`,
@@ -123,8 +123,8 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
 
 | Area | Result on s6 compared with systemd |
 |---|---|
-| Memory | About the same: 1222 vs 1226 MiB in use at the idle GNOME desktop. The s6 boot's own processes need about 80 MiB more; the systemd boot keeps about 94 MiB of its initramfs. |
-| Security | Not better overall. PID 1 is smaller, but `initconvertd` and its helper processes run as root, except the loggers, the journal relay and the fd store ([What runs as root](#what-runs-as-root)). In the comparison of the 26 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 77 others differ without being weaker, 25 of them a process limit that depends on the memory left at boot. |
+| Memory | About the same: 1219 vs 1214 MiB in use at the idle GNOME desktop. The s6 boot's own processes need about 87 MiB more; the systemd boot keeps about 94 MiB of its initramfs. |
+| Security | Not better overall. PID 1 is smaller, but `initconvertd` and its helper processes run as root, except the loggers, the journal relay and the fd store ([What runs as root](#what-runs-as-root)). In the comparison of the 27 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 78 others differ without being weaker, 26 of them a process limit that depends on the memory left at boot. |
 | Less systemd | Only partly. udevd, logind and `systemd --user` still run (GNOME needs logind and a user manager), and the `systemd` package stays installed. uinitconverter doesn't replace `systemd --user` (see [Scope](#scope)). |
 
 **Costs compared with systemd**
@@ -133,7 +133,7 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
   (automounts are mounted at boot instead), watchdog, credentials,
   and encrypted volumes in `/etc/crypttab` that the initramfs
   doesn't unlock. Details: [Not implemented (yet)](#not-implemented-yet).
-- **A slower shutdown:** 5.3 s in the VM from `systemctl poweroff` to the end, against 2.5 s.
+- **A slower shutdown:** 5.1 s in the VM from `systemctl poweroff` to the end, against 2.4 s.
 - **Limited testing:** each release is checked in a Fedora 45 VM, and real boots on
   one machine only.
 - **Known problems:** until the shutdown order changed on 2026-10-31, gnome-shell
@@ -141,7 +141,7 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
   been seen since, but gnome-shell hung twice while its session ended and was aborted after
   5 s (2026-11-01 and 2026-11-20; with systemd, none of 61), cause unknown. The second is the
   only one of the 30 sessions that ended on the development machine from 2026-11-20 to
-  2026-12-28. In the benchmark's 33 s6 shutdowns in the VM neither left a core dump. `s6-ftrigrd` can crash during a reload when s6-svscan
+  2026-12-28. In the 99 s6 shutdowns of the benchmarks of 0.5.3 and 0.6.0 in the VM neither left a core dump. `s6-ftrigrd` can crash during a reload when s6-svscan
   starts a supervisor again meanwhile, which is upstream behaviour. A reload takes the
   supervisors of the services that are down away first, so that there is none to start again.
   If it crashes all the same, the reload retries and recovers in most cases (the new services'
@@ -152,27 +152,30 @@ plain systemd is the better choice. The numbers below are release 0.5.3's, from
 
 ### Benchmark
 
-Release 0.5.3 against the stock Fedora Workstation 45 (systemd 262, kernel
-7.2.11) on 2026-12-28, in a VM with 3 GiB and 4 CPUs, all from the same base
+Release 0.6.0 against the stock Fedora Workstation 45 (systemd 262, kernel
+7.2.11) on 2026-12-29, in a VM with 3 GiB and 4 CPUs, all from the same base
 image. Medians, with the lowest and highest in parentheses:
 
 | | systemd | s6, the defaults | s6, Fedora's daemons | s6, Fedora's initramfs |
 |---|---|---|---|---|
-| **Boot:** kernel start to GNOME Shell ready, s | **8.7** (8.2-8.8) | **4.4** (4.3-4.8) | **4.2** (4.0-4.4) | **7.5** (7.3-7.7) |
-| Kernel start to GDM's start, s | 7.3 (7.0-7.5) | 2.4 (2.3-2.4) | 2.2 (2.0-2.3) | 5.5 (5.3-5.7) |
-| **Shutdown:** `systemctl poweroff` to the VM's exit, s | **2.5** (2.1-2.8) | **5.3** (4.8-6.3) | **5.3** (4.5-5.5) | **5.0** (4.7-6.1) |
-| **Memory in use** (total - available), MiB | **1226** (1212-1235) | **1222** (1203-1235) | **1189** (1163-1213) | see below |
-| In use without any cache (total - free - cache), MiB | 963 (949-973) | 1041 (1022-1053) | 1013 (985-1035) | |
+| **Boot:** kernel start to GNOME Shell ready, s | **8.6** (8.2-8.7) | **4.5** (4.4-4.6) | **4.2** (4.1-4.3) | **7.6** (7.5-7.7) |
+| Kernel start to GDM's start, s | 7.4 (6.9-7.5) | 2.4 (2.3-2.5) | 2.2 (2.1-2.2) | 5.5 (5.5-5.6) |
+| **Shutdown:** `systemctl poweroff` to the VM's exit, s | **2.4** (1.9-2.5) | **5.1** (4.6-5.4) | **4.8** (4.4-5.5) | **4.7** (4.6-5.2) |
+| **Memory in use** (total - available), MiB | **1214** (1207-1234) | **1219** (1210-1227) | **1183** (1165-1198) | **1337** (1319-1359) |
+| In use without any cache (total - free - cache), MiB | 952 (943-972) | 1038 (1029-1046) | 1005 (987-1020) | 1052 (1033-1074) |
 | Left of the initramfs, never freed, MiB | 95 | 2 | 2 | 97 |
-| Init and supervision (PSS), MiB | 12 | 69 | 54 | 69 |
-| Logging (PSS), MiB | 13 | 11 | 15 | 11 |
-| Kernel: unreclaimable slab, stacks, page tables, MiB | 119 | 162 | 143 | 163 |
-| Processes | 114 | 483 | 314 | 482 |
+| Init and supervision (PSS), MiB | 12 | 69 | 55 | 69 |
+| Logging (PSS), MiB | 14 | 10 | 16 | 11 |
+| Kernel: unreclaimable slab, stacks, page tables, MiB | 119 | 163 | 143 | 163 |
+| Processes | 114 | 483 | 314 | 483 |
 
 "Fedora's daemons" is `--journal=yes --resolved=yes --bus=broker`, "Fedora's
 initramfs" `--boot-only-s6=no`. Times: 10 boots and shutdowns of each, in
-turn, one VM at a time, without the firmware and the boot loader. Memory: the
-idle GNOME desktop 420 s after boot, 6 boots of each, three VMs at a time.
+turn, one VM at a time, without the firmware and the boot loader, on a laptop on
+mains power. Memory: the idle GNOME desktop 420 s after boot, 6 boots of each,
+three VMs at a time. Every image has the same downloads (Fedora's update list, app
+ratings): GNOME Software keeps them in memory, and a newer list alone made 90 MiB
+of difference.
 
 **Times**
 
@@ -182,6 +185,9 @@ idle GNOME desktop 420 s after boot, 6 boots of each, three VMs at a time.
   the only figures are older logs of different days and builds (up to
   November 2026): about 19 s with s6 and 28 s with systemd until the login screen's session
   opened.
+- On battery, on the same day, the two boots with Fedora's initramfs took 1.0 to 1.4 s longer
+  (systemd 10.0 s, s6 8.6 s) and the other two about the same (4.5 and 4.3 s). The shutdowns took
+  0.5 to 1.1 s longer (systemd 2.9 s, s6 5.7 to 5.8 s).
 - **The shutdown takes about 3 s longer with s6.** Where the time goes wasn't
   looked into.
 
@@ -190,21 +196,19 @@ idle GNOME desktop 420 s after boot, 6 boots of each, three VMs at a time.
 - **uinitconverter is not lighter than systemd.** One `s6-supervise` per service
   and per logger, a runner per service and `initconvertd` take 57 MiB more than
   PID 1 of systemd (the defaults), and that many more processes cost the kernel
-  another 43 MiB. Without the cache, the s6 boot uses 78 MiB more.
+  another 44 MiB. Without the cache, the s6 boot uses 87 MiB more.
 - **The total is the same because of the initramfs.** Fedora's stays in memory where
   nothing can free it, as much as it takes unpacked (94.7 MiB), and dropping
   the caches doesn't help. Why it stays wasn't looked into. uinitconverter's own (38 MiB
   unpacked) is freed.
-- **So an s6 boot with Fedora's initramfs uses more than systemd.** Four other boots
-  of each, all three at the same time: 1327 MiB, against 1234 with
-  uinitconverter's initramfs and 1235 with systemd. The memory rows of the
-  table's last column are from these boots.
-- **Fedora's daemons need less than the defaults** (33 MiB here): with journald there
+- **So an s6 boot with Fedora's initramfs uses more than systemd:** 1337 MiB,
+  against 1219 with uinitconverter's initramfs and 1214 with systemd.
+- **Fedora's daemons need less than the defaults** (36 MiB here): with journald there
   is no `s6-log` with its own `s6-supervise` for each service.
 - **The s6 boot runs a little less:** no systemd-oomd, -homed, -machined and
   -userdbd, and no gssproxy here, about 9 MiB together.
 - systemd and the s6 defaults differ by less than two boots of either do (up to
-  32 MiB). The absolute numbers are this VM's: on real
+  28 MiB). The absolute numbers are this VM's: on real
   hardware, with your apps, they differ. An earlier measurement on the
   development machine (November 2026, older builds, at the login screen)
   gave 1154 for s6 and 1176 for systemd.

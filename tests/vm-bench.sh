@@ -16,9 +16,11 @@
 #   tests/vm-bench.sh DIR report      # medians and ranges, from DIR/bench/results
 #
 # CONFIGS="s6 s6-dracut" limits prepare, memory and boot to these; RESULTS is
-# another directory for the results. Prepare what is to be compared at the
-# same time: GNOME Software keeps what it downloaded then, and an image
-# prepared an hour later used 80 MiB more for it.
+# another directory for the results. Prepare what is to be compared in one
+# run: it ends by giving every image the same downloads (Fedora's update list,
+# app ratings, firmware list). GNOME Software keeps them in memory, and with
+# another mirror's newer list it used 90 MiB more. Measure within 6 hours, or
+# dnf downloads the list again. report warns when GNOME Software differs.
 #
 # memory: three VMs at a time, each boot from the prepared image (a fresh
 # overlay, so no boot sees what another one wrote), with GDM's autologin of
@@ -129,6 +131,28 @@ prepare_one() {
     qemu-img rebase -u -f qcow2 -F qcow2 -b "$(readlink -f "$D/base.qcow2")" "$B/$c/run.qcow2"
     mv "$B/$c/run.qcow2" "$B/$c.qcow2"
     echo "$c: ready"
+}
+
+# The downloads of the first configuration's image, in all the others.
+DOWNLOADS=(var/cache/dnf5daemon-server var/cache/fwupd/metadata.xmlb var/lib/fwupd/metadata
+    home/tester/.cache/gnome-software/odrs)
+same_downloads() {
+    local c
+    for c in "${CONFIGS[@]}"; do
+        mv "$B/$c.qcow2" "$B/$c/run.qcow2"
+        "$VM" start "$B/$c" --keep
+        "$VM" wait "$B/$c"
+        "$VM" ssh "$B/$c" "systemctl --user stop gnome-software; sudo pkill -x 'dnf5daemon-serv|fwupd'; true"
+        if [ "$c" = "${CONFIGS[0]}" ]; then
+            "$VM" ssh "$B/$c" "cd / && sudo find ${DOWNLOADS[*]} -maxdepth 0 2>/dev/null | sudo tar cz --selinux -T -" >"$S/downloads.tgz"
+            tar tzf "$S/downloads.tgz" >/dev/null
+        else
+            "$VM" ssh "$B/$c" "cd / && sudo rm -rf ${DOWNLOADS[*]} && sudo tar xz --selinux" <"$S/downloads.tgz"
+        fi
+        "$VM" ssh "$B/$c" "sudo find /var/cache/dnf5daemon-server -name '*updateinfo.xml*' -printf '$c: %s %f\n'; sync"
+        "$VM" stop "$B/$c"
+        mv "$B/$c/run.qcow2" "$B/$c.qcow2"
+    done
 }
 
 snap_one() {
@@ -264,6 +288,10 @@ for k in "AnonPages Shmem SUnreclaim SReclaimable KernelStack PageTables Percpu"
 # In the page cache but on no list the kernel frees from: what is left of the initramfs.
 row("cache never freed", lambda s: s[1]["Cached"] + s[1]["Buffers"] - s[1]["Shmem"] - s[1]["Active(file)"] - s[1]["Inactive(file)"])
 row("swap used", lambda s: s[1]["SwapTotal"] - s[1]["SwapFree"])
+gs = {c: st.median(s[3]["gnome-software"] for s in data[c]) / 1024 for c in C}
+if max(gs.values()) - min(gs.values()) > 10:
+    print("\nWARNING: GNOME Software differs by what the images downloaded, not by init: "
+          + ", ".join(f"{c} {gs[c]:.0f} MiB" for c in C) + ". Prepare the images again.")
 head("Processes by group, PSS in MiB")
 for g in "init logging user-manager other all".split(): row(g, lambda s: s[2][g])
 head("Number of processes")
@@ -308,6 +336,7 @@ fi
 EOS
         mapfile -t jobs < <(jobs_of 1)
         all prepare_one "${jobs[@]}"
+        same_downloads
         ls -l "$B"/*.qcow2
         ;;
     memory)

@@ -546,7 +546,7 @@ bus, and the s6 boot with Fedora's initramfs are booted in VMs, and their memory
 the time of a boot and a shutdown are measured:
 
 ```sh
-tests/vm-bench.sh ~/uinitconverter-vm prepare    # the four disk images, ~6 min
+tests/vm-bench.sh ~/uinitconverter-vm prepare    # the four disk images, ~8 min
 tests/vm-bench.sh ~/uinitconverter-vm memory 6   # 6 boots of each, three VMs at a time (3 GiB each), ~60 min
 tests/vm-bench.sh ~/uinitconverter-vm boot 10    # 10 boots and shutdowns of each, one VM, ~20 min
 tests/vm-bench.sh ~/uinitconverter-vm report     # the results again
@@ -554,8 +554,8 @@ tests/vm-bench.sh ~/uinitconverter-vm report     # the results again
 
 It uses the VM of `tests/gnome-vm.sh` and the same RPM directories as
 `tests/vm-s6-boot.sh`. The images and results are in `DIR/bench`. Prepare all
-the images you compare at the same time: what GNOME Software downloaded then
-stays in them. The last results are in ["Benchmark"](docs/etc-us.md#benchmark).
+the images you compare in one run, which gives them the same downloads, and measure
+within 6 hours; `report` warns when GNOME Software's memory differs all the same. The last results are in ["Benchmark"](docs/etc-us.md#benchmark).
 
 **Optional: compare service hardening.** Whether the sandboxing of the
 systemd units (`NoNewPrivileges=`, `ProtectSystem=`,
