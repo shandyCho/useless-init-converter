@@ -5,7 +5,10 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
-## 미출시
+## 0.6.1 (2026-12-29)
+
+0.6.0 이후의 변경: 라이선스를 정했고, 절전 뒤에 남던 실패 표시를 고쳤습니다. 자세한 내용은
+`work_history.md` 314~319부에 있습니다.
 
 ### 추가
 - **라이선스: MIT.** systemd에서 옮겨 온 부분이 있는 `uinitconverterd`와 `uinitconverter-runner`는 systemd와

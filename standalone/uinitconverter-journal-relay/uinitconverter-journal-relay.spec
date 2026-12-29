@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-journal-relay
-Version:        0.3.0
+Version:        0.3.1
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        journald's client sockets, forwarded to syslog
 # Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
@@ -45,6 +45,9 @@ install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconvert
 %{_prefix}/lib/sysusers.d/uinitconverter-journal-relay.conf
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers - 0.3.1-1
+- MIT license; the licenses of the Rust crates in the program are included
+
 * Tue Dec 29 2026 uinitconverter developers - 0.3.0-1
 - Runs as the user uinitconverter-relay once its sockets are bound (--user)
 

@@ -61,6 +61,9 @@ install -Dm0755 target/release/initconvert-timers %{buildroot}%{_libexecdir}/uin
 
 %changelog
 * Tue Dec 29 2026 uinitconverter developers
+- 0.6.1, see CHANGELOG-us.md
+
+* Tue Dec 29 2026 uinitconverter developers
 - 0.6.0, see CHANGELOG-us.md
 
 * Mon Dec 28 2026 uinitconverter developers

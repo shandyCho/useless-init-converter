@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-linkwatch
-Version:        0.3.2
+Version:        0.3.3
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Unblocks s6-rc-update waits that missed a supervisor's start
 # Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
@@ -43,6 +43,9 @@ install -Dm0755 target/release/initconvert-linkwatch %{buildroot}%{_libexecdir}/
 %{_libexecdir}/uinitconverter/initconvert-linkwatch
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers - 0.3.3-1
+- MIT license; the licenses of the Rust crates in the program are included
+
 * Mon Dec 28 2026 uinitconverter developers - 0.3.2-1
 - Acts only on waits in its own namespaces, and opens the control and lock
   files it uses without following symlinks

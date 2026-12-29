@@ -4,7 +4,7 @@
 # build time and git commit, so each rebuild is an upgrade for dnf. Plain
 # rpmbuild on such a tarball gives release 1.
 Name:           uinitconverter-fdstore
-Version:        0.3.0
+Version:        0.3.1
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Holds file descriptors for services across restarts
 # Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
@@ -44,6 +44,9 @@ install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconvert
 %{_prefix}/lib/sysusers.d/uinitconverter-fdstore.conf
 
 %changelog
+* Tue Dec 29 2026 uinitconverter developers - 0.3.1-1
+- MIT license; the licenses of the Rust crates in the program are included
+
 * Tue Dec 29 2026 uinitconverter developers - 0.3.0-1
 - Runs as the user uinitconverter-fdstore once its socket is bound (--user)
 - PUT needs <max>; the protocol is docs/fdstore-protocol.md

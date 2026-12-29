@@ -5,7 +5,10 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.6.1 (2026-12-29)
+
+Changes since 0.6.0: licenses, and no failed unit after a suspend. Details in
+`work_history.md`, parts 314-319.
 
 ### Added
 - **Licenses: MIT,** and `LGPL-2.1-or-later`, systemd's own, for `uinitconverterd` and
