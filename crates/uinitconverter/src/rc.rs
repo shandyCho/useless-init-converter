@@ -8,7 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{exit, Command};
+use std::process::{exit, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use uinitconverter_base::config::{self, Config};
@@ -49,26 +49,16 @@ fn exec(prog: &str, args: &[String]) -> ! {
     exit(111)
 }
 
-/// Run PROG with a time limit, as `timeout -s KILL SECS`: its exit code,
-/// 137 when it was killed at the limit, None when it couldn't start.
-fn run_limited(secs: u64, prog: &str, args: &[&str]) -> Option<i32> {
-    limited(secs, Command::new(prog).args(args))
-}
-
-fn limited(secs: u64, cmd: &mut Command) -> Option<i32> {
-    let mut c = cmd.spawn().ok()?;
-    let end = Instant::now() + Duration::from_secs(secs);
-    loop {
-        if let Ok(Some(s)) = c.try_wait() {
-            return Some(s.code().unwrap_or(128 + 9));
-        }
-        if Instant::now() >= end {
-            let _ = c.kill();
-            let _ = c.wait();
-            return Some(137);
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+/// Run CMD with a time limit: its exit code, 137 when it was killed at the
+/// limit. No stdout, where dbus-send prints the reply.
+fn limited(secs: u64, cmd: &Command) -> i32 {
+    let status = Command::new("timeout")
+        .args(["-s", "KILL", &secs.to_string()])
+        .arg(cmd.get_program())
+        .args(cmd.get_args())
+        .stdout(Stdio::null())
+        .status();
+    status.map_or(111, |s| s.code().unwrap_or(137))
 }
 
 /// The database to boot: the boot link, or with uinitconverter.db=previous
@@ -263,7 +253,7 @@ fn stop_instances_cmd(bus: Option<&str>) -> Command {
         "{}.StopInstances",
         uinitconverter_base::config::UINITCONVERTER_IFACE
     ));
-    c.stdout(std::process::Stdio::null());
+    c.stdout(Stdio::null());
     c
 }
 
@@ -420,7 +410,7 @@ fn stop_services(live: &Path) -> i32 {
         let left = left.max(10);
         let ms = (left * 1000).to_string();
         let args = [&["-l", &l, "-v2", "-t", &ms, "-b"], args].concat();
-        run_limited(left, "s6-rc", &args).unwrap_or(111)
+        limited(left, Command::new("s6-rc").args(args))
     };
     let daemon = Config::load(None)
         .unwrap_or_else(|_| Config::defaults())
@@ -441,9 +431,9 @@ fn shutdown() -> ! {
     user_sessions(true);
     let live = Path::new(LIVE);
     stop_starts(live);
-    match limited(120, &mut stop_instances_cmd(None)) {
-        Some(0) => {}
-        Some(137) => kmsg("uinitconverter: on-demand instances still not down after 120 s\n"),
+    match limited(120, &stop_instances_cmd(None)) {
+        0 => {}
+        137 => kmsg("uinitconverter: on-demand instances still not down after 120 s\n"),
         _ => kmsg("uinitconverter: asking initconvertd to stop the on-demand instances failed\n"),
     }
     settle_started(live);
@@ -704,8 +694,8 @@ mod tests {
 
     #[test]
     fn limited_run() {
-        assert_eq!(run_limited(5, "true", &[]), Some(0));
-        assert_eq!(run_limited(1, "sleep", &["5"]), Some(137));
-        assert_eq!(run_limited(5, "/nonexistent", &[]), None);
+        assert_eq!(limited(5, &Command::new("true")), 0);
+        assert_eq!(limited(1, Command::new("sleep").arg("5")), 137);
+        assert_eq!(limited(5, &Command::new("/nonexistent")), 127);
     }
 }
