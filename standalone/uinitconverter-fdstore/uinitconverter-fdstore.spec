@@ -7,8 +7,8 @@ Name:           uinitconverter-fdstore
 Version:        0.3.0
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Holds file descriptors for services across restarts
-# Choose a license before distributing.
-License:        TBD
+# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
+License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -38,6 +38,7 @@ install -Dm0755 target/release/initconvert-fdstore %{buildroot}%{_libexecdir}/ui
 install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconverter-fdstore.conf
 
 %files
+%license LICENSE THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-fdstore
 %{_prefix}/lib/sysusers.d/uinitconverter-fdstore.conf

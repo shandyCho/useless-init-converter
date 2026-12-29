@@ -12,8 +12,8 @@ Name:           uinitconverter
 Version:        %{uinitconverter_version}
 Release:        %{uinitconverter_release}%{?dist}
 Summary:        systemd compatibility layer for s6-rc
-# Choose a license before distributing.
-License:        TBD
+# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
+License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT)
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -164,6 +164,7 @@ if [ "$1" -eq 0 ] && [ -x /usr/sbin/semodule ]; then
 fi
 
 %files
+%license LICENSE THIRD-PARTY-LICENSES
 %{_bindir}/initconvert
 %{_prefix}/lib/kernel/install.d/90-uinitconverter.install
 %dir %{_libexecdir}/uinitconverter

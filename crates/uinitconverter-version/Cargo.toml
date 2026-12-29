@@ -2,6 +2,7 @@
 name = "uinitconverter-version"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "The build's version for the uinitconverter tools' --version"
 build = "build.rs"
 

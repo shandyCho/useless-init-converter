@@ -240,6 +240,16 @@ sudo initconvert init --uninstall
 sudo dnf remove 'uinitconverter*'
 ```
 
+## License
+
+uinitconverter and its standalone tools are under the GNU Lesser General Public
+License, version 2.1 or later ([LICENSE](LICENSE), `LGPL-2.1-or-later`), as systemd
+is: some parts are ported from systemd's sources or take its data. The Rust
+crates in the programs are under licenses that go with it (MIT, or a choice that
+includes MIT), and each RPM has their texts in
+`/usr/share/licenses/PACKAGE/THIRD-PARTY-LICENSES`. The s6 packages, which you build
+yourself, are under the ISC license.
+
 ## More
 
 - [docs/etc-us.md](docs/etc-us.md): how it works, implemented features, the `s6`

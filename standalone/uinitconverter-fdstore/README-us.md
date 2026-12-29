@@ -56,3 +56,8 @@ connect to `init_t`'s sockets). With uinitconverter, the
 It implements [the fd store protocol, version 1](../../docs/fdstore-protocol-us.md), which another
 server can implement to take its place. This one answers each request in a
 thread of its own, and up to 16 requests for one key may be waiting.
+
+## License
+
+`LGPL-2.1-or-later` ([LICENSE](LICENSE)). The RPM has the licenses of the Rust crates in the
+program in `THIRD-PARTY-LICENSES`.

@@ -1,6 +1,7 @@
 //! systemd's SELinux access checks on D-Bus callers (src/core/selinux-access.c,
 //! with the permission each method asks for in dbus-manager.c, dbus-unit.c,
-//! dbus-job.c and dbus.c's mac_selinux_filter; systemd 262). They come before
+//! dbus-job.c and dbus.c's mac_selinux_filter; systemd 262), ported to Rust
+//! from those files (LGPL-2.1-or-later, their authors). They come before
 //! polkit and apply to root too: a confined root daemon may only do what the
 //! policy grants its domain, as under systemd.
 //!

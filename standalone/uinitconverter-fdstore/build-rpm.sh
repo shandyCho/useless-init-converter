@@ -69,6 +69,31 @@ check_dir() {
         d=$(dirname -- "$d")
     done
 }
+# What THIRD-PARTY-LICENSES says: the licence texts of the crates in the
+# binaries and of Rust's library, which want them in every copy. Run in the
+# source tree with its vendor/. Each crate must offer MIT, which goes with our
+# LGPL-2.1-or-later; look at any other one before letting it in.
+third_party() {
+    local list p l d f rust
+    list=$(cargo tree --offline --locked -e normal,no-proc-macro --no-dedupe --prefix none -f '{p}|{l}' \
+        | grep -v -e '^$' -e ' (/' | sort -u) || return 1
+    echo "The programs in this package contain these Rust crates and Rust's standard library."
+    while IFS='|' read -r p l; do
+        [[ $l == *MIT* ]] || { echo "error: $p is under '$l': see third_party" >&2; return 1; }
+        d=vendor/${p% v*}
+        [ ! -d "$d-${p##* v}" ] || d+=-${p##* v}
+        printf '\n======== %s (%s)\n' "$p" "$l"
+        f=$(find "$d" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -name 'COPYRIGHT*' \) \
+            ! -name '*APACHE*' ! -name '*Apache*' | sort)
+        [ -n "$f" ] || { echo "error: no licence text in $d" >&2; return 1; }
+        while read -r f; do echo; cat "$f"; done <<<"$f"
+    done <<<"$list"
+    rust=$(rustc --print sysroot)/share
+    for f in "$rust"/{licenses,doc}/rust/LICENSE-MIT ''; do [ ! -f "$f" ] || break; done
+    [ -n "$f" ] || { echo "error: no LICENSE-MIT of Rust in $rust" >&2; return 1; }
+    printf '\n======== Rust standard library (MIT OR Apache-2.0), The Rust Project Developers\n\n'
+    cat "$f"
+}
 command -v rpmbuild >/dev/null || die "rpmbuild missing: sudo dnf install rpm-build"
 command -v cargo >/dev/null || die "cargo missing: sudo dnf install cargo rust"
 
@@ -98,7 +123,7 @@ stage=$(mktemp -d "$OUT/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 src=$stage/$NAME-$VERSION
 mkdir -p "$src/.cargo"
-cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/sysusers.conf" "$HERE/src" "$src/"
+cp -a "$HERE/Cargo.toml" "$HERE/Cargo.lock" "$HERE/sysusers.conf" "$HERE/src" "$HERE/LICENSE" "$src/"
 (cd "$src" && cargo vendor --quiet --locked vendor)
 cat >"$src/.cargo/config.toml" <<'EOF'
 [source.crates-io]
@@ -107,6 +132,7 @@ replace-with = "vendored-sources"
 [source.vendored-sources]
 directory = "vendor"
 EOF
+(cd "$src" && third_party) >"$src/THIRD-PARTY-LICENSES" || die "no THIRD-PARTY-LICENSES"
 tar czf "$OUT/SOURCES/$NAME-$VERSION.tar.gz" -C "$stage" "$NAME-$VERSION"
 
 # The release goes into the spec, so a source RPM carries it too.

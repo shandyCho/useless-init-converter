@@ -148,7 +148,10 @@ does not see new releases: download the next release's files and run
 `sudo dnf upgrade ./*.rpm`, then `sudo initconvert init --yes`. The skarnet
 packages need rebuilding only when `dist/skarnet.versions` changes.
 
-The specs still say `License: TBD`; choose a license before publishing.
+The license is `LGPL-2.1-or-later` (see the [README](../README-us.md#license)). The
+specs' `License:` also names those of the crates in the binaries, and the build
+script puts their texts in `THIRD-PARTY-LICENSES`. It stops at a crate that
+doesn't offer MIT: check that such a license goes with ours before adding it.
 
 ## Installing local builds
 

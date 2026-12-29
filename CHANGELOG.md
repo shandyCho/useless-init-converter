@@ -7,6 +7,11 @@
 
 ## 미출시
 
+### 추가
+- **라이선스: `LGPL-2.1-or-later`.** 일부가 systemd에서 옮겨 온 것이어서 systemd와 같은 라이선스를 씁니다.
+  이제 RPM에 프로그램에 들어가는 Rust 크레이트의 라이선스도 들어 있습니다(`THIRD-PARTY-LICENSES`). 전에는
+  빠져 있었습니다.
+
 ### 수정
 - **절전할 때마다 `systemd-suspend.service`가 실패로 표시됐습니다.** 절전 자체는 됐습니다. 이제
   `FreezeUnit`과 `ThawUnit`은 "지원하지 않음"으로 답하고, 그러면 systemd-sleep은 사용자 세션을

@@ -2,6 +2,7 @@
 name = "uinitconverter-journal-relay"
 version = "0.3.0"
 edition = "2021"
+license = "LGPL-2.1-or-later"
 description = "journald's client sockets without journald: forwards log messages to syslog"
 
 # The command is initconvert-journal-relay; the crate and the package keep their names.

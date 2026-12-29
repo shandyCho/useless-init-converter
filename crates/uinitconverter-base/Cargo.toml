@@ -2,6 +2,7 @@
 name = "uinitconverter-base"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "Unit files, uinitconverter.conf, state files and the database index: what every uinitconverter crate shares"
 
 [dependencies]

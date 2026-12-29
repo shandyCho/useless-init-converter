@@ -137,7 +137,10 @@ rsyslog, earlyoom 같은 다른 의존 패키지는 dnf가 Fedora 저장소에�
 받아 `sudo dnf upgrade ./*.rpm`을 실행한 뒤 `sudo initconvert init --yes`를 실행하세요. skarnet
 패키지는 `dist/skarnet.versions`가 바뀔 때만 다시 빌드하면 됩니다.
 
-spec에는 아직 `License: TBD`라고 되어 있습니다. 공개하기 전에 라이선스를 정하세요.
+라이선스는 `LGPL-2.1-or-later`입니다([README](../README.md#라이선스) 참고). spec의 `License:`에는 바이너리에
+들어가는 크레이트의 라이선스도 적혀 있고, 빌드 스크립트가 그 본문을 `THIRD-PARTY-LICENSES`에 넣습니다. MIT를
+고를 수 없는 크레이트가 있으면 빌드가 멈춥니다. 그런 라이선스는 우리 것과 함께 쓸 수 있는지 확인한 뒤에
+추가하세요.
 
 ## 직접 빌드한 패키지 설치
 

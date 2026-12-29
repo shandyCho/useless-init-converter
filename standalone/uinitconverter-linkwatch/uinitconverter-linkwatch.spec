@@ -7,8 +7,8 @@ Name:           uinitconverter-linkwatch
 Version:        0.3.2
 Release:        %{?build_release}%{!?build_release:1}%{?dist}
 Summary:        Unblocks s6-rc-update waits that missed a supervisor's start
-# Choose a license before distributing.
-License:        TBD
+# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
+License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -38,6 +38,7 @@ cargo test --release --offline
 install -Dm0755 target/release/initconvert-linkwatch %{buildroot}%{_libexecdir}/uinitconverter/initconvert-linkwatch
 
 %files
+%license LICENSE THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvert-linkwatch
 

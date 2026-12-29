@@ -98,3 +98,8 @@ initconvert-linkwatch [--after SECONDS] [--interval SECONDS] [--under DIR] [--on
 
 Each event it sends is logged to stderr:
 `initconvert-linkwatch: s6-rc-update (pid N) waited 12 s for DIR, whose supervisor runs: sent its start event`.
+
+## License
+
+`LGPL-2.1-or-later` ([LICENSE](LICENSE)). The RPM has the licenses of the Rust crates in the
+program in `THIRD-PARTY-LICENSES`.

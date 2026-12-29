@@ -9,8 +9,8 @@ Name:           uinitconverterd
 Version:        %{uinitconverter_version}
 Release:        %{uinitconverter_release}%{?dist}
 Summary:        The org.freedesktop.systemd1 D-Bus API for s6-rc
-# Choose a license before distributing.
-License:        TBD
+# Ours, and the crates in the binary (THIRD-PARTY-LICENSES).
+License:        LGPL-2.1-or-later AND (MIT OR Apache-2.0) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (Unlicense OR MIT) AND MIT AND Unicode-3.0
 Source0:        uinitconverter-%{version}.tar.gz
 
 BuildRequires:  cargo
@@ -64,6 +64,7 @@ install -Dm0755 target/release/initconvertd %{buildroot}%{_libexecdir}/uinitconv
 install -Dm0644 dist/dbus/uinitconverter.conf %{buildroot}%{_datadir}/dbus-1/system.d/uinitconverter.conf
 
 %files
+%license LICENSE THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvertd
 %{_datadir}/dbus-1/system.d/uinitconverter.conf

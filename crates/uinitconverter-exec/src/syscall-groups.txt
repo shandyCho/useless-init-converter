@@ -1,5 +1,6 @@
 # systemd's system call groups, from `systemd-analyze syscall-filter` of
 # systemd-262-3.fc45.x86_64. Regenerate with tests/update-syscall-groups.sh.
+# The list is systemd's (LGPL-2.1-or-later, its authors).
 @default
     @sandbox
     arch_prctl

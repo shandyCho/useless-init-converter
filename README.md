@@ -231,6 +231,15 @@ sudo initconvert init --uninstall
 sudo dnf remove 'uinitconverter*'
 ```
 
+## 라이선스
+
+uinitconverter와 독립 도구의 라이선스는 GNU LGPL 2.1 또는 그 이후 버전입니다([LICENSE](LICENSE),
+`LGPL-2.1-or-later`). systemd와 같은 라이선스이며, 일부가 systemd 소스에서 옮겨 온 것이거나 systemd의
+데이터를 쓰기 때문입니다. 프로그램에 들어가는 Rust 크레이트는 모두 이 라이선스와 함께 쓸 수
+있습니다(MIT이거나 MIT를 고를 수 있음). 각 RPM은 그 라이선스 본문을
+`/usr/share/licenses/패키지/THIRD-PARTY-LICENSES`에 담고 있습니다. 직접 빌드하는 s6 패키지의
+라이선스는 ISC입니다.
+
 ## 더 보기
 
 - [docs/etc.md](docs/etc.md): 동작 방식, 구현된 기능, `s6` 명령, 설정, 소스 구조
