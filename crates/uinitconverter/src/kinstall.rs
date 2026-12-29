@@ -10,7 +10,6 @@
 //!   kernel-install add VERSION IMAGE  /  kernel-install remove VERSION
 //! The UINITCONVERTER_* variables move every path, for tests.
 
-use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -91,54 +90,6 @@ fn envget(p: &Paths, var: &str) -> Option<String> {
 
 fn envset(p: &Paths, kv: &str) {
     run(&p.editenv, &["-", "set", kv]);
-}
-
-/// Compare as `ls -v` (GNU version sort, close enough for BLS ids): runs of
-/// digits by value, everything else byte by byte; "~" sorts before anything,
-/// the end of the name too.
-fn vercmp(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    loop {
-        match (a.get(i), b.get(j)) {
-            (None, None) => return Ordering::Equal,
-            (Some(b'~'), Some(b'~')) => {
-                i += 1;
-                j += 1;
-            }
-            (Some(b'~'), _) => return Ordering::Less,
-            (_, Some(b'~')) => return Ordering::Greater,
-            (None, _) => return Ordering::Less,
-            (_, None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let si = i;
-                while a.get(i).is_some_and(u8::is_ascii_digit) {
-                    i += 1;
-                }
-                let sj = j;
-                while b.get(j).is_some_and(u8::is_ascii_digit) {
-                    j += 1;
-                }
-                let na = std::str::from_utf8(&a[si..i])
-                    .unwrap()
-                    .trim_start_matches('0');
-                let nb = std::str::from_utf8(&b[sj..j])
-                    .unwrap()
-                    .trim_start_matches('0');
-                let o = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(x), Some(y)) => {
-                if x != y {
-                    return x.cmp(y);
-                }
-                i += 1;
-                j += 1;
-            }
-        }
-    }
 }
 
 /// The entries in DIR whose name ends in SUFFIX, sorted by name.
@@ -259,13 +210,14 @@ fn remove(p: &Paths, kver: &str) {
         && saved.ends_with("~uinitconverter")
         && !p.entries.join(format!("{saved}.conf")).exists()
     {
-        let mut left: Vec<String> = entries_ending(&p.entries, "~uinitconverter.conf")
-            .iter()
-            .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .collect();
-        left.sort_by(|a, b| vercmp(a, b));
-        if let Some(new) = left.last() {
-            envset(p, &format!("saved_entry={}", new.trim_end_matches(".conf")));
+        // -v: by version.
+        let left = output("ls", &["-v", &p.entries.to_string_lossy()]).unwrap_or_default();
+        let mut left = left
+            .lines()
+            .filter_map(|n| n.strip_suffix(".conf"))
+            .filter(|n| n.ends_with("~uinitconverter"));
+        if let Some(new) = left.next_back() {
+            envset(p, &format!("saved_entry={new}"));
         }
     }
 }
@@ -289,27 +241,6 @@ pub fn main(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn version_sort_as_ls_v() {
-        let mut v = vec![
-            "a-6.10.0~uinitconverter.conf",
-            "a-6.9.0~uinitconverter.conf",
-            "a-6.10.0.conf",
-            "a-6.9.12~uinitconverter.conf",
-        ];
-        v.sort_by(|a, b| vercmp(a, b));
-        assert_eq!(
-            v,
-            [
-                "a-6.9.0~uinitconverter.conf",
-                "a-6.9.12~uinitconverter.conf",
-                "a-6.10.0~uinitconverter.conf",
-                "a-6.10.0.conf",
-            ]
-        );
-        assert_eq!(vercmp("x~", "x"), Ordering::Less);
-    }
 
     #[test]
     fn entry_rewrite() {
@@ -351,6 +282,42 @@ mod tests {
         assert_eq!(entries_ending(&e, ".conf").len(), 2);
         remove(&p, "6.1");
         assert_eq!(entries_ending(&e, ".conf").len(), 1);
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    /// The kernel of the default s6 entry is removed: the newest one left.
+    #[test]
+    fn the_newest_entry_becomes_the_default() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = std::env::temp_dir().join(format!("uinitconverter-newest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        fs::create_dir_all(&t).unwrap();
+        for k in ["6.9.12", "6.10.0", "6.9.0", "6.11.0"] {
+            fs::write(t.join(format!("m-{k}.conf")), "").unwrap();
+            fs::write(t.join(format!("m-{k}~uinitconverter.conf")), "").unwrap();
+        }
+        fs::write(t.join("default"), "s6\n").unwrap();
+        let (env, set) = (t.join("editenv"), t.join("set"));
+        let script = format!(
+            "#!/bin/sh\n[ \"$2\" = list ] && echo saved_entry=m-6.11.0~uinitconverter || echo \"$3\" >{}\n",
+            set.display()
+        );
+        fs::write(&env, script).unwrap();
+        fs::set_permissions(&env, fs::Permissions::from_mode(0o755)).unwrap();
+        let p = Paths {
+            entries: t.clone(),
+            opts: t.join("opts"),
+            default: t.join("default"),
+            editenv: env.to_string_lossy().into_owned(),
+            only_s6: t.join("only"),
+            mkinitramfs: "/nonexistent".into(),
+            boot: t.clone(),
+        };
+        remove(&p, "6.11.0");
+        assert_eq!(
+            fs::read_to_string(&set).unwrap(),
+            "saved_entry=m-6.10.0~uinitconverter\n"
+        );
         let _ = fs::remove_dir_all(&t);
     }
 }
