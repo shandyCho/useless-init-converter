@@ -15311,3 +15311,21 @@ Two VMs, the two daemons (ede8b9b's and this one) in turn, 12 reboots each; the 
 
 1. Owner: whether item 2 is done.
 2. Part 324's steps.
+
+## 2026-12-30, part 326: the services that are up, from s6-rc
+
+The owner had part 325's item 2 done, with the change proposed there. Commit 5d24f2d (-121 +62 lines): `s6-rc --no-lock -a list` instead of the daemon's own reader of s6-rc's `state` file. If s6-rc gives no answer (an s6-rc without the option, during a change), the last answer is used after two tries of each form, not an empty list.
+
+**Tests**, 0 failed:
+- `cargo test --workspace` 275; sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678; with a wrapped s6-rc that refuses `--no-lock -a list` 677 (the prototype failed 3).
+- VM, core RPMs 0.6.1-1.20261230063735.gb02fe0a.dirty (this change) with 0.6.1's standalone ones: `default` 121, `upgrade` from 0.6.1 76.
+- Against part 325's daemon in two VMs, 8 reboots each: the 18 instances' stop at a reboot 0.52 s (median) with both, at most 0.52 s with this one and 0.62 s with the other; one stop 41-43 ms with both. One earlier single reboot had 1.22 s; it didn't happen again and its cause is not known.
+- Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. Local, not pushed: parts 323 to 326, ede8b9b, 2b8b73a and 5d24f2d.
+
+### Next steps
+
+1. Part 324's steps.
