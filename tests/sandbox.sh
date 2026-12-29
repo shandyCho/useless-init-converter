@@ -217,6 +217,30 @@ TimeoutStartSec=1
 ExecStart=/bin/sh -c 'sleep 3; exec $NOTIFY --ready --exec ";" sleep 1000'
 EOF
 
+# Type=dbus: ready with its name on the bus, and one that never takes it.
+cat > "$W/busname.py" <<'PYT'
+import sys, time
+from gi.repository import Gio, GLib
+flags = Gio.DBusConnectionFlags
+c = Gio.DBusConnection.new_for_address_sync(sys.argv[1], flags.AUTHENTICATION_CLIENT | flags.MESSAGE_BUS_CONNECTION, None, None)
+time.sleep(1)
+c.call_sync("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "RequestName", GLib.Variant("(su)", (sys.argv[2], 0)), None, 0, 10000, None)
+time.sleep(1000)
+PYT
+cat > "$U/busready.service" <<EOF
+[Service]
+Type=dbus
+BusName=org.example.Ready
+ExecStart=/usr/bin/python3 $W/busname.py unix:path=$R/bus org.example.Ready
+EOF
+cat > "$U/busnever.service" <<EOF
+[Service]
+Type=dbus
+BusName=org.example.Never
+TimeoutStartSec=3
+ExecStart=/bin/sleep 1000
+EOF
+
 cat > "$U/once.service" <<EOF
 [Unit]
 Description=Oneshot with RemainAfterExit

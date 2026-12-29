@@ -7,8 +7,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## 0.6.1 (2026-12-29)
 
-Changes since 0.6.0: no failed unit after a suspend. Details in
-`work_history.md`, parts 314-319.
+Changes since 0.6.0: no failed unit after a suspend, and a security fix. Details in
+`work_history.md`, parts 314-321.
 
 ### Added
 - **The RPMs have the licenses of the Rust crates in the programs**
@@ -26,8 +26,13 @@ Changes since 0.6.0: no failed unit after a suspend. Details in
   for which systemd-sleep goes on without freezing the user sessions.
 
 ### Security
+- **Any local user could hold up the start of a `Type=dbus` service,** past its
+  `TimeoutStartSec=`, and with it the starts and stops of other services. The helper that
+  waits for the service's name on the bus now takes no file descriptors from the bus, and
+  its timeout holds even if the bus doesn't answer. The timers, path units and device
+  helper take none either. Every older release is affected.
 - **What the second security review found is now public,** in the Security section of
-  0.5.3 below, which has the fixes. 0.6.1 has no new ones.
+  0.5.3 below, which has the fixes.
 
 ## 0.6.0 (2026-12-29)
 

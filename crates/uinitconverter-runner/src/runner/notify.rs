@@ -736,10 +736,7 @@ impl Runner {
     /// Type=dbus: ready once BusName= appears on the system bus.
     pub(super) fn start_dbus_helper(&mut self, main_pid: u32) {
         let notify = self.notify_fd;
-        let tries = self
-            .start_timeout()
-            .map(|t| (t.as_millis() / 100) as u32)
-            .unwrap_or(u32::MAX);
+        let limit = self.start_timeout();
         let Some(bus_name) = self.unit.get("Service", "BusName") else {
             let _ = self.start_exec_helper();
             return;
@@ -752,27 +749,43 @@ impl Runner {
                 Ok(rt) => rt,
                 Err(_) => return,
             };
-            // Ok(true) ready, Ok(false) died, Err timeout/bus error.
-            let outcome: Result<bool, &str> = rt.block_on(async {
-                let Ok(conn) = zbus::Connection::system().await else {
-                    return Err("no bus");
-                };
-                let Ok(proxy) = zbus::fdo::DBusProxy::new(&conn).await else {
-                    return Err("no system bus");
-                };
-                let Ok(name) = zbus::names::BusName::try_from(bus_name.as_str()) else {
-                    return Err("bad BusName=");
-                };
-                for _ in 0..tries {
-                    if unsafe { libc::kill(main_pid as i32, 0) } < 0 {
-                        return Ok(false);
-                    }
-                    if proxy.name_has_owner(name.clone()).await.unwrap_or(false) {
-                        return Ok(true);
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let poll = std::time::Duration::from_millis(100);
+            let ready = async {
+                let name = zbus::names::BusName::try_from(bus_name.as_str())
+                    .map_err(|_| "bad BusName=")?;
+                // Without descriptors: closing one that another user sent
+                // could hang this helper, and the start with it.
+                let conn = crate::client::connect_bus(&self.cfg)
+                    .await
+                    .map_err(|_| "no bus")?;
+                let proxy = zbus::fdo::DBusProxy::new(&conn)
+                    .await
+                    .map_err(|_| "no system bus")?;
+                while !proxy.name_has_owner(name.clone()).await.unwrap_or(false) {
+                    tokio::time::sleep(poll).await;
                 }
-                Err("start timeout")
+                Ok(true)
+            };
+            let died = async {
+                while unsafe { libc::kill(main_pid as i32, 0) } == 0 {
+                    tokio::time::sleep(poll).await;
+                }
+            };
+            let late = async {
+                match limit {
+                    Some(t) => tokio::time::sleep(t).await,
+                    None => std::future::pending().await,
+                }
+            };
+            // Ok(true) ready, Ok(false) died, Err timeout/bus error. A bus
+            // that doesn't answer holds up neither of the last two.
+            let outcome: Result<bool, &str> = rt.block_on(async {
+                tokio::select! {
+                    biased;
+                    () = died => Ok(false),
+                    r = ready => r,
+                    () = late => Err("start timeout"),
+                }
             });
             match outcome {
                 Ok(true) => {}

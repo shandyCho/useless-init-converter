@@ -1470,6 +1470,71 @@ expect_eq "the daemon closes nothing of them itself" "$r" "answers ends"
 restart_daemon "$W/uinitconverter.conf"
 expect_state hello.service active/running
 
+section "Type=dbus"
+call StartUnit ss busready.service replace
+sleep 0.5
+expect_state busready.service activating/start 1
+expect_state busready.service active/running
+call StopUnit ss busready.service replace
+# While busnever.service starts, each new name on the bus (its helper's is one)
+# gets a socket that takes 20 s to close. The start's timeout of 3 s must hold
+# all the same: until it ends, s6-rc's lock is taken. The receivers are stopped
+# until the sender is gone, as the last one to close it is who waits.
+r=$(timeout 60 python3 -c '
+import os, signal, socket, struct, sys, time
+from gi.repository import Gio, GLib
+l = socket.create_server(("127.0.0.1", 0))
+l.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+if os.fork() == 0:
+    # The other ends, which read nothing.
+    null = os.open("/dev/null", os.O_RDWR)
+    for fd in 0, 1, 2: os.dup2(null, fd)
+    signal.alarm(25)
+    peers = []
+    while True: peers.append(l.accept())
+c = Gio.DBusConnection.new_for_address_sync(sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+def call(dest, path, iface, method, *args):
+    return c.call_sync(dest, path, iface, method, GLib.Variant("(%s)" % ("s" * len(args)), args), None, 0, 10000, None).unpack()[0]
+def bus(method, *args): return call("org.freedesktop.DBus", "/", "org.freedesktop.DBus", method, *args)
+def names(): return {n for n in bus("ListNames") if n[0] == ":"}
+stopped = set()
+def send(name):
+    pid = bus("GetConnectionUnixProcessID", name)
+    os.kill(pid, signal.SIGSTOP)
+    stopped.add(pid)
+    s = socket.create_connection(l.getsockname())
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 20))
+    s.setblocking(False)
+    try:
+        while True: s.send(bytes(65536))
+    except BlockingIOError: pass
+    m = Gio.DBusMessage.new_signal("/", "a.b", "C")
+    m.set_destination(name)
+    m.set_body(GLib.Variant("(h)", (0,)))
+    m.set_unix_fd_list(Gio.UnixFDList.new_from_array([s.detach()]))
+    keep.append(m)
+    c.send_message(m, Gio.DBusSendMessageFlags.NONE)
+    # The bus has passed it on, or dropped it, once it answers.
+    bus("GetId")
+keep = []
+known = names()
+call("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", "busnever.service", "replace")
+end = time.monotonic() + 1.5
+while time.monotonic() < end:
+    for n in names() - known:
+        known.add(n)
+        send(n)
+    time.sleep(0.05)
+print(*stopped, flush=True)
+# Closes without waiting, as every exit.
+os._exit(0)' "unix:path=$R/bus" 2>&1)
+# shellcheck disable=SC2086
+kill -CONT $r && ok "the start's helper was sent a descriptor" || bad "no descriptor sent: $r"
+expect_state busnever.service failed/failed 40
+expect_eq "its start timed out" "$(prop busnever.service Service Result)" "timeout"
+call ResetFailedUnit s busnever.service
+
 section "s6-rc repository"
 # The translated units are a store in an s6-rc repository; the set
 # "current" decides what boots. systemd's enable state only gives a new
