@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use zbus::message::Type as MsgType;
 use zbus::MessageStream;
@@ -46,7 +46,7 @@ pub async fn listen(d: Arc<Daemon>, path: PathBuf) {
     }
 }
 
-async fn read_line(s: &mut UnixStream) -> std::io::Result<String> {
+async fn read_line<S: AsyncRead + Unpin>(s: &mut S) -> std::io::Result<String> {
     let mut buf = Vec::new();
     loop {
         let b = s.read_u8().await?;
@@ -61,32 +61,50 @@ async fn read_line(s: &mut UnixStream) -> std::io::Result<String> {
     }
 }
 
-async fn handshake(s: &mut UnixStream, guid: &str) -> Result<(), String> {
+/// The server's states of the D-Bus specification's authentication.
+#[derive(Clone, Copy, PartialEq)]
+enum Sasl {
+    WaitingForAuth,
+    WaitingForData,
+    WaitingForBegin,
+}
+
+/// The peer's uid is known and allowed already: what it says it is doesn't
+/// matter, only the order of what it says.
+async fn handshake<S>(s: &mut S, guid: &str) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    use Sasl::*;
     let e = |e: std::io::Error| e.to_string();
     if s.read_u8().await.map_err(e)? != 0 {
         return Err("missing leading NUL byte".into());
     }
     let ok = format!("OK {guid}\r\n");
-    let mut authed = false;
+    let rejected: &[u8] = b"REJECTED EXTERNAL\r\n";
+    let mut state = WaitingForAuth;
     loop {
         let line = read_line(s).await.map_err(e)?;
         let mut words = line.split_whitespace();
-        let reply: &[u8] = match (words.next(), words.next(), words.next()) {
-            (Some("AUTH"), Some("EXTERNAL"), Some(_)) => {
-                authed = true;
-                ok.as_bytes()
+        let command = (words.next(), words.next(), words.next());
+        let (next, reply): (_, &[u8]) = match (state, command) {
+            (WaitingForAuth, (Some("AUTH"), Some("EXTERNAL"), Some(_))) => {
+                (WaitingForBegin, ok.as_bytes())
             }
-            (Some("AUTH"), Some("EXTERNAL"), None) => b"DATA\r\n",
-            (Some("AUTH"), _, _) => b"REJECTED EXTERNAL\r\n",
-            (Some("DATA"), _, _) => {
-                authed = true;
-                ok.as_bytes()
+            (WaitingForAuth, (Some("AUTH"), Some("EXTERNAL"), None)) => {
+                (WaitingForData, b"DATA\r\n")
             }
-            (Some("NEGOTIATE_UNIX_FD"), _, _) if authed => b"AGREE_UNIX_FD\r\n",
-            (Some("BEGIN"), _, _) if authed => return Ok(()),
-            (Some("CANCEL"), _, _) | (Some("ERROR"), _, _) => b"REJECTED EXTERNAL\r\n",
-            _ => b"ERROR\r\n",
+            (WaitingForAuth, (Some("AUTH"), ..)) => (WaitingForAuth, rejected),
+            (WaitingForData, (Some("DATA"), ..)) => (WaitingForBegin, ok.as_bytes()),
+            (WaitingForBegin, (Some("NEGOTIATE_UNIX_FD"), ..)) => {
+                (WaitingForBegin, b"AGREE_UNIX_FD\r\n")
+            }
+            (WaitingForBegin, (Some("BEGIN"), ..)) => return Ok(()),
+            (_, (Some("BEGIN"), ..)) => return Err("BEGIN before authentication".into()),
+            (_, (Some("CANCEL" | "ERROR"), ..)) => (WaitingForAuth, rejected),
+            _ => (state, b"ERROR\r\n"),
         };
+        state = next;
         s.write_all(reply).await.map_err(e)?;
     }
 }
@@ -140,4 +158,59 @@ async fn serve(d: Arc<Daemon>, mut stream: UnixStream) {
         }
     }
     d.private.lock().unwrap().retain(|(i, _)| *i != id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The handshake's end and its replies to `lines`, sent at once as
+    /// sd-bus does.
+    async fn said(lines: &str) -> (Result<(), String>, String) {
+        let (mut client, mut server) = tokio::io::duplex(4096);
+        let sent = format!("\0{}\r\n", lines.replace('|', "\r\n"));
+        client.write_all(sent.as_bytes()).await.unwrap();
+        client.shutdown().await.unwrap();
+        let end = handshake(&mut server, "g").await;
+        drop(server);
+        let mut replies = String::new();
+        client.read_to_string(&mut replies).await.unwrap();
+        (end, replies.trim_end().replace("\r\n", "|"))
+    }
+
+    #[tokio::test]
+    async fn the_handshake_keeps_its_order() {
+        for (lines, replies) in [
+            // sd-bus, GDBus, and one that tries another mechanism first.
+            (
+                "AUTH EXTERNAL|DATA|NEGOTIATE_UNIX_FD|BEGIN",
+                "DATA|OK g|AGREE_UNIX_FD",
+            ),
+            (
+                "AUTH|AUTH EXTERNAL 30|NEGOTIATE_UNIX_FD|BEGIN",
+                "REJECTED EXTERNAL|OK g|AGREE_UNIX_FD",
+            ),
+            (
+                "AUTH ANONYMOUS|AUTH EXTERNAL 30|BEGIN",
+                "REJECTED EXTERNAL|OK g",
+            ),
+            (
+                "AUTH EXTERNAL 30|CANCEL|AUTH EXTERNAL 30|BEGIN",
+                "OK g|REJECTED EXTERNAL|OK g",
+            ),
+        ] {
+            assert_eq!(said(lines).await, (Ok(()), replies.to_string()), "{lines}");
+        }
+        for (lines, replies) in [
+            ("DATA|BEGIN", "ERROR"),
+            ("NEGOTIATE_UNIX_FD|BEGIN", "ERROR"),
+            ("AUTH EXTERNAL|BEGIN", "DATA"),
+            ("AUTH EXTERNAL 30|CANCEL|BEGIN", "OK g|REJECTED EXTERNAL"),
+            ("AUTH EXTERNAL 30|ERROR|BEGIN", "OK g|REJECTED EXTERNAL"),
+        ] {
+            let (end, got) = said(lines).await;
+            assert!(end.is_err(), "{lines}");
+            assert_eq!(got, replies, "{lines}");
+        }
+    }
 }
