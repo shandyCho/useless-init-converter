@@ -15709,3 +15709,28 @@ The owner pushed up to 1b13ada and asked for release 0.6.3, to run its RPMs on t
 1. Owner: use it for as long as wanted; if liked, an `s6 set apply`, after which bluetooth must be active for systemctl.
 2. Then push and publish v0.6.3 on 5d49ed4 with these assets (docs/PACKAGEBUILD pair, 2.4). If something has to be fixed first: a new commit, a new build, the tests again.
 3. Part 341's 2 to 4.
+
+## 2026-12-30, part 343: an analysis of the attack surface and its open questions; fstab lines in a user's directory; no bus policy of our own
+
+The owner had the attack surface analysed (the claude-security plugin, three stages, on f3efb1a; it read the code and ran nothing). Its findings are all rated low. The results are local and git-ignored, and stay as they were written. The owner went through its five open questions:
+- **The initramfs's rescue shell** asks for no password: it stays so, and docs/etc says it (b1f4157).
+- **Logins of ordinary users on tty9** before the filesystems are mounted: still allowed; the mount code was changed instead (1 below).
+- **Our bus policy file** was wider than systemd's: removed (2 below).
+- Two were questions of fact about this machine, answered by looking: under the loaded SELinux policy the domain in question is refused nothing that matters here, and dbus-broker's launcher asks as root (known since the reload change; `may_reload()` leaves it out).
+
+**1. `mount-fs`** (0ff7ff2). `mount_fstab` checked a line's mount point, and mount(8) then looked the path up again. Where only root can change the path (`owndir::is_fixed()`) nothing changed. Elsewhere, as in a home directory, the line is mounted at /run/uinitconverter-fstab.mnt and bound from there on the descriptor that was checked (`mountunit::mount_also_at()`); the staging mount goes again. Such a mount point must exist: `X-mount.mkdir` doesn't make it.
+
+**2. `dist/dbus/uinitconverter.conf` is gone** (61d50f2). systemd's own file, which is always installed, lets root own org.freedesktop.systemd1 and call everything, and lists what others may send. Ours let everybody send anything, on the systemd boot too. Now the bus refuses to other users what isn't listed: `org.uinitconverter.Manager` (its callers, initconvert-devices and rc.shutdown, are root) and `EnqueueMarkedJobs` (`systemctl reload-or-restart --marked`), to a user in `ALLOW_UIDS` as well. The calls of the callers in "Scope" that aren't root's are all listed.
+
+**Tests**, 0 failed: cargo core 278, one of them extended (a directory swapped for a symlink after the check; also run as a mapped root in a mount namespace, where it really mounts). VM, SELinux enforcing, core RPMs 0.6.3-1.20261230223012.g61d50f2 with 0.6.3's standalone ones: `default` 133, with `BUS=broker SYSLOG=syslog-ng` 133, `upgrade` from 0.6.3 81. New checks there: an fstab line in a user's home is mounted once; the bus refuses a user's unlisted calls; a user's systemctl still reads, and `stop` asks polkit. Not run: the sandbox suites, the other VM modes, the real machine.
+- `owndir::tests::opens_as_open2_in_our_own_directories` fails under `unshare --map-root-user --map-auto -m`, on the code before this too; it passes in a normal `cargo test`.
+
+### Current state
+
+0.6.2 is published; 0.6.3 (5d49ed4) is built and runs on the real machine. This part's changes are for the version after it. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: push, and publish v0.6.3 on 5d49ed4 (part 342's 2).
+2. The rest of the analysis's findings, one at a time, as the owner decides.
+3. Part 341's 2 to 4.
