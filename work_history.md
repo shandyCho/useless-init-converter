@@ -15354,3 +15354,22 @@ The owner asked the same of the `initconvert` command as part 325 of the daemon,
 
 1. Part 324's steps.
 2. Owner: whether the module should allow that getrlimit for every domain (log lines only).
+
+## 2026-12-30, part 328: what uinitconverter-base could leave to s6
+
+The owner asked the same of `uinitconverter-base`, and had the two proposed changes made. Most of that crate reads unit files and defines the formats between our tools, for which s6 has nothing.
+
+- **0f1bf5a: `s6_control()` is gone.** `s6-svscanctl -an` in a reload (gen's `detach_down`) and `s6-svc -d` in a shutdown (`settle_started`) write to the control fifos. It was made for initconvertd's stops (part 189), which are s6-svc's again since 2b8b73a.
+- **cac2e97: `sd_notify()` is gone.** Nothing called it.
+
+**Not done, with the reason:** initconvertd's stderr to s6-log by an s6-rc logger (its messages would leave the journal, and the service definition changes); `supervise/status` (part 246, the owner's decision); s6-setlock for s6-rc's lock (it is held over several steps, and s6-setlock doesn't name the holder); the fd store's client (part 308's measurements); `systemd-analyze calendar` for calendar.rs (systemd's, not s6's).
+
+**Tests**, 0 failed: `cargo test --workspace` 273 (one test of removed code gone); sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678; VM (core RPMs 0.6.1-1.20261230091119.g3af1500.dirty) `default` 125, `upgrade` from 0.6.1 78. By hand in the VM: a Type=notify service that never gets ready, started with `s6-svc -u` behind s6-rc's back, then a reboot: "stopping vmstuck.service, not up in s6-rc", it got its SIGTERM, and the VM answered again after 20 s. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. The owner pushed up to 6b34375. Local, not pushed: 13df9dc and everything after it. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+Part 327's.
