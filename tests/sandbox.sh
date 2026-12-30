@@ -946,6 +946,14 @@ Type=oneshot
 ExecStart=/bin/false
 EOF
 
+# Its unit file is made by check.sh, after the last reload.
+cat > "$W/dbus-services/org.example.New.service" <<EOF
+[D-BUS Service]
+Name=org.example.New
+Exec=/bin/false
+SystemdService=newact.service
+EOF
+
 # --- units wanted by devices (udev SYSTEMD_WANTS), from a fake udev database ---
 mkdir -p "$W/udev/tags/systemd" "$W/udev/data"
 udev_dev() { # udev_dev ID DATA-LINES...

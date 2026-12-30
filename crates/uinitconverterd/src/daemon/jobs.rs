@@ -164,15 +164,11 @@ impl Daemon {
                 let why = if self.cfg.is_excluded(&id) {
                     "excluded by uinitconverter configuration".to_string()
                 } else {
-                    // What gen makes of the unit files as they are now.
-                    let report = self
-                        .gen_command(&["plan"])
-                        .stdin(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .output()
-                        .await
-                        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                        .unwrap_or_default();
+                    // What the last reload made of it (for a caller who may
+                    // reload, the one just above). Not `gen plan`: any user
+                    // can have a bus activation refused.
+                    let report = self.cfg.state_dir.join("current/report.txt");
+                    let report = std::fs::read_to_string(report).unwrap_or_default();
                     let entry = crate::genout::plan_entry(&report, &id);
                     not_managed_why(
                         entry.skipped.as_deref(),
@@ -745,8 +741,8 @@ impl Daemon {
 }
 
 /// Why a unit with a unit file has no s6 service in the running database.
-/// `skipped`: gen's reason for not translating it; `planned`: gen
-/// translates it; `held_back`: the boot database isn't the running one (a
+/// `skipped`: gen's reason, at the last reload, for not translating it;
+/// `planned`: gen translated it then; `held_back`: the boot database isn't the running one (a
 /// reload that would restart running services is installed for the next
 /// boot only, work_history part 238; or this boot runs
 /// `uinitconverter.db=previous`).
@@ -760,7 +756,9 @@ pub(super) fn not_managed_why(skipped: Option<&str>, planned: bool, held_back: b
         (None, true, false) => {
             "it is not in the running s6 database yet (run systemctl daemon-reload)".to_string()
         }
-        (None, false, _) => "not translated to s6-rc".to_string(),
+        (None, false, _) => "the last reload didn't translate it to s6-rc (run systemctl \
+             daemon-reload if its unit file is newer)"
+            .to_string(),
     }
 }
 
@@ -918,13 +916,8 @@ mod tests {
         );
         assert!(not_managed_why(None, true, true).contains("next boot"));
         assert!(not_managed_why(None, true, false).contains("daemon-reload"));
-        assert_eq!(
-            not_managed_why(None, false, true),
-            "not translated to s6-rc"
-        );
-        assert_eq!(
-            not_managed_why(None, false, false),
-            "not translated to s6-rc"
-        );
+        for held_back in [true, false] {
+            assert!(not_managed_why(None, false, held_back).contains("the last reload didn't"));
+        }
     }
 }

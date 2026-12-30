@@ -1083,6 +1083,32 @@ e=$($B --timeout=20 call org.example.Fail / org.example.Fail Ping 2>&1)
 t=$(($(date +%s) - t0))
 [ "$t" -lt 10 ] && ok "failed activation answered in ${t}s ($e)" || bad "failed activation took ${t}s ($e)"
 
+# A unit file newer than the last reload. The refusal's reason is in the
+# report of that reload; gen, which any user could have run so, isn't started.
+printf '[Service]\nExecStart=/bin/sh -c "echo new >> %s/newact.out; exec sleep 1000"\n' "$R" > "$W/units/newact.service"
+activate_new() { $B --timeout=10 call org.example.New / org.example.New Ping 2>&1; }
+report=$W/state/current/report.txt
+e1=$(activate_new)
+cp "$report" "$R/report.orig"
+printf '    newact.service: a reason only in the report\n' >> "$report"
+e2=$(activate_new)
+cat "$R/report.orig" > "$report"
+[ ! -e "$R/newact.out" ] && ok "activation of a unit newer than the last reload is refused" || bad "newact.service was started ($e1)"
+if [ "${SANDBOX_BUS:-daemon}" = daemon ]; then # the broker has an error of its own
+    case $e1 in *"the last reload didn't translate it"*) ok "it says that a reload may be needed" ;; *) bad "refused activation: $e1" ;; esac
+    case $e2 in *"a reason only in the report"*) ok "the reason is the last reload's, without running gen" ;; *) bad "refused activation: $e2" ;; esac
+fi
+call Reload
+activate_new >/dev/null
+sleep 1
+expect_eq "after a reload it is started" "$(cat "$R/newact.out" 2>/dev/null)" "new"
+call StopUnit ss newact.service replace >/dev/null
+rm -f "$W/units/newact.service" "$R/report.orig"
+call Reload
+# With JOURNAL=no its logger still ran: that held back this and every later
+# reload.
+s6-rc-db -l "$R/live" list all | grep -q '^newact\.' && bad "a stopped unit that is gone is still in the live database" || ok "a stopped unit that is gone leaves the live database"
+
 section "start beside a busy s6-rc change"
 L="s6-rc -l $R/live"
 in_s6rc() { $L -a list | grep -qx "$1"; }
