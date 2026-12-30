@@ -452,6 +452,8 @@ impl Relay {
                 sock_path.display()
             );
         }
+        // Whose message it is: the kernel notes that when it is sent.
+        let _ = sockopt::set_socket_passcred(&dgram, true);
         rustix::net::SocketAddrUnix::new(&sock_path)
             .and_then(|a| rustix::net::bind(&dgram, &a))
             .map_err(|e| format!("{}: {e}", sock_path.display()))?;
@@ -461,8 +463,6 @@ impl Relay {
             std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o666))
                 .map_err(|e| format!("{}: {e}", p.display()))?;
         }
-        // The sender's pid for SYSLOG_PID-less entries.
-        let _ = sockopt::set_socket_passcred(&dgram, true);
         let _ = sockopt::set_socket_recv_buffer_size(&dgram, 8 << 20);
 
         // Before anything a client sent is read.
