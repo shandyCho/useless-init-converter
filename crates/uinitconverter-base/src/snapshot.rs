@@ -294,6 +294,22 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// What `look` finds, all of it in one database: looked for again if
+    /// s6-rc-update moved the units' directory away meanwhile, when a unit
+    /// that is there would seem not to be.
+    pub fn look<T>(cfg: &'a Config, look: impl Fn(&Units<'a>) -> T) -> T {
+        let end = Instant::now() + SETTLE;
+        loop {
+            let units = Units::new(cfg);
+            let found = look(&units);
+            let there = |h: &PathBuf| h.join(HOLDER_INDEX).is_file();
+            if units.holder.as_ref().is_none_or(there) || Instant::now() >= end {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Whether the units come from a live database (else from disk).
     pub fn from_database(&self) -> bool {
         self.holder.is_some()
@@ -634,6 +650,21 @@ mod tests {
         update.join().unwrap();
         let (_, s) = Units::get_within(&cfg, "disk.service", Duration::from_millis(50));
         assert_eq!(s.unit.load_state, LoadState::NotFound);
+
+        // The same with the holder, between two looks at one Units.
+        let away = d.join("holder-moved");
+        let looks = std::cell::Cell::new(0);
+        let s = Units::look(&cfg, |u| {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                assert!(u.get("b.target").unit.is_loaded());
+                fs::rename(&h, &away).unwrap();
+                assert!(!u.get("b.target").unit.is_loaded(), "the holder is away");
+            }
+            u.get("b.target")
+        });
+        assert_eq!((s.unit, looks.get()), (ld.load("b.target"), 2));
+        fs::rename(&away, &h).unwrap();
 
         // No holder (no live database, or one older than the holder):
         // the unit files and STATE_DIR/current's index.

@@ -5,7 +5,10 @@ use super::*;
 impl Runner {
     /// Socket units that hand fds to this service.
     pub(super) fn socket_units(&self) -> Vec<Unit> {
-        let units = crate::snapshot::Units::new(&self.cfg);
+        crate::snapshot::Units::look(&self.cfg, |units| self.socket_units_in(units))
+    }
+
+    fn socket_units_in(&self, units: &crate::snapshot::Units<'_>) -> Vec<Unit> {
         let mut names = self.unit.get_words("Service", "Sockets");
         if names.is_empty() {
             let stem = self.unit.id.trim_end_matches(".service");
