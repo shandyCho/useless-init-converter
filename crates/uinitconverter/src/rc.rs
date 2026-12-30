@@ -13,9 +13,7 @@ use std::time::{Duration, Instant};
 
 use uinitconverter_base::config::{self, Config};
 use uinitconverter_base::index::stop_atom;
-use uinitconverter_base::util::{
-    lock_holder, proc_argv, s6_control, starting_oneshots, svstatus, SvRead,
-};
+use uinitconverter_base::util::{lock_holder, proc_argv, starting_oneshots, svstatus, SvRead};
 
 use crate::early::{cmdline, output, quiet, run, user_sessions};
 
@@ -386,7 +384,7 @@ fn settle_started(live: &Path) {
     for mut left in [services, loggers] {
         for n in &left {
             eprintln!("initconvert rc: stopping {n}, not up in s6-rc");
-            s6_control(&dirs.join(n).join("supervise/control"), b"d");
+            run("s6-svc", &["-d", &dirs.join(n).to_string_lossy()]);
         }
         while !left.is_empty() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));

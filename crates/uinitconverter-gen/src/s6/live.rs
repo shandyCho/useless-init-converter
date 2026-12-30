@@ -123,7 +123,7 @@ pub(super) fn relink_supervised(live: &Path) {
 /// links that s6-rc-update doesn't make (it failed before) come back with
 /// relink_all().
 pub(super) fn detach_down(cfg: &Config) -> Result<(), String> {
-    use uinitconverter_base::util::{lock_held, lock_shared, s6_control, CtlWrite};
+    use uinitconverter_base::util::{lock_held, lock_shared};
     let live = &cfg.live_dir;
     // No s6-rc change may start a service whose supervisor goes.
     let lock = live.join("lock");
@@ -147,11 +147,9 @@ pub(super) fn detach_down(cfg: &Config) -> Result<(), String> {
         let link = live.join("scandir").join(format!("{prefix}{name}"));
         fs::remove_file(&link).map_err(|e| format!("{}: {e}", link.display()))?;
     }
-    let control = live.join("scandir/.s6-svscan/control");
-    match s6_control(&control, b"an") {
-        CtlWrite::Written => {}
-        w => return Err(format!("{}: {w:?}", control.display())),
-    }
+    run(Command::new(tools::path("s6-svscanctl"))
+        .arg("-an")
+        .arg(live.join("scandir")))?;
     let held = || {
         down.iter()
             .filter(|n| lock_held(&live.join("servicedirs").join(n).join("supervise/lock")))

@@ -1,4 +1,4 @@
-//! s6-supervise's files: the lock, the status file and the control fifo.
+//! s6-supervise's files: the lock and the status file.
 
 use super::*;
 
@@ -115,51 +115,6 @@ pub fn svstatus_unpack(b: &[u8]) -> SvStatus {
     }
 }
 
-/// What writing to an s6 control FIFO (`supervise/control`,
-/// `.s6-svscan/control`) did, as s6's s6_svc_write reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CtlWrite {
-    Written,
-    /// No one reads it: its s6-supervise or s6-svscan isn't running.
-    NoReader,
-    /// No FIFO there.
-    Missing,
-    Failed,
-}
-
-/// Write `cmd` to an s6 control FIFO, as s6-svc and s6-svscanctl do
-/// (open without blocking, then a blocking write), without starting them.
-pub fn s6_control(fifo: &Path, cmd: &[u8]) -> CtlWrite {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(fifo);
-    let mut f = match f {
-        Ok(f) => f,
-        Err(e) => {
-            return match e.raw_os_error() {
-                Some(libc::ENXIO) => CtlWrite::NoReader,
-                Some(libc::ENOENT | libc::ENOTDIR | libc::EISDIR) => CtlWrite::Missing,
-                _ => CtlWrite::Failed,
-            }
-        }
-    };
-    use std::os::fd::AsRawFd;
-    let fd = f.as_raw_fd();
-    unsafe {
-        let fl = libc::fcntl(fd, libc::F_GETFL);
-        if fl < 0 || libc::fcntl(fd, libc::F_SETFL, fl & !libc::O_NONBLOCK) < 0 {
-            return CtlWrite::Failed;
-        }
-    }
-    match f.write_all(cmd) {
-        Ok(()) => CtlWrite::Written,
-        Err(_) => CtlWrite::Failed,
-    }
-}
-
 /// How many times the service died in the `interval_usec` before its latest
 /// death, that one included: s6-supervise's death tally of the current
 /// directory, as `s6-svdt` prints it (finish runs in the service dir, after
@@ -236,30 +191,6 @@ mod tests {
         // down, want up (a restart pending)
         let s = svstatus_unpack(&pack(0, 4 | 8));
         assert!(!s.up && s.wanted_up && !s.ready && s.pid == 0);
-    }
-
-    #[test]
-    fn s6_control_reports_as_s6_svc_write() {
-        let d = std::env::temp_dir().join(format!("s6ctl-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        let fifo = d.join("control");
-        assert_eq!(s6_control(&fifo, b"d"), CtlWrite::Missing);
-        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        assert_eq!(s6_control(&fifo, b"d"), CtlWrite::NoReader);
-        use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut r = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&fifo)
-            .unwrap();
-        assert_eq!(s6_control(&fifo, b"an"), CtlWrite::Written);
-        let mut got = String::new();
-        r.read_to_string(&mut got).unwrap();
-        assert_eq!(got, "an");
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
