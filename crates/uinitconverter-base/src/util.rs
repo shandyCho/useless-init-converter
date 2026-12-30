@@ -87,6 +87,15 @@ pub fn close_to_others(path: &Path) {
 /// bytes. Where a service's user can put something else, a FIFO would block
 /// root, a device could do anything, and /dev/zero has no end.
 pub fn read_regular(path: &Path, max: u64) -> io::Result<String> {
+    text(read_regular_bytes(path, max)?)
+}
+
+fn text(bytes: Vec<u8>) -> io::Result<String> {
+    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not UTF-8"))
+}
+
+/// read_regular() for a file that needn't be UTF-8 throughout.
+pub fn read_regular_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
     let open = |p: &Path, flags| {
@@ -107,18 +116,22 @@ pub fn read_regular(path: &Path, max: u64) -> io::Result<String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => open(path, libc::O_NONBLOCK)?,
         r => r?,
     };
-    read_limited(file, max)
+    read_limited_bytes(file, max)
 }
 
 /// The text of `file`, an error above `max` bytes.
 pub fn read_limited(file: fs::File, max: u64) -> io::Result<String> {
+    text(read_limited_bytes(file, max)?)
+}
+
+pub fn read_limited_bytes(file: fs::File, max: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
-    let mut text = String::new();
-    file.take(max + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > max {
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
         return Err(io::Error::other("too large"));
     }
-    Ok(text)
+    Ok(bytes)
 }
 
 pub fn read_trimmed(path: &Path) -> Option<String> {

@@ -114,8 +114,8 @@ impl Runner {
             let path = Path::new(f.strip_prefix('-').map_or(f.as_str(), str::trim));
             EarlyFile {
                 vars: owndir::open_own(path)
-                    .and_then(|f| util::read_limited(f, crate::envfile::MAX))
-                    .map(|text| crate::envfile::parse(&text)),
+                    .and_then(|f| util::read_limited_bytes(f, crate::envfile::MAX))
+                    .and_then(|text| crate::envfile::parse(&text)),
                 missing: fs::metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound),
             }
         };
