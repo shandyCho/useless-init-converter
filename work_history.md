@@ -15686,3 +15686,26 @@ The owner chose three open items and approved the plan, which reverses one recor
 2. Put off by the owner: the LGPL notice for the code from systemd (initconvertd, initconvert-runner); 0.6.0 to 0.6.2 have none.
 3. Left of the local notes: drop-ins of an alias, `RequiresMountsFor=` a masked mount unit, and rarer limits.
 4. Part 327's.
+
+## 2026-12-30, part 342: 0.6.3 built and tested; the owner tries it before it is published
+
+The owner pushed up to 1b13ada and asked for release 0.6.3, to run its RPMs on the real machine first and publish them afterwards. Release commit 5d49ed4: version, changelog and notes pairs, README pair, spec changelogs. `packages/github-release.sh` on it, exit 0. ~/uinitconverter-release/assets: 8 RPMs (core 0.6.3-1.20261230164529.g5d49ed4.fc45, fdstore 0.3.1, journal-relay 0.3.1, both rebuilt without a change) and SHA256SUMS, all sums right; also kept in ~/uinitconverter-vm/rpmbuild/core-0.6.3 for the next `upgrade`.
+
+**Tests**, 0 failed, on the release commit:
+- `cargo test` 305 (core 278, standalone 27). Sandbox 751, `SANDBOX_JOURNAL=no` 766, `SANDBOX_BUS=broker` 752.
+- tests/confine-vm.sh 155, after a fix of the script (039d9f4): since part 327 coredump's start runs execline's `redirfd` and `if`, and `echo`, which the script's image didn't have (9 checks failed). It had not been run since then. The product code was right: `default` in the VM keeps a crash's core dump.
+- VM, these RPMs, SELinux enforcing, two VMs at a time: `default` 125, with `BUS=broker SYSLOG=syslog-ng` 125, `upgrade` from 0.6.2 77, `rollback` 140, `update` 166, `old-config` 57, `stuck` 155; vm-user-manager.sh `BOOT=s6` `session` 27, `lifecycle` 75, `confined` 7.
+
+**On the real machine** (installed by the owner, booted 20:42:28, looked at read-only at 20:49): all 8 RPMs are the release's, `running`, no failed unit (system and user), no core dump, everything of `default` up, network and Bluetooth fine. uresourced's values hold for user.slice, user-1000.slice, user@1000.service and session.slice; cgroup2 has memory_recursiveprot.
+- One warning of uresourced at boot: `user@60578.service: it has no cgroup, so it isn't running` (the greeter, 20:42:35.64; the unit started at .83). The refused request was the reset to the defaults (100, 100, 0); the one with 500 and 250 MB came at 36.13 and was applied. So part 341's "has its cgroup before uresourced asks" isn't always so, without harm.
+- Not tried there: `s6 set apply` with part 340's fix.
+
+### Current state
+
+0.6.2 is published. 0.6.3 is built and runs on the real machine. Local, not pushed: 5d49ed4, 039d9f4 and this part.
+
+### Next steps
+
+1. Owner: use it for as long as wanted; if liked, an `s6 set apply`, after which bluetooth must be active for systemctl.
+2. Then push and publish v0.6.3 on 5d49ed4 with these assets (docs/PACKAGEBUILD pair, 2.4). If something has to be fixed first: a new commit, a new build, the tests again.
+3. Part 341's 2 to 4.
