@@ -15554,3 +15554,28 @@ The first two rows are from before fix 2 except for 43 of the 120. gdm and s6rc-
 
 1. The owner's decision: 0.6.2. Its notes must say: reboot after the update, until then no new units.
 2. Part 327's.
+
+## 2026-12-30, part 337: a reload reads the set with s6-rc-set-status; the daemon and the queries don't
+
+The owner asked to leave reading the s6 set's state to `s6-rc-set-status` (part 334's row on `set_rx()`). Done where a reload changes the set, not everywhere: elsewhere the tool could hang or fail.
+
+**Changed** (gen, `s6/set.rs`): `sync_essentials`, `sync_loggers`, `sync_stop_atoms` and `sync_holder` take the services and their rx from one `s6-rc-set-status` each (1 ms) instead of walking `.atomics` and looking in the set's four directories per service. Read afresh in each step, as the steps change the set. The four calls of `s6-rc-set-change` are one function. 259 lines are 229, without the test. A set that can't be read now fails the reload; before, it counted as "nothing to do".
+
+**`install::set_rx()` stays, reading the directories without a lock**, for initconvertd (UnitFileState, the masked check of a start), `initconvert plan`, writing the store, `is-enabled` and `list-unit-files`. Reasons, from s6-rc 0.8.0.2's sources, the first two also tried:
+- `s6-rc-set-status` takes the repository's lock as a writer although it only reads, and waits without a limit.
+- The lock is 0600 root (`close_lock()`): without root it fails, and `is-enabled` needs no root.
+- `s6-rc-set-install` holds the lock until its s6-rc-update has ended (by hand, `s6 live install`, or gen's fallback for another s6-rc version). A service started by that update which asks initconvertd would wait for the update, and the update for it. Read from the sources, not made to happen. initconvertd also runs `plan` for its error messages, so the plan is in the same place.
+- The store is written before the repository exists the first time.
+
+So don't "finish" this delegation without a change in s6-rc.
+
+**Tests.** `cargo test --workspace` 0 failed (one new). Sandbox 737, broker 738, `SANDBOX_JOURNAL=no` 751; VM `default` 125, `upgrade` 79; 0 failed. New in "s6-rc repository": GetUnitFileState, `is-enabled` and `plan` answer while the repository is locked, and a service put on `always` by hand is `active` after a reload (this one was added after the full runs and only run with its section, 38 passed). Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. The owner has pushed up to e83bbae (part 336); this part's two commits are local. Nothing here changes what a user sees, so the changelog has no entry.
+
+### Next steps
+
+1. The owner's decision: 0.6.2 (part 336's note on its release notes).
+2. Part 327's.
