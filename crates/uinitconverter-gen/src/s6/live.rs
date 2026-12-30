@@ -29,7 +29,16 @@ pub(super) fn running_restarts(cfg: &Config) -> Result<Vec<String>, String> {
         .arg("-c")
         .arg("list"))?;
     let up = up_services(&list);
-    Ok(stopped.into_iter().filter(|n| up.contains(n)).collect())
+    Ok(stopped.into_iter().filter(|n| runs(n, &up)).collect())
+}
+
+/// Whether stopping `name` stops something that runs. A unit's logger
+/// (JOURNAL=no) stays up when its unit stops: with the unit down nobody
+/// writes to it. Counted, the logger of a service whose package is gone would
+/// hold back every reload until the next boot.
+pub(super) fn runs(name: &str, up: &BTreeSet<String>) -> bool {
+    let idle = |unit: &str| unit.contains('.') && !up.contains(unit);
+    up.contains(name) && !name.strip_suffix(".log").is_some_and(idle)
 }
 
 /// The services of s6-rc-update's down transition in its dry run's output

@@ -375,6 +375,13 @@ mod tests {
             up.iter().map(String::as_str).collect::<Vec<_>>(),
             ["dbus", "gdm.service", "sshd.service", "uinitconverterd"]
         );
+        // A logger counts while its unit runs; one of no unit always.
+        let up = ["a.service", "a.service.log", "gone.service.log", "x.log"];
+        let up = up.map(String::from).into();
+        for n in ["a.service", "a.service.log", "x.log"] {
+            assert!(runs(n, &up), "{n}");
+        }
+        assert!(!runs("gone.service.log", &up) && !runs("down.service", &up));
     }
 
     use super::*;
