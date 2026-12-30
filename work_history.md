@@ -15529,3 +15529,28 @@ The first two rows are from before fix 2 except for 43 of the 120. gdm and s6rc-
 1. The owner's decision: remove linkwatch (411 lines, an RPM, a root process that reads /proc every 2 s).
 2. The owner's decision: 0.6.2.
 3. Part 327's.
+
+## 2026-12-30, part 336: linkwatch removed; a .path unit that stopped after 64 signals
+
+**Decision (owner):** remove `initconvert-linkwatch` (part 335's measurements). This replaces part 308's "the reasons still hold". Before it the owner looked at the real machine's catch-all log (0.6.x, booted 2026-12-29 22:35, never rotated): linkwatch never acted in that boot.
+
+**Removed:** the standalone project, its s6 service and place in uinitconverter-sysinit, `initconvert linkwatch`, init's warning and restart, `tests/linkwatch-check.sh`, check.sh's section, the docs. About 1,500 lines.
+
+**Kept for old installs:**
+- `uinitconverter` has `Obsoletes: uinitconverter-linkwatch < 0.4`.
+- `initconvert svc linkwatch` is idle: a boot from an older database (`uinitconverter.db=previous`) still has the service.
+
+**The update is held back until the reboot.** By sysinit.target nearly every service depends on linkwatch in s6-rc, so taking it out of the live database would restart them all. gen's check (part 238) sees that: "not applied to the running system: the update would restart uinitconverter-linkwatch". Until the reboot a unit that only the new database has can't be started. For the same reason, **never stop it with `s6-rc -d change`** on a running system. An update from 0.4.0 updates nothing live either, so the late start that linkwatch covered there (part 252) should not come; not tried.
+
+**Found by a test that failed once** (broker: lvl.service not started again; not reproduced in the next three broker runs, and not shown to be this): **a .path unit stopped for good after 64 signals.** path-run took its unit's PropertiesChanged signals from the stream only while it waited. Starting a service that ends at once again and again, it never waited; the queue (64) filled, and then no reply came on that connection either. Six of six runs stopped at exactly the 64th start, 0.6.1's code too. Now it empties the queue before it asks for the state; 163 starts in each of two runs.
+
+**Tests.** `cargo test --workspace` 275. Sandbox 733, broker 734 twice, `SANDBOX_JOURNAL=no` 747. VM `default` 125, `upgrade` from 0.6.1 with linkwatch 0.3.3 installed 79; 0 failed. In an upgraded VM after its reboot: no package, service, process or file of linkwatch left, and a new unit starts. New: the section "a path unit whose service ends at once, again and again" (0.6.1's code fails it), and `upgrade` checks that linkwatch is gone. Not run: the other VM modes (`rollback` among them; the idle service was only run by hand), the real machine.
+
+### Current state
+
+0.6.1 is published. Local, not pushed: 13df9dc and everything after it. Two standalone projects are left: fdstore and journal-relay.
+
+### Next steps
+
+1. The owner's decision: 0.6.2. Its notes must say: reboot after the update, until then no new units.
+2. Part 327's.
