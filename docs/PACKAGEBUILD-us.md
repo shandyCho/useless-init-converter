@@ -55,7 +55,7 @@ done
 dist/rpm/build-skarnet-rpms.sh          # result: ~/rpmbuild-skarnet/rpms
 ```
 
-Rebuild them only when `dist/skarnet.versions` changes. Options:
+Rebuild them only when `dist/skarnet.versions` or `dist/rpm/` changes. Options:
 `--sources DIR` (tarballs elsewhere), `--srpm` (source RPMs only), and an
 output directory as the last argument. With mock installed (and you in the
 `mock` group), they build in clean chroots.

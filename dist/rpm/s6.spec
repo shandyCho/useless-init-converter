@@ -47,11 +47,31 @@ Headers, shared library links and pkg-config files for s6.
     --disable-rpath \
     --enable-pkgconfig
 %make_build
+# Again with skalibs in the program (not libc), for the two that run once per
+# service: hundreds of them, and each has less memory of its own that way.
+# After a skalibs update they need this package built again.
+mkdir with-skalibs
+cp -a configure Makefile package src tools with-skalibs/
+cd with-skalibs
+./configure \
+    --prefix=%{_prefix} \
+    --libexecdir=%{_libexecdir}/%{name} \
+    --with-sysdeps=%{?skarnet_sysroot}%{_libdir}/skalibs/sysdeps \
+    --with-lib=%{?skarnet_sysroot}%{_libdir} \
+    %{?skarnet_sysroot:--with-include=%{skarnet_sysroot}%{_includedir} --with-dynlib=%{skarnet_sysroot}%{_libdir}} \
+    --enable-allstatic \
+    --disable-static-libc \
+    --disable-shared
+%make_build s6-supervise s6-log
 
 %install
 # Not %make_install: it sets INSTALL=/usr/bin/install, which lacks the -l
 # (symlink) option of the bundled tools/install.sh.
 %{__make} install DESTDIR=%{buildroot}
+for p in s6-supervise s6-log; do
+    if readelf -d with-skalibs/$p | grep libskarnet; then exit 1; fi
+    install -m0755 with-skalibs/$p %{buildroot}%{_bindir}/$p
+done
 
 %files
 %license COPYING

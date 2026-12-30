@@ -605,7 +605,9 @@ s6-rc가 시작하고 3분이 지나도
 skarnet 버전과 타르볼의 SHA-256 값(각 고정 시점의 릴리스 기준, 마지막 변경은 s6-dns와 s6-networking을 추가한 2026-11-02)은 RPM 빌드 스크립트가 읽는
 파일 하나, `dist/skarnet.versions`에 고정되어 있습니다. 새 릴리스로 옮길 때는 그 파일만 수정하면
 됩니다. execline은 multicall 바이너리 하나(`/usr/bin/execline`)로 빌드하므로 SELinux 모듈에
-명령 목록이 없습니다.
+명령 목록이 없습니다. 서비스마다 하나씩 실행되는 `s6-supervise`와 `s6-log`에는 skalibs를 넣어 빌드합니다. 프로세스마다
+메모리가 약 20 kB씩 줄어듭니다. skalibs만 새로 설치하면 이 두 프로그램에는 옛 코드가 남으므로 s6도 함께 빌드해서
+설치하세요(스크립트는 언제나 모두 빌드합니다). glibc는 지금처럼 Fedora의 것을 함께 씁니다.
 
 ### Fedora에서 테스트 실행하기
 

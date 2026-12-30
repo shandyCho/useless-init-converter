@@ -53,7 +53,7 @@ done
 dist/rpm/build-skarnet-rpms.sh          # 결과: ~/rpmbuild-skarnet/rpms
 ```
 
-`dist/skarnet.versions`가 바뀔 때만 다시 빌드합니다. 옵션: `--sources DIR`(tarball이 다른 곳에 있을 때),
+`dist/skarnet.versions`나 `dist/rpm/`이 바뀔 때만 다시 빌드합니다. 옵션: `--sources DIR`(tarball이 다른 곳에 있을 때),
 `--srpm`(소스 RPM만), 마지막 인자로 결과 디렉터리. mock이 설치되어 있고 `mock` 그룹에 속해 있으면
 깨끗한 chroot에서 빌드합니다.
 

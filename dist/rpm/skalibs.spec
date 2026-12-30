@@ -21,8 +21,8 @@ Summary:        Development files for skalibs
 Requires:       %{name}%{?_isa} = %{version}-%{release}
 
 %description devel
-Headers, the libskarnet.so link, the pkg-config file and the sysdeps
-directory needed to build skarnet.org software.
+Headers, the libskarnet.so link, the static library, the pkg-config file and
+the sysdeps directory needed to build skarnet.org software.
 
 %prep
 %autosetup
@@ -36,7 +36,7 @@ directory needed to build skarnet.org software.
     --includedir=%{_includedir} \
     --pkgconfdir=%{_libdir}/pkgconfig \
     --sysdepdir=%{_libdir}/skalibs/sysdeps \
-    --disable-static \
+    --enable-static \
     --disable-rpath \
     --enable-pkgconfig
 %make_build
@@ -54,6 +54,8 @@ directory needed to build skarnet.org software.
 %files devel
 %{_includedir}/skalibs/
 %{_libdir}/lib*.so
+# For s6-supervise and s6-log (s6.spec).
+%{_libdir}/lib*.a
 %{_libdir}/pkgconfig/*.pc
 %{_libdir}/skalibs/
 

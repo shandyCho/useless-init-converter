@@ -695,7 +695,10 @@ The skarnet versions and the SHA-256 sums of their tarballs (taken from the
 releases when each was pinned; last changed on 2026-11-02, when s6-dns and s6-networking were added) are pinned in one file, `dist/skarnet.versions`,
 which the RPM build script reads: to move to new releases, edit that file
 only. execline is built as one multicall binary, `/usr/bin/execline`, so the
-SELinux module does not list its commands.
+SELinux module does not list its commands. `s6-supervise` and `s6-log`, which run once per
+service, are built with skalibs inside: about 20 kB less memory for each process. A new
+skalibs alone leaves the old code in these two, so build and install s6 with it (the script
+always builds them all). They share Fedora's glibc as before.
 
 ### Running the tests on Fedora
 
