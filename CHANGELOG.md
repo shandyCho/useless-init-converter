@@ -5,7 +5,9 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
-## 미출시
+## 0.6.3 (2026-12-30)
+
+0.6.2 이후의 변경: 버그 수정뿐입니다. 자세한 내용은 `work_history.md` 340~341부에 있습니다.
 
 ### 수정
 - **다른 s6-rc가 멈춘 바로 그 순간에 다시 시작된 서비스**(`s6 set apply`가 bluetoothd를 멈추자마자 D-Bus가 다시

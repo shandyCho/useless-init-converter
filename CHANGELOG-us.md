@@ -5,7 +5,9 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.6.3 (2026-12-30)
+
+Changes since 0.6.2: bug fixes only. Details in `work_history.md`, parts 340 and 341.
 
 ### Fixed
 - **A service started again at the very moment another s6-rc stopped it** (`s6 set apply`
