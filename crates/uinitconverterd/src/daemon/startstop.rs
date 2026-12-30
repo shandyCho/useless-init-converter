@@ -14,7 +14,111 @@ use crate::state::{self, keys};
 use crate::tools;
 use crate::util;
 
+/// The moment before a longrun is started: what the wait for it compares with.
+#[derive(Clone, Copy)]
+pub(super) struct Began {
+    pub(super) at: u64,
+    restarts: u64,
+}
+
+/// How the start job of a unit ends whose first try is over, while Restart=
+/// goes on trying (systemd 262): a Type=simple or exec service had started
+/// once it was executed, the others failed. Type=dbus: exited_cleanly_during().
+fn failed_try(st: &state::UnitState, service_type: &str) -> &'static str {
+    let result = st.get(keys::RESULT).unwrap_or_default();
+    let started = match service_type {
+        "simple" | "exec" | "idle" => true,
+        "dbus" => result == state::result::SUCCESS,
+        _ => false,
+    };
+    if result == state::result::TIMEOUT {
+        "timeout"
+    } else if started && !st.has(keys::START_FAILED) {
+        "done"
+    } else {
+        "failed"
+    }
+}
+
 impl Daemon {
+    pub(super) fn began(&self, id: &str) -> Began {
+        Began {
+            at: util::now_realtime_usec(),
+            restarts: state::for_unit(&self.cfg.run_dir, id).get_u64(keys::NRESTARTS),
+        }
+    }
+
+    /// Whether a running start of `id` is over before the service is ready:
+    /// its first try failed (the runner counts it, then waits RestartSec=),
+    /// or a stop job waits for it, which systemd lets replace a start.
+    fn start_over(&self, id: &str, unit: &Unit, began: Began) -> Option<&'static str> {
+        let stop = |j: &super::Job| {
+            j.unit == id && j.jtype == "stop" && j.state == "waiting" && !j.canceled
+        };
+        let st = state::for_unit(&self.cfg.run_dir, id);
+        // A stop's own wait, for the run that parks (end_start()).
+        if st.has(keys::PARK_REQUESTED) {
+            return None;
+        }
+        if self.jobs.lock().unwrap().values().any(stop) {
+            return Some("canceled");
+        }
+        (st.get_u64(keys::NRESTARTS) > began.restarts)
+            .then(|| failed_try(&st, &unit.service_type()))
+    }
+
+    /// `s6-rc -u change` of a longrun, given up when start_over(): s6-rc
+    /// would wait for its readiness until timeout-up. Only once the service
+    /// itself was started, so all it needs is up: on SIGTERM s6-rc ends its
+    /// wait and sends that service `s6-svc -d` (s6-rc.c, failure_longrun()).
+    /// That is what a stop wants. One that Restart= goes on with is brought
+    /// up again, as if started beside a change: recorded once it is ready.
+    async fn s6rc_start(
+        &self,
+        id: &str,
+        unit: &Unit,
+        began: Began,
+    ) -> Result<Option<&'static str>, String> {
+        let pid = std::sync::Mutex::new(None);
+        let names = [id.to_string()];
+        let change = async {
+            let _guard = self.s6.lock.lock().await;
+            self.s6rc_change(&["-u", "change"], &names, &pid).await
+        };
+        let over = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let Some(r) = self.start_over(id, unit, began) else {
+                    continue;
+                };
+                let started = self.svstat(id).await.is_some_and(|s| s.wanted_up);
+                let p = *pid.lock().unwrap();
+                if let (Some(p), true) = (p, started) {
+                    return (p, r);
+                }
+            }
+        };
+        tokio::pin!(change);
+        let (pid, over) = tokio::select! {
+            r = &mut change => return r.map(|()| None),
+            r = over => r,
+        };
+        // SAFETY: our own child, which only `change` reaps.
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        let ended = change.await;
+        if ended.is_ok() {
+            // It became ready just before.
+            return Ok(None);
+        }
+        self.s6.beside.lock().unwrap().insert(id.to_string());
+        if over == "canceled" {
+            self.stop_beside(id, unit).await;
+        } else {
+            self.svc_want_up(id).await;
+        }
+        Ok(Some(over))
+    }
+
     /// Past the start deadline, counting EXTEND_TIMEOUT_USEC= too: the
     /// notify helper records how far the service pushed it.
     fn start_timed_out(st: &state::UnitState, deadline: Instant) -> bool {
@@ -62,7 +166,8 @@ impl Daemon {
 
     /// wait_ready() for a service woken from its socket wait: its run process
     /// told s6 it was ready when the wait began, so go by the unit state.
-    pub(super) async fn wait_woken(&self, id: &str, unit: &Unit, started_at: u64) -> &'static str {
+    pub(super) async fn wait_woken(&self, id: &str, unit: &Unit, began: Began) -> &'static str {
+        let started_at = began.at;
         let deadline = Instant::now() + Self::start_timeout(unit);
         let st = state::for_unit(&self.cfg.run_dir, id);
         loop {
@@ -80,6 +185,9 @@ impl Daemon {
                 Some(_) => {}
                 None => return "failed",
             }
+            if let Some(r) = self.start_over(id, unit, began) {
+                return r;
+            }
             if Self::start_timed_out(&st, deadline) {
                 return "timeout";
             }
@@ -92,9 +200,10 @@ impl Daemon {
         &self,
         id: &str,
         unit: &Unit,
+        began: Began,
         old_pid: Option<u32>,
     ) -> &'static str {
-        let started_at = util::now_realtime_usec();
+        let started_at = began.at;
         let deadline = Instant::now() + Self::start_timeout(unit);
         let st = state::for_unit(&self.cfg.run_dir, id);
         loop {
@@ -121,6 +230,9 @@ impl Daemon {
                 }
             } else {
                 return "failed";
+            }
+            if let Some(r) = self.start_over(id, unit, began) {
+                return r;
             }
             if Self::start_timed_out(&st, deadline) {
                 return "timeout";
@@ -150,10 +262,10 @@ impl Daemon {
     }
 
     pub(super) async fn do_start(&self, id: &str, unit: &Unit, isolate: bool) -> &'static str {
-        let started_at = util::now_realtime_usec();
-        let base = self.do_start_inner(id, unit, isolate, started_at).await;
+        let began = self.began(id);
+        let base = self.do_start_inner(id, unit, isolate, began).await;
         self.forget_unit_state(id);
-        self.job_outcome(id, started_at, base)
+        self.job_outcome(id, began.at, base)
     }
 
     async fn do_start_inner(
@@ -161,8 +273,9 @@ impl Daemon {
         id: &str,
         unit: &Unit,
         isolate: bool,
-        started_at: u64,
+        began: Began,
     ) -> &'static str {
+        let started_at = began.at;
         self.stop_conflicts(id, unit).await;
         self.unmark_stopped_targets(id);
         self.repair_requirements(id, unit).await;
@@ -218,7 +331,7 @@ impl Daemon {
                     // -p stops only what s6-rc knows is up: record the
                     // longruns started beside a change first.
                     let _guard = self.s6.lock.lock().await;
-                    self.reconcile_beside_locked().await;
+                    self.reconcile_beside_locked(true).await;
                     self.s6rc_locked(&args, &names).await
                 } else {
                     self.s6rc(&args, &names).await
@@ -270,10 +383,11 @@ impl Daemon {
                 // change and not yet recorded in s6-rc.
                 if state::for_unit(&self.cfg.run_dir, id).take(keys::SOCKET_WAIT) {
                     self.wake_socket_wait(id).await;
-                    return self.wait_woken(id, unit, started_at).await;
+                    return self.wait_woken(id, unit, began).await;
                 }
                 // A job's start: an on-demand runner starts the service now
-                // instead of waiting for socket activity.
+                // instead of waiting for socket activity, and one that waits
+                // for RestartSec= ends its wait.
                 state::for_unit(&self.cfg.run_dir, id).set(keys::START_REQUESTED, "1");
                 if active.contains(id) {
                     let sv = self.svstat(id).await.unwrap_or_default();
@@ -288,16 +402,19 @@ impl Daemon {
                         return self.restart_longrun(id, unit, sv.pid).await;
                     }
                     if sv.up {
-                        return self.wait_ready(id, unit, None).await;
+                        // Runs: not for the wait after its next failure.
+                        st.clear(keys::START_REQUESTED);
+                    } else {
+                        self.svc_up(&self.scandir(id)).await;
                     }
-                    self.svc_up(&self.scandir(id)).await;
-                    return self.wait_ready(id, unit, None).await;
+                    return self.wait_ready(id, unit, began, None).await;
                 }
                 if let Some(r) = self.start_beside(id, unit).await {
                     return r;
                 }
-                match self.s6rc(&["-u", "change"], &[id.to_string()]).await {
-                    Ok(()) => {
+                match self.s6rc_start(id, unit, began).await {
+                    Ok(Some(r)) => r,
+                    Ok(None) => {
                         let st = state::for_unit(&self.cfg.run_dir, id);
                         let became_active = st.get_u64(keys::ACTIVE_ENTER) >= started_at;
                         match self.svstat(id).await {
@@ -487,7 +604,7 @@ impl Daemon {
             self.restart_longrun(id, unit, sv.pid).await
         } else {
             // Between two tries of Restart=: the next one parks.
-            self.wait_ready(id, unit, None).await
+            self.wait_ready(id, unit, self.began(id), None).await
         };
         st.clear(keys::PARK_REQUESTED);
         self.drop_stored_fds(id).await;
@@ -619,5 +736,33 @@ impl Daemon {
     pub(super) fn can_reload(unit: &Unit) -> bool {
         !unit.get_all("Service", "ExecReload").is_empty()
             || unit.get("Service", "Type").as_deref() == Some("notify-reload")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_result_of_a_failed_first_try() {
+        let dir = std::env::temp_dir().join(format!("failed-try-{}", std::process::id()));
+        let st = state::for_unit(&dir, "a.service");
+        let end = |t: &str, result: &str| {
+            st.set(keys::RESULT, result);
+            failed_try(&st, t)
+        };
+        use state::result::{EXIT_CODE, SUCCESS, TIMEOUT};
+        assert_eq!(end("simple", EXIT_CODE), "done");
+        assert_eq!(end("exec", EXIT_CODE), "done");
+        assert_eq!(end("notify", EXIT_CODE), "failed");
+        assert_eq!(end("notify", SUCCESS), "failed");
+        assert_eq!(end("notify", TIMEOUT), "timeout");
+        assert_eq!(end("forking", EXIT_CODE), "failed");
+        assert_eq!(end("dbus", EXIT_CODE), "failed");
+        assert_eq!(end("dbus", SUCCESS), "done");
+        // ExecStartPre= failed: never executed.
+        st.set(keys::START_FAILED, "ExecStartPre=");
+        assert_eq!(end("simple", EXIT_CODE), "failed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

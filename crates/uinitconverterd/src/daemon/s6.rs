@@ -193,21 +193,46 @@ impl Daemon {
     }
 
     pub(super) async fn s6rc_locked(&self, args: &[&str], names: &[String]) -> Result<(), String> {
+        self.s6rc_change(args, names, &std::sync::Mutex::new(None))
+            .await
+    }
+
+    /// `s6-svc -u` of a service that waits for its next try: no wait for it.
+    pub(super) async fn svc_want_up(&self, id: &str) {
+        let _ = Command::new(tools::path("s6-svc"))
+            .arg("-u")
+            .arg(self.scandir(id))
+            .status()
+            .await;
+    }
+
+    /// s6rc_locked(), with s6-rc's PID in `pid` while it runs.
+    pub(super) async fn s6rc_change(
+        &self,
+        args: &[&str],
+        names: &[String],
+        pid: &std::sync::Mutex<Option<u32>>,
+    ) -> Result<(), String> {
         // rc.shutdown ended the start that held the lock (`rc stop-starts`):
         // a job queued behind it, or recording what was started beside it,
         // must not take the lock with another start.
         if args.contains(&"-u") && self.cfg.shutting_down() {
             return Err("the system is shutting down".into());
         }
-        let out = Command::new(tools::path("s6-rc"))
+        let child = Command::new(tools::path("s6-rc"))
             .arg("-l")
             .arg(&self.cfg.live_dir)
             .arg("-b")
             .args(args)
             .args(names)
-            .output()
-            .await
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .map_err(|e| format!("s6-rc: {e}"))?;
+        *pid.lock().unwrap() = child.id();
+        let out = child.wait_with_output().await;
+        *pid.lock().unwrap() = None;
+        let out = out.map_err(|e| format!("s6-rc: {e}"))?;
         if out.status.success() {
             Ok(())
         } else {
@@ -227,6 +252,7 @@ impl Daemon {
         old_pid: u32,
     ) -> &'static str {
         let st = state::for_unit(&self.cfg.run_dir, id);
+        let began = self.began(id);
         st.set(keys::RESTART_REQUESTED, "1");
         let _ = Command::new(tools::path("s6-svc"))
             .arg("-r")
@@ -259,7 +285,7 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        self.wait_ready(id, unit, Some(old_pid)).await
+        self.wait_ready(id, unit, began, Some(old_pid)).await
     }
 
     /// KillMode=control-group (the default): systemd sends KillSignal= to

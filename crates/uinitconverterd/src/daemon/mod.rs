@@ -468,11 +468,19 @@ impl Daemon {
             // No start beside the update (s6.rs, beside_allowed()).
             let _reloading = self.s6.reloading();
             // s6-rc-update must see those units as up, or it keeps them down.
-            self.reconcile_beside_locked().await;
+            self.reconcile_beside_locked(true).await;
             let res = self.run_gen_reload().await;
             // Before s6.lock goes: a job must find each unit where the new
             // database has it.
             *self.index.write().unwrap() = Index::load(&self.cfg);
+            // Those between two tries of Restart= weren't recorded, and
+            // s6-rc-update keeps what it doesn't know as up down.
+            let left: Vec<String> = self.s6.beside.lock().unwrap().iter().cloned().collect();
+            for id in left {
+                if self.kind_of(&id).is_some() {
+                    self.svc_want_up(&id).await;
+                }
+            }
             res
         };
         if let Ok(r) = &res {

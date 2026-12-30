@@ -650,6 +650,47 @@ TimeoutStopSec=8
 EOF
 done
 
+# A first try that fails, with a long RestartSec=: the start job ends with it
+# (systemd 262: a Type=simple one is done, the others failed), and neither a
+# stop nor another start waits for the next try. In the database and dynamic.
+for i in "" @; do
+cat > "$U/again-simple$i.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'echo run >> $R/again-simple$i.runs; exit 1'
+Restart=on-failure
+RestartSec=20
+EOF
+cat > "$U/again-notify$i.service" <<EOF
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'echo run >> $R/again-notify$i.runs; exit 1'
+Restart=on-failure
+RestartSec=20
+EOF
+cat > "$U/again-pre$i.service" <<EOF
+[Service]
+ExecStartPre=/bin/false
+ExecStart=/bin/sleep 1000
+Restart=on-failure
+RestartSec=20
+EOF
+# Never ready: a stop ends its start.
+cat > "$U/again-slow$i.service" <<EOF
+[Service]
+Type=notify
+ExecStart=/bin/sleep 1000
+TimeoutStartSec=40
+EOF
+# Fails once, then runs: recorded in s6-rc once it is ready.
+cat > "$U/again-once$i.service" <<EOF
+[Service]
+Type=forking
+ExecStart=/bin/sh -c '[ -e $R/again-once$i.ran ] || { touch $R/again-once$i.ran; exit 1; }; sleep 1000 &'
+Restart=on-failure
+RestartSec=3
+EOF
+done
+
 # --- Conflicts= (like gdm.service vs getty@tty1.service) ---
 cat > "$U/winner.service" <<EOF
 [Unit]

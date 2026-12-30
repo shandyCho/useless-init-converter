@@ -7,11 +7,16 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## Unreleased
 
-Details in `work_history.md`, parts 324-327.
+Details in `work_history.md`, parts 324-327 and 333.
 
 ### Fixed
 - **A SELinux denial at every boot:** `/run/systemd/inaccessible/blk`, which systemd falls
   back to when it hides a block device from a user service, couldn't be made.
+- **`systemctl start` of a service that failed at its first try waited until the start
+  timeout when `RestartSec=` was long,** and a `systemctl stop` behind it waited too. As with
+  systemd, the first try's result now ends the start (`Type=simple` and `exec`: done, the
+  others: failed) while the service is tried again. A stop cancels a running start, and a
+  stop or start of a service that waits for its next try takes effect at once.
 
 ### Security
 All of these need a setup that Fedora doesn't have by default.

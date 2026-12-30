@@ -139,17 +139,25 @@ impl Runner {
                 self.on_result(false);
                 return 125;
             }
+            // The result first: the count tells the daemon's start job that
+            // this try is over.
+            self.st.set(keys::RESULT, &result);
             let n = self.st.get_u64(keys::NRESTARTS) + 1;
             self.st.set(keys::NRESTARTS, &n.to_string());
-            self.st.set(keys::RESULT, &result);
             let delay = self
                 .unit
                 .get("Service", "RestartSec")
                 .and_then(|v| crate::unit::parse_timespan_usec(&v, 1_000_000))
                 .unwrap_or(100_000);
             // s6-supervise already waits ~1s between restarts.
-            if delay > 1_000_000 {
-                std::thread::sleep(std::time::Duration::from_micros(delay - 1_000_000));
+            let delay = std::time::Duration::from_micros(delay.saturating_sub(1_000_000));
+            if !self.wait_for_restart(delay) {
+                // As systemd ends a stop in auto-restart: inactive, success.
+                self.st.set(keys::RESULT, result::SUCCESS);
+                self.st.clear(keys::START_FAILED);
+                self.st.clear(keys::ACTIVATED);
+                self.st.stamp(keys::INACTIVE_ENTER);
+                self.close_sockets();
             }
             return 0;
         }
@@ -162,6 +170,26 @@ impl Runner {
             return 0;
         }
         125
+    }
+
+    /// RestartSec=, cut short by a start of the unit (START_REQUESTED, or
+    /// PARK_REQUESTED: the next run parks) or by a stop, which s6-supervise
+    /// carries out once this script has ended. False: stopped.
+    fn wait_for_restart(&self, delay: std::time::Duration) -> bool {
+        let end = std::time::Instant::now() + delay;
+        loop {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            if !supervisor::wanted_up() {
+                return false;
+            }
+            if self.st.has(keys::START_REQUESTED) || self.st.has(keys::PARK_REQUESTED) {
+                return true;
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(100)));
+        }
     }
 
     pub(super) fn is_clean(&self, status: Status) -> bool {

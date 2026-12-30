@@ -255,7 +255,8 @@ impl Daemon {
             if !condition_ok || dep_failed || st.has(keys::SOCKET_WAIT) {
                 return s;
             }
-            if start_failed {
+            // Not between two tries of Restart=.
+            if start_failed && (sv.up || !sv.wanted_up) {
                 (s.active, s.sub) = ("failed", "failed");
                 return s;
             }
@@ -372,7 +373,7 @@ impl Daemon {
                 if !condition_ok || dep_failed || st.has(keys::SOCKET_WAIT) {
                     return s;
                 }
-                if start_failed {
+                if start_failed && (sv.up || !sv.wanted_up) {
                     (s.active, s.sub) = ("failed", "failed");
                     return s;
                 }

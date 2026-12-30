@@ -340,10 +340,14 @@ impl Daemon {
             }
             // Waiting for its socket's first client: start it now.
             if sv.up && st.take(crate::state::keys::SOCKET_WAIT) {
-                let started_at = crate::util::now_realtime_usec();
+                let began = self.began(id);
                 self.wake_socket_wait(id).await;
-                let r = self.wait_woken(id, unit, started_at).await;
-                return self.job_outcome(id, started_at, r);
+                let r = self.wait_woken(id, unit, began).await;
+                return self.job_outcome(id, began.at, r);
+            }
+            // Between two tries of Restart=: now, not after RestartSec=.
+            if !sv.up && sv.wanted_up {
+                st.set(crate::state::keys::START_REQUESTED, "1");
             }
         }
         // `s6-svlink -d` also writes log/down: the s6-log of a JOURNAL=no
@@ -357,10 +361,10 @@ impl Daemon {
                 .status()
                 .await;
         }
-        let started_at = crate::util::now_realtime_usec();
+        let began = self.began(id);
         self.svc_up(&self.scandir(id)).await;
-        let r = self.wait_ready(id, unit, None).await;
-        self.job_outcome(id, started_at, r)
+        let r = self.wait_ready(id, unit, began, None).await;
+        self.job_outcome(id, began.at, r)
     }
 
     /// Dynamic units that require (Requires/BindsTo) `id`.

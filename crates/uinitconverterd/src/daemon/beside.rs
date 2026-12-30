@@ -105,8 +105,9 @@ impl Daemon {
             }
         }
         self.s6.beside.lock().unwrap().insert(id.to_string());
+        let began = self.began(id);
         self.svc_up(&self.scandir(id)).await;
-        Some(self.wait_ready(id, unit, None).await)
+        Some(self.wait_ready(id, unit, began, None).await)
     }
 
     /// start_beside() for each longrun of a bundle. At boot, udev wants
@@ -149,7 +150,7 @@ impl Daemon {
     }
 
     /// Record the longruns start_beside() started as up in s6-rc, once no
-    /// other change holds the lock. False: some are left.
+    /// other change holds the lock. False: look again soon.
     pub(super) async fn reconcile_beside(&self) -> bool {
         if self.s6.beside.lock().unwrap().is_empty() {
             return true;
@@ -158,16 +159,25 @@ impl Daemon {
             return false;
         }
         let _guard = self.s6.lock.lock().await;
-        self.reconcile_beside_locked().await;
-        self.s6.beside.lock().unwrap().is_empty()
+        self.reconcile_beside_locked(false).await
     }
 
-    /// The caller holds `s6_lock`.
-    pub(super) async fn reconcile_beside_locked(&self) {
+    /// The caller holds `s6_lock`. s6-rc waits for a service to be ready
+    /// before it records it: one that starts is waited for only with `wait`,
+    /// one between two tries of Restart= (its start failed) never. They stay
+    /// for a later pass. False: one is starting. The next try of the others
+    /// changes their state files, which starts a pass.
+    pub(super) async fn reconcile_beside_locked(&self, wait: bool) -> bool {
+        let mut done = true;
         let ids: Vec<String> = self.s6.beside.lock().unwrap().iter().cloned().collect();
         for id in ids {
             // Stopped or given up since: s6-rc already considers it down.
-            if self.svstat(&id).await.map(|s| s.wanted_up).unwrap_or(false) {
+            let sv = self.svstat(&id).await.unwrap_or_default();
+            if sv.wanted_up {
+                if !sv.up || !(sv.ready || wait) {
+                    done &= !sv.up;
+                    continue;
+                }
                 // The service is up, so this only updates s6-rc's state.
                 if let Err(e) = self.s6rc_locked(&["-u", "change"], &[id.clone()]).await {
                     eprintln!("initconvertd: recording {id} in s6-rc: {e}");
@@ -176,6 +186,7 @@ impl Daemon {
             self.s6.beside.lock().unwrap().remove(&id);
             self.forget_unit_state(&id);
         }
+        done
     }
 
     /// Bring up the .stop oneshot (initconvert-gen) of each longrun s6-rc has

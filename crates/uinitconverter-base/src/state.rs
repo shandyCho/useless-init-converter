@@ -177,7 +177,8 @@ pub mod keys {
     pub const ACTIVATED: &str = "activated";
     /// Set by the daemon before it starts a longrun: an on-demand service
     /// started by a job (systemctl start, a dependency, D-Bus activation)
-    /// does not wait for socket activity first. The runner takes it.
+    /// does not wait for socket activity first. The runner takes it. Set
+    /// while the runner waits for RestartSec=, it ends that wait.
     pub const START_REQUESTED: &str = "start-requested";
 }
 

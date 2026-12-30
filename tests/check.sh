@@ -618,6 +618,77 @@ for u in waitkid.service waitkid@a.service; do
         || bad "$u: $(state $u) after $ms ms (the child got no SIGTERM at the stop's start?)"
 done
 
+section "a failed first try with a long RestartSec="
+# job TYPE UNIT: runs it, waits up to 10 s for its end; prints "RESULT SECONDS".
+job() {
+    python3 - "$R/bus" "$1" "$2" <<'EOF'
+import re, subprocess, sys, threading, time
+bus, member, unit = sys.argv[1:]
+b = ["busctl", "--address=unix:path=" + bus]
+mon = subprocess.Popen(b + ["monitor", "--match=type='signal',member='JobRemoved'"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+end = threading.Timer(10, mon.kill)
+end.start()
+for line in mon.stdout:
+    if "Monitoring bus" in line:
+        break
+t = time.time()
+reply = subprocess.run(b + ["call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                            "org.freedesktop.systemd1.Manager", member, "ss", unit, "replace"],
+                       stdout=subprocess.PIPE, text=True).stdout
+path = reply.split('"')[1] if '"' in reply else "none"
+result, ours = "none", False
+for line in mon.stdout:
+    ours = ours or 'OBJECT_PATH "%s"' % path in line
+    m = re.search(r'STRING "(.*)";', line)
+    if ours and m and m[1] != unit:
+        result = m[1]
+        break
+print(result, round(time.time() - t, 1))
+end.cancel()
+mon.kill()
+EOF
+}
+# ends_soon NAME RESULT "RESULT SECONDS": that result within 3 s.
+ends_soon() {
+    [ "${3% *}" = "$2" ] && awk "BEGIN { exit !(${3#* } < 3) }" && ok "$1: $3 s" || bad "$1: expected $2 within 3 s, got $3"
+}
+for i in "" @x; do
+    ends_soon "start of a failing Type=simple$i" "done" "$(job StartUnit "again-simple$i.service")"
+    expect_state "again-simple$i.service" activating/auto-restart
+    n=$(wc -l < "$R/again-simple${i%x}.runs")
+    ends_soon "another start doesn't wait for RestartSec=$i" "done" "$(job StartUnit "again-simple$i.service")"
+    [ "$(wc -l < "$R/again-simple${i%x}.runs")" -gt "$n" ] && ok "it ran again$i" || bad "it did not run again$i"
+    ends_soon "stop during RestartSec=$i" "done" "$(job StopUnit "again-simple$i.service")"
+    expect_state "again-simple$i.service" inactive/dead
+    ends_soon "start of a failing Type=notify$i" failed "$(job StartUnit "again-notify$i.service")"
+    expect_state "again-notify$i.service" activating/auto-restart
+    if [ -z "$i" ]; then
+        call Reload
+        expect_state "again-notify.service" activating/auto-restart
+    fi
+    ends_soon "its stop$i" "done" "$(job StopUnit "again-notify$i.service")"
+    expect_state "again-notify$i.service" inactive/dead
+    ends_soon "start with a failing ExecStartPre=$i" failed "$(job StartUnit "again-pre$i.service")"
+    expect_state "again-pre$i.service" activating/auto-restart
+    ends_soon "its stop$i" "done" "$(job StopUnit "again-pre$i.service")"
+    expect_state "again-pre$i.service" inactive/dead
+    job StartUnit "again-slow$i.service" > "$W/again-slow.out" &
+    slow=$!
+    expect_state "again-slow$i.service" activating/start
+    ends_soon "a stop doesn't wait for the start$i" "done" "$(sleep 0.3; job StopUnit "again-slow$i.service")"
+    wait $slow
+    expect_eq "and ends it$i" "$(cut -d' ' -f1 "$W/again-slow.out")" canceled
+    expect_state "again-slow$i.service" inactive/dead
+    ends_soon "start that fails once$i" failed "$(job StartUnit "again-once$i.service")"
+    expect_state "again-once$i.service" active/running 40
+done
+tries=30
+while [ $tries -gt 0 ] && ! s6-rc -l "$R/live" -b -a list | grep -qx again-once.service; do tries=$((tries - 1)); sleep 0.2; done
+[ $tries -gt 0 ] && ok "recorded in s6-rc once it is ready" || bad "again-once.service is not in s6-rc -a list"
+for i in "" @x; do call StopUnit ss "again-once$i.service" replace; expect_state "again-once$i.service" inactive/dead; done
+s6-rc -l "$R/live" -b -a list | grep '^again-.*service$' && bad "left up in s6-rc" || ok "none left up in s6-rc"
+
 section "conflicts"
 expect_state winner.service active/running
 expect_state loser.service inactive/dead
@@ -2344,10 +2415,9 @@ expect_eq "unit texts are root's only" \
 # every change (the reloads above made this live directory).
 expect_eq "s6-rc's locks are for their owner only" "$(stat -c %a "$R/live/lock" "$W/repo/lock" | tr '\n' ' ')" "600 600 "
 # A job that never finishes (logind's stop of user@0 did) holds everyone
-# waiting behind it.
+# waiting behind it. Asked once per turn: cal.timer starts a job every 3 s.
 tries=50
-while [ $tries -gt 0 ] && ! $B call $MGR ListJobs | grep -qx 'a(usssoo) 0'; do tries=$((tries - 1)); sleep 0.2; done
-jobs=$($B call $MGR ListJobs)
+while jobs=$($B call $MGR ListJobs) && [ "$jobs" != "a(usssoo) 0" ] && [ $tries -gt 0 ]; do tries=$((tries - 1)); sleep 0.2; done
 [ "$jobs" = "a(usssoo) 0" ] && ok "no job left" || bad "jobs left at the end: $jobs"
 report_damage "the end"
 # TOOLS= in the sandbox's config: the daemon's and runners' s6-svc calls
