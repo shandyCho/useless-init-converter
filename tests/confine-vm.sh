@@ -53,7 +53,7 @@ add() {
 # The system's own programs, not a wrapper that comes first in the caller's PATH.
 for p in bash sh cat sed grep awk cut seq readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod chown cp ln \
     tail logger mountpoint rsyslogd earlyoom udevadm s6-svscan s6-supervise s6-svstat s6-svc \
-    s6-notifyoncheck s6-svdt execlineb; do
+    s6-notifyoncheck s6-svdt execlineb redirfd if echo; do
     add "$(PATH=/usr/bin:/usr/sbin:$PATH type -P "$p")"
 done
 add /usr/lib/systemd/systemd-udevd /usr/lib/systemd/systemd-coredump
