@@ -15404,3 +15404,21 @@ Part 328's.
 
 1. Owner: whether initconvertd's two waits go to s6-svc.
 2. Part 327's.
+
+## 2026-12-30, part 331: s6-svc's waits in initconvertd; how Artix and Obarun stop children
+
+- **d97eb8d** (-53 +12 lines), part 330's two proposals, the owner's decision: `svc_up()` is `s6-svc -wu -T 5000 -u`, a logger beside a change is started with `s6-svc -wU -T 10000 -u` (`wait_up()` is gone), and `SvStatus::stamp`, which only `svc_up()` compared, is gone.
+- **Artix and Obarun** (the owner's question; sources read, nothing taken over): both signal only the main process. Artix's s6-services: 204 run scripts, 6 finish scripts, none ends leftover processes. 66 0.9.2.0 has its own supervisor (`66-supervise`), restarts by a stop and a start, has `--kill-group` by hand and PID namespaces (`66-ns`) for services that ask. A stop and a start here too would give `signal_rest_at_stop()` its order and s6-supervise's timeout-kill, but the runner's finish takes "not wanted up" for a stop, and a daemon that dies in between leaves the service down.
+
+**Found, older than this change, not fixed:** `systemctl start` of a Type=simple service that fails at once and has `Restart=on-failure` with `RestartSec=8` waits until the start timeout (91 s), and a `systemctl stop` behind such a start waited 57 s. The same with the previous daemon (looked at for 4 s, 5 s and 12 s there).
+
+**Tests**, 0 failed: `cargo test --workspace` 274; sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678; VM (core RPMs 0.6.1-1.20261230095429.gdc92f50.dirty) `default` 125, `upgrade` from 0.6.1 78. In the VM, SELinux enforcing, starts of an on-demand instance, median of 20: 122 ms before, 126-128 ms now; 30 at once 446 ms before (one run), 410-580 ms now (four runs). Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. The owner pushed up to 6b34375. Local, not pushed: 13df9dc and everything after it. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+1. The start of a failing service with a long RestartSec= (above).
+2. Part 327's.
