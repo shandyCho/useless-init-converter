@@ -13,7 +13,7 @@
 |---|---|---|---|
 | skarnet.org | skalibs, execline, s6, s6-rc, s6-linux-init, s6-frontend, mdevd, s6-dns, s6-networking | `dist/rpm/build-skarnet-rpms.sh` | `~/rpmbuild-skarnet/rpms` |
 | 본체 | uinitconverter, uinitconverterd, uinitconverter-gen, -runner, -timers, -devices | `packages/build-rpms.sh` | `~/rpmbuild-uinitconverter/rpms` |
-| 독립 도구 | uinitconverter-fdstore, -linkwatch, -journal-relay | `standalone/*/build-rpm.sh` | `~/rpmbuild-uinitconverter-standalone/rpms` |
+| 독립 도구 | uinitconverter-fdstore, -journal-relay | `standalone/*/build-rpm.sh` | `~/rpmbuild-uinitconverter-standalone/rpms` |
 
 어느 스크립트도 아무것도 설치하지 않고 sudo도 쓰지 않습니다. Rust 크레이트를 소스 tarball에
 vendor로 넣으므로 rpmbuild는 네트워크 없이 빌드합니다.

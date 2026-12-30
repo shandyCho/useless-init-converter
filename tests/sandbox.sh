@@ -14,21 +14,19 @@
 # dbus-daemon --systemd-activation (needs dbus-broker and unshare).
 #
 # Needs `cargo build` in this workspace; the standalone tools it uses
-# (initconvert-fdstore, initconvert-journal-relay, initconvert-linkwatch) are
-# built here. Its services report with systemd-notify.
+# (initconvert-fdstore, initconvert-journal-relay) are built here. Its services report with systemd-notify.
 set -eu
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 BIN=$TOP/target/debug
 GEN=$BIN/initconvert-gen
 DAEMON=$BIN/initconvertd
-for p in uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch; do
+for p in uinitconverter-fdstore uinitconverter-journal-relay; do
     cargo build --quiet --manifest-path "$TOP/standalone/$p/Cargo.toml"
 done
 NOTIFY=/usr/bin/systemd-notify
 FDSTORE=${SANDBOX_FDSTORE_BIN:-$TOP/standalone/uinitconverter-fdstore/target/debug/initconvert-fdstore}
 RELAY=$TOP/standalone/uinitconverter-journal-relay/target/debug/initconvert-journal-relay
-LINKWATCH=$TOP/standalone/uinitconverter-linkwatch/target/debug/initconvert-linkwatch
 W=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/uinitconverter-sandbox}
 # Sockets need short paths (sun_path is 108 bytes).
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sdc-test
@@ -1523,10 +1521,6 @@ with open(sys.argv[2], "ab", buffering=0) as f:
 fi
 
 s6-svscan "$W/scan" >"$W/svscan.log" 2>&1 &
-echo $! >> "$W/pids"
-# As the uinitconverter-linkwatch service, quicker, and only for this sandbox's
-# service directories.
-"$LINKWATCH" --after 3 --interval 1 --under "$R" >"$W/linkwatch.log" 2>&1 &
 echo $! >> "$W/pids"
 sleep 0.3
 # As rc.init: the database itself, not the boot link; the firewalls first.

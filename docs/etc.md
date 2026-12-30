@@ -215,7 +215,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | `initconvert-runner` | `run/finish/up/down`, `stop-exec`, `reload-exec`, `stop-atom`, `confine`, `accept/accept-finish`, `connection` | 생성된 s6 스크립트와 데몬이 호출합니다. systemd가 `fork()`와 `exec()` 사이에서 하는 일을 합니다. `stop-atom`은 longrun의 `UNIT.stop` oneshot의 `down`(그 `ExecStop=`)입니다. `confine UNIT -- COMMAND`는 s6가 직접 시작하는 프로그램에 유닛의 cgroup, 제한, 샌드박스를 적용합니다(`--bus=broker`의 시스템 버스). `accept`/`accept-finish`는 `Accept=yes` 소켓의 `run`/`finish`이고(s6-ipcserverd나 s6-tcpserverd를 exec합니다), 그 서버가 클라이언트마다 `connection`을 실행합니다. |
 | `initconvert-timers` | `timer-run`, `path-run` | `.timer`(다음 실행 시각 계산)나 `.path` 유닛(inotify 감시) 하나를 s6 longrun으로 실행하고, 데몬에 유닛 시작을 요청합니다. |
 | `initconvert-devices` | (없음) | s6 longrun `uinitconverter-devices`입니다. udev 데이터베이스와 udevd 이벤트를 읽고, 장치가 요청하는 유닛(`SYSTEMD_WANTS`)을 시작하라고 데몬에 요청합니다. uinitconverter 자체 D-Bus 인터페이스의 `StartWanted`(reload를 일으키지 않는 시작)를 씁니다. 데몬은 장치를 직접 감시하지 않습니다. |
-| `initconvert` | 위의 모든 명령(`stop-atom`/`confine`/`accept`/`accept-finish`/`connection` 제외) | 사용자가 쓰는 명령(`/usr/bin/initconvert`)입니다. 해당 명령을 처리하는 도구를 실행하므로 `initconvert reload`도 그대로 동작합니다. `fdstore`, `journal-relay`, `linkwatch`는 설치되어 있으면 독립 도구를 실행합니다. |
+| `initconvert` | 위의 모든 명령(`stop-atom`/`confine`/`accept`/`accept-finish`/`connection` 제외) | 사용자가 쓰는 명령(`/usr/bin/initconvert`)입니다. 해당 명령을 처리하는 도구를 실행하므로 `initconvert reload`도 그대로 동작합니다. `fdstore`와 `journal-relay`는 설치되어 있으면 독립 도구를 실행합니다. |
 | | `log UNIT [-f]` | 서비스 로그를 보여 줍니다. 이 설치가 로그를 두는 곳에 따라 `journalctl -u`이거나, `JOURNAL=no`이면 s6-log 디렉터리에 대한 `tail`입니다. 유닛을 시작하거나 멈출 때는 `systemctl`이나 `s6-rc`를 씁니다. `initconvertd`는 데몬 역할만 합니다. |
 | | `rc stop-starts` | `rc.shutdown`이 가장 먼저 하는 일입니다. 서비스를 시작하고 있는 `s6-rc` 변경(부팅의 것이나 데몬의 것)과 그 변경이 실행 중인 oneshot을 끝냅니다. 그동안 시작된 서비스는 s6-rc에 기록해 순서대로 `ExecStop=`과 함께 멈추게 하고, 준비되지 않은 것은 바로 멈춥니다. `--live DIR`는 다른 live 디렉터리용입니다(테스트). |
 | | `rc start-before-network RUNLEVEL LIMIT_MS` | `rc.init`이 런레벨 변경보다 먼저 하는 일입니다. `network-pre.target`보다 먼저 시작할 서비스 가운데 RUNLEVEL에 있는 것을 올립니다([구현된 기능](#구현된-기능) 참고). `--live DIR`는 위와 같습니다(테스트). |
@@ -235,11 +235,9 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 |---|---|---|
 | `initconvert-fdstore` | `FDSTORE=` fd와 리스닝 소켓을 별도 프로세스에서 보관합니다. 설정 파일과 유닛 파일을 읽지 않습니다. | `initconvert init`이 진행하지 않습니다. [fd 저장소 규약](fdstore-protocol.md)을 지키는 다른 서버로 바꿀 수 있습니다. |
 | `initconvert-journal-relay` | `JOURNAL=no`일 때 journald의 클라이언트 소켓(`/run/systemd/journal/socket`과 `stdout`)을 열고 받은 내용을 rsyslog로 전달합니다. `systemd --user`의 세션 버스인 dbus-broker는 이 소켓이 없으면 시작하지 않습니다. | `JOURNAL=no`(기본값)에는 꼭 필요합니다. `JOURNAL=yes`에서는 영향이 없습니다. |
-| `initconvert-linkwatch` | 새 감독자(supervisor)의 시작 이벤트가 수신 대기 전에 발생해 끝나지 않는 daemon-reload(`s6-rc-update`)나 `s6-svlink`의 대기를 해제합니다(s6의 경쟁 조건입니다. 이 대기는 끝나지 않으며 s6-rc의 잠금을 계속 보유합니다). `s6-svc -u`가 감독자에 닿지 못한 시작도 처리합니다(업데이트 뒤 s6-svscan이 감독자를 바꾸는 중이었을 때). 그 `s6-rc change`는 유닛의 시작 타임아웃까지 잠금을 잡은 채 서비스를 기다리게 되는데, linkwatch가 `s6-svc -u`를 다시 보냅니다. 2초마다 `/proc`를 확인해 10초를 넘긴 대기를 처리합니다. reload 자체도 모든 live 서비스 디렉터리에 감독자가 생길 때까지 기다린 뒤 끝나므로, reload 뒤에 줄 서 있던 시작에는 이 틈이 없습니다. | 해당 reload가 멈추고, 멈춘 `s6-rc-update`를 강제 종료할 때까지 이후의 모든 s6-rc 명령도 멈춥니다. 멈춘 시작은 타임아웃까지 s6-rc의 잠금을 잡고 있습니다. |
 
 각각의 빌드·설치·실행 방법: [standalone/uinitconverter-fdstore](../standalone/uinitconverter-fdstore/README.md),
-[standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README.md),
-[standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README.md).
+[standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README.md).
 
 ### root로 실행되는 것
 
@@ -264,7 +262,6 @@ root가 필요 없는 프로세스는 각자의 전용 사용자로, 권한(capa
 | `initconvertd` | 서비스를 시작하고 멈추며 cgroup을 만듭니다. |
 | `initconvert-runner run` | 스스로 서비스가 되거나, 그때를 기다립니다. cgroup과 샌드박스를 준비하고 `User=`로 바꿉니다. `user@UID`에서는 PAM 세션도 닫습니다. |
 | `initconvert-runner notify-helper` | initconvertd가 믿는 유닛 상태(예: 시그널을 보낼 주 프로세스)를 기록하고, 너무 오래 걸리는 시작을 끝내며, `ExecStartPost=`를 실행합니다. |
-| `initconvert-linkwatch` | s6의 제어 파이프에 쓰고 root 프로세스의 디스크립터를 읽습니다. |
 | `initconvert-timers`, `initconvert-devices` | initconvertd에 유닛 시작을 요청하는데, 이것은 root만 할 수 있습니다. 다른 사용자로 실행하려면 initconvertd에 그 사용자를 위한 권한을 따로 만들어야 하지만, 이 프로그램들은 사용자의 입력을 읽지 않습니다. `path-run`은 root만 읽을 수 있는 디렉터리도 감시합니다. |
 
 udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 사용자로 실행됩니다.
@@ -431,7 +428,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 **권장 패키지:** earlyoom(systemd-oomd 대신), kbd(콘솔 키맵과 글꼴), chrony,
 NetworkManager.
 
-**빌드:** cargo와 rust. 본체는 zbus, tokio, futures-util, libc, rustix, jiff, serde를, 독립 도구는 libc와 rustix를 씁니다(`initconvert-linkwatch`는 rustix만)
+**빌드:** cargo와 rust. 본체는 zbus, tokio, futures-util, libc, rustix, jiff, serde를, 독립 도구는 libc와 rustix를 씁니다
 (`Cargo.toml`).
 
 ## Fedora에서 테스트하기
@@ -753,7 +750,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
   도는 동안 다시 시작되는 것이 없게 하려는 것이며, 다시 시작되면 `s6-ftrigrd`가 크래시할 수 있습니다([systemd 부팅과
   비교](#systemd-부팅과-비교) 참고). s6-rc-update가 다시 연결합니다. 두 일은 s6-rc의 잠금을 쥔 한 프로세스가
   이어서 하므로, 다른 `s6-rc change`가 supervisor 없는 서비스를 만나지 않습니다. 같은 이유로 initconvertd는
-  업데이트하는 동안 인스턴스(`foo@bar`)를 띄우거나 치우지 않습니다.
+  업데이트하는 동안 인스턴스(`foo@bar`)를 띄우거나 치우지 않습니다. reload는 모든 서비스 디렉터리에 supervisor가 생긴 뒤에 끝납니다.
 - `s6 live start/stop`과 `s6 process restart`는 uinitconverter 아래에서 동작합니다. systemd
   작업(job)이 없으므로 유닛의 시작과 중지는 `systemctl`이 낫습니다. `s6 live stop`은
   `ExecStop=`을 실행하고(`UNIT.stop`을 통해, 위 참고), `s6 process restart`는 실행하지 않습니다.
@@ -785,7 +782,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 - `ALLOW_UIDS`: 유닛을 관리할 수 있는 root 외 사용자.
 - `USER_MANAGER`, `USER_EXCLUDE`, `USER_FALLBACK_ON`: [s6 사용자 매니저](#s6-사용자-매니저-삭제됨)와 함께 삭제되었습니다. 아직 받아들이지만 무시합니다.
 - `UDEV_DIR`, `UDEV_MONITOR`: udev 데이터베이스 위치(`/run/udev`, 비우면 장치가 요청하는 유닛을 시작하지 않음)와 udevd 이벤트를 따를지 여부.
-- `INCLUDE`: 기본값으로 uinitconverter에서 동작하는 systemd 서비스(logind, hostnamed, localed, timedated, resolved, 절전 서비스)를 포함합니다. 다음은 s6 oneshot으로 대체했습니다(규칙 2). 콘솔 키맵과 글꼴(`vconsole`: systemd-vconsole-setup 대신 `/etc/vconsole.conf`로 kbd의 `loadkeys`와 `setfont`), 부팅 사이에 유지하는 화면·키보드 밝기(`backlight`, systemd-backlight 자신의 파일 `/var/lib/systemd/backlight`), tmpfiles가 끝난 뒤 일반 사용자 로그인 허용(systemd-user-sessions 대신 tmpfiles 단계가 `/run/nologin`을 지우고 `rc.shutdown`이 다시 씀). `/etc/machine-id`가 없으면 dbus의 `dbus-uuidgen`이 만듭니다. 초기 부팅 단계는 `initconvert` 자신이 합니다(`/usr/libexec/uinitconverter/early STEP`은 그 링크입니다). 직접 작성한 s6 서비스(dbus, syslog, udevd, coredump, earlyoom, journal-relay, fd 저장소, linkwatch)가 프로그램을 실행하기 전에 하는 일도 마찬가지입니다. 각 `run`은 execline 한 줄 `initconvert svc NAME`이며, 마지막에 프로그램을 exec합니다(규칙 6). s6-linux-init의 `rc.init`, `rc.shutdown`, `rc.shutdown.final`도 각각 execline 한 줄(`initconvert rc init|shutdown|shutdown-final`)이고, `/usr/sbin/init-selinux`와 kernel-install 플러그인(`/usr/lib/kernel/install.d/90-uinitconverter.install`)은 `initconvert`의 링크입니다. 무선 상태(rfkill)는 systemd-rfkill 대신 `rfkill` s6 oneshot이 유지합니다. 부팅 때 util-linux `rfkill`로 장치마다 soft block을 복원하고, 종료할 때 상태를 systemd-rfkill 자신의 파일(`/var/lib/systemd/rfkill/ID_PATH:TYPE`)에 저장하므로 systemd 부팅 항목과 상태를 공유합니다. systemd-rfkill과 달리 정상 종료할 때만 저장하며, 부팅 중 udev settle 뒤에 나타난 장치는 상태를 그대로 둡니다.
+- `INCLUDE`: 기본값으로 uinitconverter에서 동작하는 systemd 서비스(logind, hostnamed, localed, timedated, resolved, 절전 서비스)를 포함합니다. 다음은 s6 oneshot으로 대체했습니다(규칙 2). 콘솔 키맵과 글꼴(`vconsole`: systemd-vconsole-setup 대신 `/etc/vconsole.conf`로 kbd의 `loadkeys`와 `setfont`), 부팅 사이에 유지하는 화면·키보드 밝기(`backlight`, systemd-backlight 자신의 파일 `/var/lib/systemd/backlight`), tmpfiles가 끝난 뒤 일반 사용자 로그인 허용(systemd-user-sessions 대신 tmpfiles 단계가 `/run/nologin`을 지우고 `rc.shutdown`이 다시 씀). `/etc/machine-id`가 없으면 dbus의 `dbus-uuidgen`이 만듭니다. 초기 부팅 단계는 `initconvert` 자신이 합니다(`/usr/libexec/uinitconverter/early STEP`은 그 링크입니다). 직접 작성한 s6 서비스(dbus, syslog, udevd, coredump, earlyoom, journal-relay, fd 저장소)가 프로그램을 실행하기 전에 하는 일도 마찬가지입니다. 각 `run`은 execline 한 줄 `initconvert svc NAME`이며, 마지막에 프로그램을 exec합니다(규칙 6). s6-linux-init의 `rc.init`, `rc.shutdown`, `rc.shutdown.final`도 각각 execline 한 줄(`initconvert rc init|shutdown|shutdown-final`)이고, `/usr/sbin/init-selinux`와 kernel-install 플러그인(`/usr/lib/kernel/install.d/90-uinitconverter.install`)은 `initconvert`의 링크입니다. 무선 상태(rfkill)는 systemd-rfkill 대신 `rfkill` s6 oneshot이 유지합니다. 부팅 때 util-linux `rfkill`로 장치마다 soft block을 복원하고, 종료할 때 상태를 systemd-rfkill 자신의 파일(`/var/lib/systemd/rfkill/ID_PATH:TYPE`)에 저장하므로 systemd 부팅 항목과 상태를 공유합니다. systemd-rfkill과 달리 정상 종료할 때만 저장하며, 부팅 중 udev settle 뒤에 나타난 장치는 상태를 그대로 둡니다.
 
 ## 소스 구조
 
@@ -867,7 +864,6 @@ crates/                    본체 (Cargo 작업공간 하나)
 standalone/                별도 프로젝트. 각각 README와 spec이 있습니다
   uinitconverter-fdstore/        파일 디스크립터 저장소 서버
   uinitconverter-journal-relay/  journald 클라이언트 소켓을 syslog로 전달(JOURNAL=no)
-  uinitconverter-linkwatch/      시작 이벤트를 놓친 s6-rc-update의 대기를 해제
 dist/                      설정, D-Bus 정책, s6 서비스(execline 한 줄 run),
                            s6-linux-init 골격(execline 한 줄 스크립트),
                            SELinux 모듈(selinux/), s6 initramfs의 트리(initramfs/),
@@ -875,7 +871,7 @@ dist/                      설정, D-Bus 정책, s6 서비스(execline 한 줄 r
 packages/                  본체 도구의 RPM spec(도구마다 하나), 빌드 스크립트, github-release.sh
 dist/rpm/                  dist/skarnet.versions에 있는 skarnet 패키지의 spec과 빌드 스크립트
 tests/                     비특권 샌드박스, 시나리오 검사, systemctl 래퍼,
-                           root/QEMU 검사(bpf-root, linkwatch-check, initramfs, confine-vm),
+                           root/QEMU 검사(bpf-root, initramfs, confine-vm),
                            GNOME VM(gnome-vm, vm-s6-boot, vm-user-manager, 메모리와 부팅
                            시간을 재는 vm-bench), 진단 수집, 메모리와 강화 설정 비교,
                            update-syscall-groups

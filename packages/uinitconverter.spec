@@ -53,10 +53,11 @@ Recommends:     uinitconverter-fdstore
 # Separate projects (standalone/), each its own package; uinitconverter works
 # without them. uinitconverter-journal-relay is needed for JOURNAL=no
 # (initconvert init --journal=no).
-Recommends:     uinitconverter-linkwatch
 Suggests:       uinitconverter-journal-relay
 # Removed in 0.6.0: systemd-notify does the same.
 Obsoletes:      uinitconverter-notify < 0.3
+# Removed after 0.6.1: the hangs it ended don't happen any more.
+Obsoletes:      uinitconverter-linkwatch < 0.4
 
 %description
 Runs Fedora's systemd units with s6 as the init system. This package holds

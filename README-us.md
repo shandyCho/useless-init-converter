@@ -32,7 +32,7 @@ commands are `initconvert` (`initconvert init`, `initconvert reload`, ...) and
 | s6 extras | s6-frontend, mdevd | Recommended: without s6-frontend there is no `s6` command, and without mdevd the s6 boot uses Fedora's initramfs | Built in step 2 |
 | TCP super-server | s6-dns, s6-networking | Optional: only for `Accept=yes` TCP sockets such as `sshd.socket` | Built in step 2; to leave them out, delete their `.rpm` files before `dnf install` |
 | Core | `uinitconverter`, `uinitconverterd`, `uinitconverter-gen`, `uinitconverter-runner`, `uinitconverter-timers`, `uinitconverter-devices` | Yes | Release or source (step 3) |
-| Standalone tools | The three below | See below | Release or source (step 3) |
+| Standalone tools | The two below | See below | Release or source (step 3) |
 
 The standalone tools are separate projects. Each one builds, installs and runs
 on its own. `initconvert init` needs `uinitconverter-fdstore`, or another server that
@@ -42,11 +42,10 @@ without each:
 
 | Tool | What it does | Without it |
 |---|---|---|
-| [`uinitconverter-linkwatch`](standalone/uinitconverter-linkwatch/README-us.md) | Unblocks a daemon-reload, or a start right after one, stuck on an s6 race | Such a reload hangs, and so does every s6-rc command after it, until the stuck `s6-rc-update` is killed (`initconvert init` warns of this); such a start holds s6-rc's lock until the unit's start timeout |
 | [`uinitconverter-fdstore`](standalone/uinitconverter-fdstore/README-us.md) | Holds services' stored file descriptors and listening sockets | `initconvert init` says what to install and ends |
 | [`uinitconverter-journal-relay`](standalone/uinitconverter-journal-relay/README-us.md) | Stands in for journald's client sockets without journald (the default) | Only `--journal=yes` (journald) can be used |
 
-Installing all three is the simplest choice, and it's what step 3 does.
+Installing both is the simplest choice, and it's what step 3 does.
 
 ## Requirements
 
@@ -123,7 +122,7 @@ sudo dnf install ~/rpmbuild-skarnet/rpms/*.rpm
 
 ### 3. Install uinitconverter and the standalone tools
 
-Pick one option. Both install the core and all three standalone tools. To leave
+Pick one option. Both install the core and both standalone tools. To leave
 out a standalone tool (`uinitconverter-fdstore` only if you have another server,
 `uinitconverter-journal-relay` only with `--journal=yes`), delete its `.rpm` file
 before the `dnf install` line.

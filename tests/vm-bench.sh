@@ -94,10 +94,10 @@ rpms() {
     local core=${CORE_RPMS:-$D/rpmbuild/core/rpms} standalone=${STANDALONE_RPMS:-$D/rpmbuild/standalone/rpms}
     local skarnet=${SKARNET_RPMS:-$HOME/rpmbuild-skarnet/rpms} p dir f
     mkdir "$S/rpms"
-    for p in uinitconverter uinitconverterd uinitconverter-{gen,runner,timers,devices,fdstore,linkwatch,journal-relay} \
+    for p in uinitconverter uinitconverterd uinitconverter-{gen,runner,timers,devices,fdstore,journal-relay} \
         skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd s6-dns s6-networking; do
         case $p in
-            uinitconverter-fdstore | uinitconverter-linkwatch | uinitconverter-journal-relay) dir=$standalone ;;
+            uinitconverter-fdstore | uinitconverter-journal-relay) dir=$standalone ;;
             uinitconverter*) dir=$core ;;
             *) dir=$skarnet ;;
         esac

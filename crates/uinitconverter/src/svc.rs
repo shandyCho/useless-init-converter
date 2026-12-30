@@ -315,7 +315,7 @@ fn earlyoom() -> ! {
     runner_confine("earlyoom.service", &[])
 }
 
-/// Ready on fd 3, then idle: an optional standalone tool that isn't there.
+/// Ready on fd 3 (with `ready`), then idle: a standalone tool that isn't there.
 fn ready_and_pause(name: &str, msg: &str, ready: bool) -> ! {
     say(name, msg);
     if ready {
@@ -373,24 +373,8 @@ fn fdstore() -> ! {
     )
 }
 
-/// s6-rc-update (daemon-reload) and s6-svlink wait for a new supervisor's
-/// start event; this unblocks them when it came before they listened (an s6
-/// race: the wait has no end and holds s6-rc's lock).
-/// initconvert-linkwatch is a separate, optional project: without it, idle.
-fn linkwatch() -> ! {
-    let bin = format!("{LIBEXEC}/initconvert-linkwatch");
-    if !Path::new(&bin).exists() {
-        ready_and_pause(
-            "uinitconverter-linkwatch",
-            "initconvert-linkwatch is not installed",
-            false,
-        );
-    }
-    exec(&bin, &[])
-}
-
 const USAGE: &str =
-    "usage: initconvert svc dbus|syslog|udevd|coredump|earlyoom|journal-relay|fdstore|linkwatch";
+    "usage: initconvert svc dbus|syslog|udevd|coredump|earlyoom|journal-relay|fdstore";
 
 pub fn main(args: &[String]) -> ! {
     match args.first().map(String::as_str).unwrap_or("") {
@@ -401,7 +385,9 @@ pub fn main(args: &[String]) -> ! {
         "earlyoom" => earlyoom(),
         "journal-relay" => journal_relay(),
         "fdstore" => fdstore(),
-        "linkwatch" => linkwatch(),
+        // Removed after 0.6.1. A boot from a database of before
+        // (uinitconverter.db=previous) still has the service: idle.
+        "linkwatch" => ready_and_pause("uinitconverter-linkwatch", "no longer needed", false),
         _ => {
             eprintln!("{USAGE}");
             exit(100)

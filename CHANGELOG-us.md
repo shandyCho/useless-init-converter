@@ -7,7 +7,7 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## Unreleased
 
-Details in `work_history.md`, parts 324-327, 333 and 335.
+Details in `work_history.md`, parts 324-327, 333, 335 and 336.
 
 ### Fixed
 - **A SELinux denial at every boot:** `/run/systemd/inaccessible/blk`, which systemd falls
@@ -20,6 +20,13 @@ Details in `work_history.md`, parts 324-327, 333 and 335.
 - **A `systemctl daemon-reload` could hang,** and every start after it: when an instance
   (`foo@bar.service`) started or stopped at the same moment, which could also end running
   services, or when an `s6-rc change` ran that didn't come from initconvertd.
+- **A `.path` unit stopped working** once it had started a service that ends at once
+  some 64 times in a row.
+
+### Removed
+- **`uinitconverter-linkwatch`.** The hangs it ended are prevented now, and in the tests it
+  had nothing to do. `dnf upgrade` removes the package. Its service is in the running
+  system until the reboot that ends the update; until then new units can't be started.
 
 ### Security
 All of these need a setup that Fedora doesn't have by default.

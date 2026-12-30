@@ -233,7 +233,7 @@ on its own. `initconvert init` needs the fd store, and the journal relay with `J
 | `initconvert-runner` | `run/finish/up/down`, `stop-exec`, `reload-exec`, `stop-atom`, `confine`, `accept/accept-finish`, `connection` | Called by the generated s6 scripts and the daemon; does what systemd does between `fork()` and `exec()`. `stop-atom` is the `down` of a longrun's `UNIT.stop` oneshot (its `ExecStop=`). `confine UNIT -- COMMAND` gives a program s6 starts itself the unit's cgroup, limits and sandbox (the system bus with `--bus=broker`). `accept`/`accept-finish` are the `run`/`finish` of an `Accept=yes` socket (they exec s6-ipcserverd or s6-tcpserverd), which runs `connection` for each client. |
 | `initconvert-timers` | `timer-run`, `path-run` | Runs one `.timer` (computes elapses) or `.path` unit (inotify) as an s6 longrun and asks the daemon to start the unit. |
 | `initconvert-devices` | (none) | The s6 longrun `uinitconverter-devices`: reads udev's database and udevd's events and asks the daemon to start the units devices want (`SYSTEMD_WANTS`), with `StartWanted` on uinitconverter's own D-Bus interface (a start that never reloads). The daemon itself doesn't watch devices. |
-| `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore`, `journal-relay` and `linkwatch` run the standalone tools when they are installed. |
+| `initconvert` | any of the above (not `stop-atom`/`confine`/`accept`/`accept-finish`/`connection`) | The command users know (`/usr/bin/initconvert`): runs the tool that handles the command, so `initconvert reload` still works. `fdstore` and `journal-relay` run the standalone tools when they are installed. |
 | | `log UNIT [-f]` | A service's log, wherever this install keeps it: `journalctl -u`, or `tail` on its s6-log directory with `JOURNAL=no`. To start or stop a unit use `systemctl` or `s6-rc`; `initconvertd` itself is only the daemon. |
 | | `rc stop-starts` | What `rc.shutdown` does first: ends the `s6-rc` change that is starting services (the boot's, or one of the daemon's) and the oneshots it runs, then records in s6-rc what was started meanwhile (so it is stopped in order, with its `ExecStop=`) and stops what isn't ready. `--live DIR` for another live directory (tests). |
 | | `rc start-before-network RUNLEVEL LIMIT_MS` | What `rc.init` does before the runlevel's change: brings up what RUNLEVEL has of the services to start before `network-pre.target` (see [What is implemented](#what-is-implemented)). `--live DIR` as above (tests). |
@@ -254,11 +254,9 @@ are not packaged. The packages and how to build them:
 |---|---|---|
 | `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | `initconvert init` doesn't go on. Another server can take its place: [the fd store protocol](fdstore-protocol-us.md). |
 | `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | `JOURNAL=no` (the default) needs it; with `JOURNAL=yes` nothing is missing. |
-| `initconvert-linkwatch` | Unblocks a daemon-reload (`s6-rc-update`) or an `s6-svlink` that waits for a new supervisor's start event which came before it listened (an s6 race; the wait has no end and holds s6-rc's lock). Also a start whose `s6-svc -u` reached no supervisor (s6-svscan was replacing it after an update): its `s6-rc change` would wait for the service until the unit's start timeout, holding the lock; linkwatch sends the `s6-svc -u` again. Looks at `/proc` every 2 s and acts on a wait older than 10 s. A reload itself waits until every live service directory has its supervisor before it returns, which closes that window for starts that queue behind it. | Such a reload hangs, and every s6-rc command after it, until the stuck `s6-rc-update` is killed; such a start holds s6-rc's lock until its timeout. |
 
 How each one is built, installed and run: [standalone/uinitconverter-fdstore](../standalone/uinitconverter-fdstore/README-us.md),
-[standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README-us.md),
-[standalone/uinitconverter-linkwatch](../standalone/uinitconverter-linkwatch/README-us.md).
+[standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README-us.md).
 
 ### What runs as root
 
@@ -283,7 +281,6 @@ The rest runs as root:
 | `initconvertd` | Starts and stops services, makes cgroups. |
 | `initconvert-runner run` | Becomes the service, or waits to: it sets up the cgroup and the sandbox and changes to `User=`. For `user@UID` it also closes the PAM session. |
 | `initconvert-runner notify-helper` | Writes the unit's state, which initconvertd trusts (the main process it signals, for one), ends a start that takes too long, and runs `ExecStartPost=`. |
-| `initconvert-linkwatch` | Writes to s6's control pipes and reads the descriptors of root's processes. |
 | `initconvert-timers`, `initconvert-devices` | They tell initconvertd to start units, which only root may. As other users they would need rights of their own in initconvertd, for programs that read nothing from users. `path-run` also watches directories that only root can read. |
 
 udevd, rsyslog, earlyoom and the translated services run as the users that Fedora's
@@ -488,8 +485,7 @@ none is needed to build. Without one, the matching feature is missing:
 keymap and font), chrony, NetworkManager.
 
 **Build:** cargo and rust. The core uses zbus, tokio, futures-util, libc,
-rustix, jiff and serde (`Cargo.toml`); the standalone tools libc and rustix
-(`initconvert-linkwatch` only rustix).
+rustix, jiff and serde (`Cargo.toml`); the standalone tools libc and rustix.
 
 ## Testing on Fedora
 
@@ -861,6 +857,7 @@ Notes:
   s6-rc-update links them again. Both happen in one process that keeps s6-rc's
   lock, so no other `s6-rc change` finds a service without its supervisor. For the
   same reason initconvertd starts and removes no instance (`foo@bar`) during the update.
+  The reload ends once every service directory has its supervisor.
 - `s6 live start/stop` and `s6 process restart` act below uinitconverter: there is
   no systemd job, so units are better started and stopped with `systemctl`.
   `s6 live stop` runs `ExecStop=` (through `UNIT.stop`, see above);
@@ -894,7 +891,7 @@ and defaults). The most important keys:
 - `ALLOW_UIDS`: non-root users allowed to manage units.
 - `USER_MANAGER`, `USER_EXCLUDE`, `USER_FALLBACK_ON`: removed with [the s6 user manager](#the-s6-user-manager-removed); still accepted and ignored.
 - `UDEV_DIR`, `UDEV_MONITOR`: where udev's database is (`/run/udev`; empty turns device-wanted units off) and whether to follow udevd's events.
-- `INCLUDE`: by default lets through the systemd services that work under uinitconverter: logind, hostnamed, localed, timedated, resolved (DNS) and the sleep services. Replaced by s6 oneshots (rule 2): the console keymap and font (`vconsole`: kbd's `loadkeys` and `setfont` with `/etc/vconsole.conf`, in place of systemd-vconsole-setup), the screen and keyboard brightness kept across boots (`backlight`, in systemd-backlight's own files `/var/lib/systemd/backlight`), and unprivileged logins allowed once tmpfiles has run (the tmpfiles step removes `/run/nologin`, `rc.shutdown` writes it again, in place of systemd-user-sessions); `/etc/machine-id` is created by dbus's `dbus-uuidgen` when it's missing. The early-boot steps are `initconvert`'s own (`/usr/libexec/uinitconverter/early STEP` links to it), and so is what the hand-written s6 services (dbus, syslog, udevd, coredump, earlyoom, journal-relay, the fd store, linkwatch) do before their program runs: each `run` is one line of execline, `initconvert svc NAME`, which ends in an exec of the program (rule 6). s6-linux-init's `rc.init`, `rc.shutdown` and `rc.shutdown.final` are one line of execline each too (`initconvert rc init|shutdown|shutdown-final`), and `/usr/sbin/init-selinux` and the kernel-install plugin (`/usr/lib/kernel/install.d/90-uinitconverter.install`) are links to `initconvert`. The radio state (rfkill) is kept by the `rfkill` s6 oneshot instead of systemd-rfkill: util-linux `rfkill` restores each device's soft block at boot and the state is saved at shutdown, in systemd-rfkill's own files (`/var/lib/systemd/rfkill/ID_PATH:TYPE`), so the systemd boot entry shares it. Unlike systemd-rfkill it saves only at a clean shutdown, and a device that appears after the boot's udev settle keeps its state.
+- `INCLUDE`: by default lets through the systemd services that work under uinitconverter: logind, hostnamed, localed, timedated, resolved (DNS) and the sleep services. Replaced by s6 oneshots (rule 2): the console keymap and font (`vconsole`: kbd's `loadkeys` and `setfont` with `/etc/vconsole.conf`, in place of systemd-vconsole-setup), the screen and keyboard brightness kept across boots (`backlight`, in systemd-backlight's own files `/var/lib/systemd/backlight`), and unprivileged logins allowed once tmpfiles has run (the tmpfiles step removes `/run/nologin`, `rc.shutdown` writes it again, in place of systemd-user-sessions); `/etc/machine-id` is created by dbus's `dbus-uuidgen` when it's missing. The early-boot steps are `initconvert`'s own (`/usr/libexec/uinitconverter/early STEP` links to it), and so is what the hand-written s6 services (dbus, syslog, udevd, coredump, earlyoom, journal-relay, the fd store) do before their program runs: each `run` is one line of execline, `initconvert svc NAME`, which ends in an exec of the program (rule 6). s6-linux-init's `rc.init`, `rc.shutdown` and `rc.shutdown.final` are one line of execline each too (`initconvert rc init|shutdown|shutdown-final`), and `/usr/sbin/init-selinux` and the kernel-install plugin (`/usr/lib/kernel/install.d/90-uinitconverter.install`) are links to `initconvert`. The radio state (rfkill) is kept by the `rfkill` s6 oneshot instead of systemd-rfkill: util-linux `rfkill` restores each device's soft block at boot and the state is saved at shutdown, in systemd-rfkill's own files (`/var/lib/systemd/rfkill/ID_PATH:TYPE`), so the systemd boot entry shares it. Unlike systemd-rfkill it saves only at a clean shutdown, and a device that appears after the boot's udev settle keeps its state.
 
 ## Source layout
 
@@ -976,7 +973,6 @@ crates/                    the core (one Cargo workspace)
 standalone/                separate projects, each with its own README and spec
   uinitconverter-fdstore/        file descriptor store server
   uinitconverter-journal-relay/  journald's client sockets to syslog (JOURNAL=no)
-  uinitconverter-linkwatch/      unblocks s6-rc-update waits that missed a start event
 dist/                      config, D-Bus policy, s6 services (one-line execline runs),
                            s6-linux-init skeleton (one-line execline scripts),
                            SELinux module (selinux/), the s6 initramfs's tree (initramfs/),
@@ -984,7 +980,7 @@ dist/                      config, D-Bus policy, s6 services (one-line execline 
 packages/                  RPM specs for the core tools (one per tool), their build script, github-release.sh
 dist/rpm/                  specs and build script for the skarnet packages in dist/skarnet.versions
 tests/                     unprivileged sandbox, scenario checks, systemctl wrapper,
-                           root/QEMU checks (bpf-root, linkwatch-check, initramfs, confine-vm),
+                           root/QEMU checks (bpf-root, initramfs, confine-vm),
                            the GNOME VM (gnome-vm, vm-s6-boot, vm-user-manager; vm-bench: memory
                            and boot times), diagnostics, memory and hardening comparison,
                            update-syscall-groups

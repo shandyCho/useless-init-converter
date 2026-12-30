@@ -87,8 +87,7 @@ pub(super) fn svok(ctx: &Ctx, dir: &str) -> bool {
 /// On the s6 boot, restart initconvertd so the installed build takes over
 /// without a reboot. The daemon keeps dynamic units, the fd store and device
 /// state across a restart. initconvert-fdstore and journal-relay are left alone:
-/// restarting them would drop held fds and log sockets. initconvert-linkwatch
-/// keeps no state: it is restarted too.
+/// restarting them would drop held fds and log sockets.
 pub(super) fn restart_daemon(ctx: &Ctx) {
     let servicedir = |name: &str| {
         ctx.cfg
@@ -98,11 +97,6 @@ pub(super) fn restart_daemon(ctx: &Ctx) {
             .display()
             .to_string()
     };
-    let lw = servicedir("uinitconverter-linkwatch");
-    let lw = lw.as_str();
-    if svok(ctx, lw) {
-        ctx.run(&["s6-svc", "-r", lw]);
-    }
     let svc = servicedir(&ctx.cfg.daemon_service);
     let svc = svc.as_str();
     if !svok(ctx, svc) {

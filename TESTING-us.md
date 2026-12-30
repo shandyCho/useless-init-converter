@@ -434,8 +434,6 @@ timestamps are local time, as `uptime -s` prints it).
 | Accept=yes TCP (optional) | With s6-networking installed: `sudo systemctl stop sshd.service`, `sudo systemctl start sshd.socket`, `ssh localhost true`, then `systemctl status sshd.socket`, and with an `ssh localhost` session open in another terminal `systemctl list-units 'sshd@*'`; afterwards `sudo systemctl stop sshd.socket` and `sudo systemctl start sshd.service` | `active (listening)` with `Listen: [::]:22 (Stream)`, the login works, `Accepted: 1`; the open session is listed as `sshd@N-...service loaded active running` |
 | Swap (zram) | `swapon --show` and `sudo s6-rc -a list \| grep -x zram` | `/dev/zram0` with priority `100` and the same size as on the systemd boot (`min(ram, 8 GiB)` by default); `zram` is listed |
 | Radio state (rfkill) | Turn Bluetooth off in GNOME Settings, reboot into the s6 entry, then `rfkill` and `sudo s6-rc -a list \| grep -x rfkill` | Bluetooth still `blocked` after the reboot; `rfkill` is listed (the oneshot, not systemd-rfkill) |
-| Reload watchdog | `sudo s6-svstat /run/service/uinitconverter-linkwatch` and `sudo grep -h initconvert-linkwatch /run/uncaught-logs/current` | `up (pid …)`; a log line only if a reload was stuck (`… sent its start event`) |
-| Reload watchdog unblocks a wait | `sudo tests/linkwatch-check.sh` (about 30 s; a throwaway supervisor in /run/uinitconverter/lwtest, removed afterwards) | six `ok:` lines and exit 0: a waiter named s6-rc-update gets the missed start event after about 10 s, a plain s6-ftrig-wait times out, a start whose `s6-svc -u` found no supervisor comes up after about 10 s, linkwatch logs the send, no denials |
 | Restart on package update | `systemctl show -p MainPID chronyd`, then `sudo dnf reinstall -y chrony`, then the first command again | a different MainPID (the update marked chronyd needs-restart and `systemctl enqueue-marked` restarted it) |
 | User managers on package update | `sudo systemctl --user -M $USER@ is-system-running`, then `sudo /usr/lib/systemd/systemd-update-helper user-reload-restart; echo $?` | `running` or `degraded` (reached through `systemd-run --pipe`), then `0` |
 | Shared mount propagation | `findmnt -no PROPAGATION /` | `shared` (as systemd sets it; `private` means mounts made later, e.g. a USB stick, don't reach units, flatpak apps or containers) |
@@ -778,7 +776,7 @@ Boot the normal Fedora entry, then:
 ```sh
 sudo initconvert init --uninstall
 sudo dnf remove uinitconverter uinitconverter-gen uinitconverter-runner uinitconverter-timers uinitconverter-devices uinitconverterd \
-    uinitconverter-fdstore uinitconverter-journal-relay uinitconverter-linkwatch
+    uinitconverter-fdstore uinitconverter-journal-relay
 sudo dnf remove skalibs execline s6 s6-rc s6-linux-init s6-frontend mdevd \
     s6-dns s6-networking skalibs-devel execline-devel s6-devel s6-rc-devel \
     s6-linux-init-devel s6-dns-devel s6-networking-devel

@@ -89,13 +89,6 @@ pub(super) fn check_programs(ctx: &Ctx, s: &Settings) {
             die(&msg);
         }
     }
-    if !exists(&format!("{LIBEXEC}/initconvert-linkwatch")) {
-        warn(
-            "uinitconverter-linkwatch is not installed: an s6 race can then hang a daemon-reload,",
-        );
-        warn("  and every s6-rc command after it, until the stuck s6-rc-update is killed.");
-        warn(&format!("  It is an RPM in {RELEASES}"));
-    }
     if !rpm_installed("gdm") || !rpm_installed("gnome-shell") {
         warn("gdm/gnome-shell are not installed. For a full desktop run:");
         warn("  dnf group install workstation-product-environment");
