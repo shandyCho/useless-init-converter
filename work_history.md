@@ -15470,3 +15470,26 @@ Part 331's.
 1. Part 327's.
 
 **Decided afterwards (owner, 2026-12-30):** `signal_rest_at_stop()` stays for now (part 332's comparison).
+
+## 2026-12-30, part 334: the whole project looked through once more for what s6 can do (no code changed)
+
+The owner asked it before the 0.6.2 release. Parts 246, 308, 325, 327, 328 and 330 hold; this time also what they didn't cover: gen, timers, devices, install, linkwatch. **s6 and its ecosystem have nothing left that would make the project noticeably smaller.** What was found:
+
+| Part | Could be done by | Finding |
+|---|---|---|
+| initconvert-devices: its own netlink reader and reader of udev's database | `udevadm monitor --udev --property --tag-match=systemd`, `udevadm info --export-db --tag-match=systemd` (udev's, not s6's) | About 200 lines go, 50-60 come (estimate). Also no more knowledge of udev's internal formats. Tried as a user: the database's answer in 23 ms, the monitor's first line through a pipe in 6 ms. Costs one more process (2 MB of its own memory). Not tried: a real event, lost events, SELinux. Recommended. |
+| linkwatch (411 lines and an RPM) | perhaps no longer needed | detach_down (part 311) removed the condition for its first case, wait_supervised() narrows the second, s6-svlink has `-t 5000`. s6-rc-set-install gives s6-rc-update no `-t`. To be measured: reloads under load without it, and whether it ever logged "waited" on the real machine. |
+| `[Install]`: enable, disable, mask, preset, set-default (about 290 of install's 600 lines) | `systemctl --root=` (systemd's, not s6's) | Works on a copy of /usr/lib/systemd/system, 12 ms. Its changes come as text only; the states (list-unit-files 1.5 s) and the s6 set stay ours. Not recommended now. |
+| `set_rx()` reads the set's directories | `s6-rc-set-status` (2 ms) | The official way, but no fewer lines: gen reads the repository's flags anyway. |
+| rsyslog | `s6-socklog` with s6-log (works, tried on a private socket) | No /var/log/messages, secure and the like as Fedora's tools expect them, no kernel log; a third variant, not less code. |
+| detach_down's links | `s6-svunlink` for each | One rescan and one wait for each service (100 take 0.46 s in a small tree); part 311 wants them gone together. |
+| .timer, .path | - | s6 has no calendar and no inotify tool. |
+
+### Current state
+
+Part 333's.
+
+### Next steps
+
+1. Owner: 0.6.2; then `udevadm` in initconvert-devices and the measurement for linkwatch.
+2. Part 327's.
