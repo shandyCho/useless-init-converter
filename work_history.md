@@ -15373,3 +15373,11 @@ The owner asked the same of `uinitconverter-base`, and had the two proposed chan
 ### Next steps
 
 Part 327's.
+
+## 2026-12-30, part 329: the planning and architecture documents brought up to date
+
+At the owner's request the two Claude Docs of part 324 (private to the owner, not in the repository) now describe 56599d3. Architecture: a new table of the work left to s6's and the system's tools, the boot and shutdown steps, `RequiresMountsFor=`, the path checks, line counts, today's test results. Planning: the unreleased changes, the risk that the published security fixes are in no release, the open decisions. The repository's own docs needed nothing more: parts 324 and 327 changed them with the code. No code changed.
+
+### Current state and next steps
+
+Part 328's.
