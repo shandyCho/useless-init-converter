@@ -65,20 +65,42 @@ pub fn recv_max(
     sock: RawFd,
     cap: usize,
 ) -> std::io::Result<(Vec<u8>, Vec<OwnedFd>, Option<libc::ucred>)> {
+    // Room for the most descriptors a message has (253), and the
+    // credentials: what doesn't fit is closed by recvmsg() itself.
+    let (data, fds, cred, _) = recv_msg(sock, cap, &mut [0; 160], 0)?;
+    Ok((data, fds, cred))
+}
+
+/// The next message as `recv` would get it, but it stays in the queue, and
+/// its descriptors with it: only whether it has any.
+pub fn peek(sock: RawFd) -> std::io::Result<(Vec<u8>, bool, Option<libc::ucred>)> {
+    // Room for the credentials only (CMSG_SPACE of a ucred: 32 bytes).
+    let (data, _, cred, cut) = recv_msg(sock, 8192, &mut [0; 4], libc::MSG_PEEK)?;
+    Ok((data, cut, cred))
+}
+
+type Received = (Vec<u8>, Vec<OwnedFd>, Option<libc::ucred>, bool);
+
+/// `control`: room for the control messages, in u64s: aligned for cmsghdr,
+/// as a byte array is not. The bool: some had none.
+fn recv_msg(
+    sock: RawFd,
+    cap: usize,
+    control: &mut [u64],
+    flags: libc::c_int,
+) -> std::io::Result<Received> {
     unsafe {
         let mut buf = vec![0u8; cap];
         let mut iov = libc::iovec {
             iov_base: buf.as_mut_ptr() as *mut libc::c_void,
             iov_len: buf.len(),
         };
-        // u64s: aligned for cmsghdr, as a byte array is not.
-        let mut cbuf = [0u64; 128];
         let mut msg: libc::msghdr = std::mem::zeroed();
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
-        msg.msg_control = cbuf.as_mut_ptr() as *mut libc::c_void;
-        msg.msg_controllen = std::mem::size_of_val(&cbuf) as _;
-        let n = libc::recvmsg(sock, &mut msg, libc::MSG_CMSG_CLOEXEC);
+        msg.msg_control = control.as_mut_ptr() as *mut libc::c_void;
+        msg.msg_controllen = std::mem::size_of_val(control) as _;
+        let n = libc::recvmsg(sock, &mut msg, flags | libc::MSG_CMSG_CLOEXEC);
         if n < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -102,7 +124,7 @@ pub fn recv_max(
             }
             c = libc::CMSG_NXTHDR(&msg, c);
         }
-        Ok((buf, fds, cred))
+        Ok((buf, fds, cred, msg.msg_flags & libc::MSG_CTRUNC != 0))
     }
 }
 

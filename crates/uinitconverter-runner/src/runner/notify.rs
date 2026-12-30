@@ -64,6 +64,42 @@ const S6_RC_WAIT_USEC: u64 = 600_000_000;
 /// How many messages are read after the main process has exited.
 const AFTER_DEATH_MAX: u32 = 1000;
 
+/// How many messages' descriptors may be waiting to be closed.
+const CLOSERS_MAX: usize = 16;
+
+/// Read the waiting message in a process of its own, which gives its
+/// descriptors to `f` and ends with them: closing one can take as long as its
+/// sender likes, and the helper keeps the start's limits. Returns that
+/// process once `f` is done.
+fn take_elsewhere(
+    sock: i32,
+    notify: Option<i32>,
+    f: impl FnOnce(&[std::os::fd::OwnedFd]),
+) -> std::io::Result<i32> {
+    use std::io::Read;
+    let (mut done, held) = std::io::pipe()?;
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if pid == 0 {
+        // It can stay for long: without the service's readiness and socket.
+        if let Some(n) = notify {
+            unsafe { libc::close(n) };
+        }
+        let got = crate::fdstore::recv(sock);
+        unsafe { libc::close(sock) };
+        if let Ok((_, fds, _)) = &got {
+            f(fds);
+        }
+        drop(held);
+        unsafe { libc::_exit(0) };
+    }
+    drop(held);
+    let _ = done.read(&mut [0]);
+    Ok(pid)
+}
+
 /// Whether the process of a pidfd has exited.
 pub(super) fn exited(pidfd: i32) -> bool {
     let mut p = libc::pollfd {
@@ -256,10 +292,14 @@ impl NotifyHelper {
             .timeout_us
             .map(|t| util::now_monotonic_usec().saturating_add(t));
         let mut s6_until = deadline.map(|d| d.saturating_add(S6_RC_WAIT_USEC));
+        // take_elsewhere()'s processes. With too many, messages wait.
+        let mut closers: Vec<i32> = Vec::new();
         loop {
+            closers
+                .retain(|&p| unsafe { libc::waitpid(p, std::ptr::null_mut(), libc::WNOHANG) == 0 });
             let mut pfds = [
                 libc::pollfd {
-                    fd,
+                    fd: if closers.len() < CLOSERS_MAX { fd } else { -1 },
                     events: libc::POLLIN,
                     revents: 0,
                 },
@@ -280,6 +320,11 @@ impl NotifyHelper {
                     .min(i32::MAX as u64) as i32,
                 // -1 blocks until a message arrives or the service exits.
                 _ => -1,
+            };
+            let wait = match wait {
+                w if closers.is_empty() => w,
+                -1 => 1000,
+                w => w.min(1000),
             };
             unsafe { libc::poll(pfds.as_mut_ptr(), nfds, wait) };
             let died = if pidfd >= 0 {
@@ -306,12 +351,16 @@ impl NotifyHelper {
             // What the service sent before it exited still counts, within reason.
             let waiting = pfds[0].revents & libc::POLLIN != 0;
             if waiting && after_death <= AFTER_DEATH_MAX {
-                let Ok((data, fds, cred)) = crate::fdstore::recv(fd) else {
+                // It stays in the queue until its descriptors are dealt with.
+                let Ok((data, with_fds, cred)) = crate::fdstore::peek(fd) else {
                     continue;
                 };
                 // The current main process: PAMName='s child, or a MAINPID=.
                 let current = st.process(keys::MAIN_PID).unwrap_or(main_pid);
                 let cgroup = st.get(keys::CGROUP);
+                // As systemd: a NUL only at the end. No D-Bus string takes one.
+                let data = data.strip_suffix(b"\0").unwrap_or(&data);
+                let mut msg = String::new();
                 if !notify_sender_ok(cred, current, self.access_all, unit_uid, cgroup.as_deref()) {
                     // Once: whoever knows the path can send here.
                     if !refused {
@@ -322,15 +371,11 @@ impl NotifyHelper {
                         );
                         refused = true;
                     }
-                    continue;
-                }
-                // As systemd: a NUL only at the end. No D-Bus string takes one.
-                let data = data.strip_suffix(b"\0").unwrap_or(&data);
-                if data.contains(&0) {
+                } else if data.contains(&0) {
                     eprintln!("uinitconverter[{unit_id}]: notify message with a NUL byte ignored");
-                    continue;
+                } else {
+                    msg = String::from_utf8_lossy(data).into_owned();
                 }
-                let msg = String::from_utf8_lossy(data).into_owned();
                 let mut fdname = "stored".to_string();
                 let (mut store_fds, mut remove) = (false, false);
                 for line in msg.lines() {
@@ -396,18 +441,26 @@ impl NotifyHelper {
                     let left = d.saturating_sub(util::now_monotonic_usec());
                     std::time::Instant::now() + std::time::Duration::from_micros(left)
                 });
-                if store_fds {
-                    for f in &fds {
-                        use std::os::fd::AsFd;
-                        if let Err(e) = crate::fdstore::put_until(
-                            store,
-                            unit_id,
-                            &fdname,
-                            f.as_fd(),
-                            fdstore_max,
-                            until,
-                        ) {
+                let put_all = |fds: &[std::os::fd::OwnedFd]| {
+                    use std::os::fd::AsFd;
+                    for f in fds.iter().filter(|_| store_fds) {
+                        let (f, max) = (f.as_fd(), fdstore_max);
+                        let put = crate::fdstore::put_until;
+                        if let Err(e) = put(store, unit_id, &fdname, f, max, until) {
                             eprintln!("uinitconverter[{unit_id}]: FDSTORE: {e}");
+                        }
+                    }
+                };
+                if !with_fds {
+                    let _ = crate::fdstore::recv(fd);
+                } else {
+                    match take_elsewhere(fd, notify.get(), put_all) {
+                        Ok(pid) => closers.push(pid),
+                        // The message is still there.
+                        Err(e) => {
+                            eprintln!("uinitconverter[{unit_id}]: notify message: {e}");
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            continue;
                         }
                     }
                 }
@@ -871,6 +924,92 @@ mod tests {
         assert!(!ok(worker, 65534, true, None));
         assert!(!ok(worker, 0, false, None) && !ok(worker, 1000, false, None));
         assert!(!notify_sender_ok(None, main, true, Some(1000), None));
+    }
+
+    /// Descriptors whose close() waits (here a TCP connection that lingers
+    /// with unsent data) put off neither the start's limit nor the service's
+    /// own messages.
+    #[test]
+    fn a_close_that_waits_holds_nothing_up() {
+        use rustix::net::{self, SendAncillaryBuffer, SendAncillaryMessage, SendFlags};
+        use std::io::Write;
+        use std::os::fd::{AsFd, AsRawFd};
+        use std::os::unix::net::UnixDatagram;
+        use std::time::{Duration, Instant};
+        let tmp = std::env::temp_dir().join(format!("nclose-{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // A connection that nobody reads, full.
+        let mut peers = Vec::new();
+        let mut lingering = || {
+            let c = std::net::TcpStream::connect(tcp.local_addr().unwrap()).unwrap();
+            peers.push(tcp.accept().unwrap());
+            net::sockopt::set_socket_linger(&c, Some(Duration::from_secs(20))).unwrap();
+            c.set_nonblocking(true).unwrap();
+            while (&c).write(&[0; 65536]).is_ok() {}
+            c.set_nonblocking(false).unwrap();
+            c
+        };
+        // Whether the service sends READY=1 itself; how the start ends.
+        for (says_ready, end) in [(false, Some("start timeout")), (true, None)] {
+            let own = tmp.join(format!("{says_ready}"));
+            fs::create_dir(&own).unwrap();
+            let sock = UnixDatagram::bind(own.join("s")).unwrap();
+            net::sockopt::set_socket_passcred(&sock, true).unwrap();
+            // The refused sender: this process isn't the service.
+            let client = UnixDatagram::unbound().unwrap();
+            client.connect(own.join("s")).unwrap();
+            for _ in 0..3 {
+                let c = lingering();
+                let mut space =
+                    [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+                let mut control = SendAncillaryBuffer::new(&mut space);
+                let fds = [c.as_fd()];
+                assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+                let text = [std::io::IoSlice::new(b"READY=1")];
+                net::sendmsg(&client, &text, &mut control, SendFlags::empty()).unwrap();
+            }
+            let says = if says_ready {
+                "s.sendto(b'READY=1', sys.argv[1])"
+            } else {
+                "pass"
+            };
+            let mut service = std::process::Command::new("python3")
+                .arg("-c")
+                .arg(format!("import socket, sys, time; s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); {says}; time.sleep(3)"))
+                .arg(own.join("s"))
+                .spawn()
+                .unwrap();
+            let (mut ready, notify) = std::io::pipe().unwrap();
+            let args = [
+                "--fd",
+                &sock.as_raw_fd().to_string(),
+                "--notify-fd",
+                &std::os::fd::IntoRawFd::into_raw_fd(notify).to_string(),
+                "--main-pid",
+                &service.id().to_string(),
+                "--timeout-us",
+                "2000000",
+                "--state",
+                &own.display().to_string(),
+                "--unit",
+                "a.service",
+            ]
+            .map(String::from);
+            let helper = NotifyHelper::from_args(&args).unwrap();
+            let start = Instant::now();
+            helper.run(&|_| ());
+            let took = start.elapsed();
+            let _ = service.wait();
+            assert!(took < Duration::from_secs(8), "{took:?}");
+            let mut newline = [0; 1];
+            std::io::Read::read_exact(&mut ready, &mut newline).unwrap();
+            let st = UnitState::new(own.clone());
+            assert_eq!(st.get(keys::START_FAILED).as_deref(), end);
+        }
+        // Their closes end with the other side's.
+        drop(peers);
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// Nothing that other users can read has the notify socket's path, and
