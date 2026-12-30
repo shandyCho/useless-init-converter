@@ -4,17 +4,17 @@
 
 Each executable of the core (`crates/`) is its own RPM package. The source
 stays in the one Cargo workspace, and all six packages build from the same source tarball. The library crates (`uinitconverter-base`, `uinitconverter-install`,
-`uinitconverter-exec`, `uinitconverter-client`) are linked statically into the
+`uinitconverter-exec`, `uinitconverter-client`, `uinitconverter-version`) are linked statically into the
 executables, so they are used only to build and are not packaged.
 
 | Package | Contains | Needs at run time (`Requires`) |
 |---|---|---|
-| `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. Recommends `uinitconverterd` (`OnFailure=`/`OnSuccess=` units are started through the daemon) |
+| `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. Recommends `uinitconverterd` (`OnFailure=`/`OnSuccess=` units are started through the daemon) and s6-networking (`Accept=yes` sockets on a TCP port) |
 | `uinitconverterd` | `initconvertd`, the D-Bus policy (`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen` (a reload runs it). Recommends `uinitconverter-timers` (`systemd-run --on-calendar`). |
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (timers start units through the daemon) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (the units devices want are started through the daemon) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (the generated services run them) |
-| `uinitconverter` | the `initconvert` command (with `initconvert init`, the boot setup), `early`, configuration, s6 services, s6-linux-init skeleton, SELinux module, kernel-install plugin, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog or syslog-ng, and the five tool packages above |
+| `uinitconverter` | the `initconvert` command (with `initconvert init`, the boot setup), `early`, configuration, s6 services, s6-linux-init skeleton, SELinux module, kernel-install plugin, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog or syslog-ng, and the five tool packages above. Recommends earlyoom, kbd, s6-frontend and mdevd |
 
 - `dnf install uinitconverter` installs everything. The boot configuration and the
   SELinux module are in the `uinitconverter` package, so booting with s6 needs it.

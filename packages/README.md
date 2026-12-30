@@ -4,17 +4,18 @@
 
 본체(`crates/`)의 실행 파일은 각각 RPM 패키지 하나가 됩니다. 소스는 Cargo 작업공간
 하나에 그대로 있고, 여섯 패키지 모두 같은 소스 타르볼로 빌드합니다. 라이브러리
-크레이트(`uinitconverter-base`, `uinitconverter-install`, `uinitconverter-exec`, `uinitconverter-client`)는
+크레이트(`uinitconverter-base`, `uinitconverter-install`, `uinitconverter-exec`, `uinitconverter-client`,
+`uinitconverter-version`)는
 실행 파일에 정적으로 링크되므로 빌드할 때만 쓰이고, 따로 패키지가 되지 않습니다.
 
 | 패키지 | 들어 있는 것 | 실행할 때 필요한 패키지 (`Requires`) |
 |---|---|---|
-| `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. `uinitconverterd`는 권장(`OnFailure=`/`OnSuccess=` 유닛을 데몬으로 시작) |
+| `uinitconverter-runner` | `initconvert-runner` | s6, shadow-utils. `uinitconverterd`(`OnFailure=`/`OnSuccess=` 유닛을 데몬으로 시작)와 s6-networking(TCP 포트의 `Accept=yes` 소켓)은 권장 |
 | `uinitconverterd` | `initconvertd`, D-Bus 정책(`uinitconverter.conf`) | s6, `uinitconverter-runner`, `uinitconverter-gen`(reload가 실행합니다). `uinitconverter-timers`는 권장(`systemd-run --on-calendar`). |
 | `uinitconverter-timers` | `initconvert-timers` | `uinitconverterd` (타이머가 유닛을 데몬으로 시작) |
 | `uinitconverter-devices` | `initconvert-devices` | `uinitconverterd` (장치가 요청하는 유닛을 데몬으로 시작) |
 | `uinitconverter-gen` | `initconvert-gen`, `/var/lib/uinitconverter` | s6-rc, `uinitconverter-runner`, `uinitconverter-timers` (생성된 서비스가 실행) |
-| `uinitconverter` | `initconvert` 명령(부팅 설정 `initconvert init` 포함), `early`, 설정, s6 서비스, s6-linux-init 골격, SELinux 모듈, kernel-install 플러그인, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog 또는 syslog-ng, 그리고 위의 도구 패키지 다섯 개 |
+| `uinitconverter` | `initconvert` 명령(부팅 설정 `initconvert init` 포함), `early`, 설정, s6 서비스, s6-linux-init 골격, SELinux 모듈, kernel-install 플러그인, `/var/log/uinitconverter` | s6, s6-linux-init, s6-rc, execline, dbus-daemon, dbus-tools, util-linux, policycoreutils-python-utils, grubby, rsyslog 또는 syslog-ng, 그리고 위의 도구 패키지 다섯 개. earlyoom, kbd, s6-frontend, mdevd는 권장 |
 
 - `dnf install uinitconverter`로 전부 설치됩니다. 부팅에 필요한 설정과 SELinux 모듈은
   `uinitconverter` 패키지에 있으므로, s6로 부팅하려면 이 패키지가 있어야 합니다.

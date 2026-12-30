@@ -136,7 +136,7 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
   시작될 것을 없앱니다. 그래도 충돌하면 대부분 다시 시도해 복구하고(새 서비스의 로거 파이프 포함) 코어 파일이 남으며,
   최악의 경우 모든 서비스가 멈춥니다. `JOURNAL=no`일 때
   `/var/log/uinitconverter`의 서비스 로그는 root와 `wheel` 그룹이 읽을 수 있습니다.
-- **유지 보수 부담:** Rust 코드가 약 50,000줄이고(테스트 포함) 그중 상당 부분이 root로 실행되며, skarnet
+- **유지 보수 부담:** Rust 코드가 약 49,000줄이고(테스트 포함) 그중 상당 부분이 root로 실행되며, skarnet
   패키지는 직접 빌드해야 합니다.
 
 ### 벤치마크
@@ -209,7 +209,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 
 | 도구 | 명령 | 역할 |
 |---|---|---|
-| `initconvert-gen` | `reload`, `plan` | 모든 유닛을 s6-rc 스토어로 변환하고, 그것과 직접 작성한 스토어(`EXTRA_SOURCE`)로 s6-rc 저장소를 동기화한 뒤, 세트 `current`를 커밋해 부팅 및 live 데이터베이스로 설치합니다(`s6-rc-set-install`). 변환 보고서를 남깁니다. s6로 부팅된 상태에서는 `systemctl daemon-reload`처럼 `reload`를 initconvertd에 요청합니다. initconvertd는 잠금을 잡고 작업을 붙잡아 둔 채 `initconvert-gen reload --direct`를 프로그램으로 실행하고 그 출력을 읽습니다(생성기를 품고 있지 않습니다). [`s6` 명령](#s6-명령-s6-frontend) 참고. |
+| `initconvert-gen` | `reload`, `plan` | 모든 유닛을 s6-rc 스토어로 변환하고, 그것과 직접 작성한 스토어(`EXTRA_SOURCE`)로 s6-rc 저장소를 동기화한 뒤, 세트 `current`를 커밋해 부팅 및 live 데이터베이스로 설치합니다(`s6-rc-set-install`, `s6-rc-update`). 변환 보고서를 남깁니다. s6로 부팅된 상태에서는 `systemctl daemon-reload`처럼 `reload`를 initconvertd에 요청합니다. initconvertd는 잠금을 잡고 작업을 붙잡아 둔 채 `initconvert-gen reload --direct`를 프로그램으로 실행하고 그 출력을 읽습니다(생성기를 품고 있지 않습니다). [`s6` 명령](#s6-명령-s6-frontend) 참고. |
 | | `enable/disable/mask/unmask/preset/is-enabled` | 오프라인 유닛 파일 관리입니다. |
 | `initconvertd` | `daemon` | 시스템 버스 **그리고** `/run/systemd/private`에서 `org.freedesktop.systemd1`을 제공합니다(systemd 259 이상의 `systemctl`은 root로 실행될 때 이 소켓만 사용합니다). |
 | `initconvert-runner` | `run/finish/up/down`, `stop-exec`, `reload-exec`, `stop-atom`, `confine`, `accept/accept-finish`, `connection` | 생성된 s6 스크립트와 데몬이 호출합니다. systemd가 `fork()`와 `exec()` 사이에서 하는 일을 합니다. `stop-atom`은 longrun의 `UNIT.stop` oneshot의 `down`(그 `ExecStop=`)입니다. `confine UNIT -- COMMAND`는 s6가 직접 시작하는 프로그램에 유닛의 cgroup, 제한, 샌드박스를 적용합니다(`--bus=broker`의 시스템 버스). `accept`/`accept-finish`는 `Accept=yes` 소켓의 `run`/`finish`이고(s6-ipcserverd나 s6-tcpserverd를 exec합니다), 그 서버가 클라이언트마다 `connection`을 실행합니다. |
@@ -225,7 +225,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | | `--version` | 자신의 빌드와 설치된 각 도구의 빌드를 보여 줍니다. 본체 도구가 서로 다른 빌드이면 그 사실을 표시하고 종료 상태 1로 끝납니다. 도구마다 `--version`도 있습니다. |
 
 본체 도구는 각각 RPM 패키지가 되고, 패키지끼리 `Requires`로 의존합니다. 소스는 작업공간
-하나에 그대로 있으며, 라이브러리 크레이트(`uinitconverter-base`, `-install`, `-exec`, `-client`)는
+하나에 그대로 있으며, 라이브러리 크레이트(`uinitconverter-base`, `-install`, `-exec`, `-client`, `-version`)는
 빌드할 때만 쓰이고 패키지가 되지 않습니다. 패키지 구성과 빌드 방법:
 [packages/README.md](../packages/README.md).
 
@@ -360,7 +360,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - 권한: 상태를 바꾸는 호출에는 root, `ALLOW_UIDS`에 있는 uid, 또는 systemd의 action ID(`manage-units`, `manage-unit-files`, `reload-daemon`, `set-environment`; 정책 파일은 systemd에 포함)에 대한 polkit 허가가 필요합니다. polkit이 없으면 root가 아닌 호출자는 거부됩니다. `ALLOW_UIDS`는 root와 같은 권한입니다. 유닛 하나에 대한 호출은 systemd처럼 polkit에 `unit`과 `verb` 세부 정보를 넘기므로, 그것으로 판단하는 규칙이 동작합니다. systemd와 같이 `AttachProcessesToUnit`의 유닛 이름이 비어 있으면 호출자 자신의 유닛이며, 위임된 유닛(`Delegate=yes`나 컨트롤러 목록)이 호출자로 실행 중이고 호출자가 그 안에 있으면, 권한 없는 호출자도 자기 프로세스를 그 유닛으로, 밖에서도 옮길 수 있습니다(사용자 매니저가 ssh 로그인에서 시작된 앱을 앱 scope로 옮길 때).
 - SELinux 접근 검사를 systemd 262와 같이 polkit보다 먼저, root에게도 합니다. 호출자의 레이블(버스에서, 또는 private 소켓의 `SO_PEERSEC`)이 유닛 파일 레이블에 대해 클래스 `service`의 해당 권한(`start`, `stop`, `reload`, `status`)을, 매니저 호출과 유닛 파일이 없는 유닛은 initconvertd 자신의 레이블에 대해 클래스 `system`의 권한(`reload`, `status`, `halt`, `reboot`, `enable`, `start`)을 가져야 합니다. `ListUnits`는 호출자가 볼 수 없는 유닛을 빼고 보여 줍니다. permissive 모드와 permissive 도메인에서는 거부를 기록만 합니다(initconvertd의 stderr).
 - D-Bus 활성화 요청은 버스 데몬 자신이 보낸 것만 받아들이며, 활성화 때문에 데이터베이스를 다시 만들지 않습니다.
-- 같은 유닛의 작업은 차례로 실행되며, 대기 중인 작업은 취소할 수 있습니다.
+- 같은 유닛의 작업은 차례로 실행됩니다. 대기 중인 작업은 취소할 수 있고, 정지는 실행 중인 시작을 끝냅니다.
 - 장치가 요청하는 유닛(udev의 `SYSTEMD_WANTS`, 예: 블루투스 어댑터의 `bluetooth.target`,
   `sound.target`, `bolt.service`)은 장치가 나타나면 시작됩니다. `initconvert-devices`(별도의 s6 서비스)가
   udevd의 이벤트와, 시작할 때는 udev 데이터베이스를 읽고 데몬에 시작을 요청합니다. 그중 제외된 유닛(`systemd-backlight@`,
@@ -380,7 +380,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `TimeoutStopFailureMode=`. 제때 멈추지 않는 서비스는 systemd 자체의 기본값 `terminate`처럼 SIGKILL로 끝냅니다. Fedora의 `service.d/10-timeout-abort.conf`는 모든 서비스에 `abort`를 설정하는데, 이는 SIGABRT로 끝내고 코어 덤프를 남깁니다. 보고서는 이 설정을 유닛마다 적지 않고 맨 위에 유닛 수와 함께 한 번만 적으며, "services without warnings"는 이것을 경고로 세지 않습니다.
 - 유닛 얼리기(`systemctl freeze`): systemd-sleep은 사용자 세션을 얼리지 않고 절전합니다.
 - 워치독, 자격 증명(`LoadCredential=`, `ImportCredential=`), `PrivatePIDs=`, `RemoveIPC=`, `KeyringMode=`, `RestrictFileSystems=`(systemd에서는 BPF LSM 프로그램), IP 사용량 집계(`IPAccounting=`).
-- 이미 실행 중인 작업의 취소.
+- 이미 실행 중인 작업의 취소(`systemctl cancel`). 정지로 실행 중인 시작을 끝내는 것은 됩니다(다음 항목).
 - 작업 모드: 한 유닛의 작업은 차례로 실행되므로 `replace`는 아직 기다리는 충돌 작업을 취소하고, 정지는 systemd처럼 실행 중인 시작도 취소합니다. 그 밖의 실행 중인 작업은 끝나기를 기다립니다. `ignore-dependencies`와 `ignore-requirements`는 s6-rc 밖에서 실행되는 유닛(인스턴스, 임시 유닛, 사용자 유닛)만 의존성 없이 시작합니다. s6-rc 데이터베이스의 유닛은 s6-rc에 컴파일된 의존성을 여전히 따릅니다.
 - `[Socket]`의 `PrivateNetwork=`, `JoinsNamespaceOf=`, `NetworkNamespacePath=`.
 - s6 부팅의 종료 때의 `KillMode=control-group`: 이때는 s6-rc가 데이터베이스의 서비스를 직접 멈추므로, 서비스의 나머지 프로세스는 주 프로세스가 끝난 뒤에야 시그널을 받습니다(데몬을 거치는 정지는 systemd처럼 함께 보냅니다).
@@ -445,7 +445,7 @@ skarnet RPM을 빌드하세요. [README](../README.md#설치) 참고). root로 �
 ```sh
 cargo build                           # 본체. 독립 도구는 sandbox.sh가 빌드합니다
 tests/sandbox.sh ~/sdc-sandbox        # 별도의 s6-svscan, s6-rc, D-Bus 버스
-tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 660개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
+tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 740개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
 tests/systemctl.sh status hello.service   # 네임스페이스 안에서 실제 systemctl 실행
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop
@@ -473,7 +473,7 @@ tests/sandbox.sh ~/sdc-sandbox stop
    earlyoom)는 패키지가 설치합니다. 기본값(`JOURNAL=no`)이면 systemd-journald 대신 s6 전용 rsyslog
    설정을 쓰므로, journald가 `/dev/log`를 쓰는 systemd 부팅에는 영향이
    없습니다. 이때 s6 서비스 `journal-relay`가 journald의 클라이언트 소켓을 대신 열고 rsyslog로
-   전달합니다(MESSAGE, 우선순위, 식별자만 남습니다).
+   전달합니다(MESSAGE, 우선순위, facility, 식별자, PID만 남습니다).
 3. chronyd와 NetworkManager가 설치되어 있으면 활성화하고(없으면 경고만 합니다), gdm이
    설치되어 있으면 gdm을 활성화하고 `graphical.target`을 기본값으로 설정합니다.
 4. `initconvert reload --no-update`를 실행해 s6-rc 저장소와 세트 `current`(systemd의 활성화 상태에서 시작)를 만들고 부팅 데이터베이스를 설치한 뒤, 변환 요약을 출력합니다. 직접 작성할 s6-rc 서비스용 `/etc/s6/sources`도 만듭니다.
@@ -807,6 +807,7 @@ crates/                    본체 (Cargo 작업공간 하나)
     owndir.rs              서비스의 사용자가 소유할 수 있는 경로 아래의 디렉터리와 파일
     inotify.rs             작은 inotify 래퍼
     genout.rs              initconvert-gen이 출력하고 데몬이 읽는 줄(reload 결과, plan 보고서)
+    fake_store.rs          fd 저장소 대역, 본체의 테스트에서만 씀
   uinitconverter-install/        enable/disable/mask/preset, 유닛 파일 상태
   uinitconverter-exec/           서비스 프로세스를 준비하는 부분:
     sandbox.rs             네임스페이스와 마운트(systemd의 순서대로). sandbox/: mounts.rs,
@@ -867,7 +868,8 @@ standalone/                별도 프로젝트. 각각 README와 spec이 있습�
 dist/                      설정, D-Bus 정책, s6 서비스(execline 한 줄 run),
                            s6-linux-init 골격(execline 한 줄 스크립트),
                            SELinux 모듈(selinux/), s6 initramfs의 트리(initramfs/),
-                           부팅 단계가 systemd-tmpfiles에 주는 목록(tmpfiles/)
+                           부팅 단계가 systemd-tmpfiles에 주는 목록(tmpfiles/),
+                           로거의 사용자(sysusers.conf)
 packages/                  본체 도구의 RPM spec(도구마다 하나), 빌드 스크립트, github-release.sh
 dist/rpm/                  dist/skarnet.versions에 있는 skarnet 패키지의 spec과 빌드 스크립트
 tests/                     비특권 샌드박스, 시나리오 검사, systemctl 래퍼,

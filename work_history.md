@@ -15602,3 +15602,30 @@ The owner pushed up to e27d653 and asked for release 0.6.2. Release commit b5b31
 1. Owner: decide on that notice (with it: a new commit, a rebuild, the VM runs again); push; publish v0.6.2 on b5b3130 (docs/PACKAGEBUILD pair, 2.4).
 2. On the real machine: the release RPMs, `initconvert init --yes`, a reboot soon after (part 336), a suspend; after the next Fedora package update `systemctl --failed` and no `unable to chdir`.
 3. Part 327's.
+
+## 2026-12-30, part 339: 0.6.2 published and installed; the Markdown files checked against the source
+
+The owner pushed 741c942, published v0.6.2 (14:57:15 KST, the tag on b5b3130) and installed it on the real machine. Looked at there, read-only: all 8 RPMs are 0.6.2's, linkwatch is gone, booted with s6 at 14:59:21 after the install, no failed unit, fdstore and journal-relay run as their own users.
+
+**The Markdown files**, at the owner's request, compared with the source: links, anchors, named paths, options, setting names, quoted messages and the numbers of the ko/en pairs by script, the rest by reading the English files against the code. No code changed. Corrected, both languages:
+- docs/etc: a stop ends a running start (the D-Bus list still said only queued jobs can be cancelled); a reload runs `s6-rc-update` itself after `s6-rc-set-install`; the journal relay keeps the facility and the PID too; about 740 checks, about 49,000 lines of Rust; `fake_store.rs`, `sysusers.conf` and the `-version` crate were missing.
+- packages/README: the `-version` crate; what the runner and `uinitconverter` recommend.
+- README: reboot soon after an update, and why (part 336). TESTING: the number of checks; `upgrade`'s default is 0.5.1, not the previous release.
+- CHANGELOG: a link to a renamed heading. CLAUDE.md: the pairs its list left out.
+
+Release notes and old changelog entries are as they were. The benchmark is still 0.6.0's and says so.
+
+**Found, not changed:** `initconvertd --help` still lists a command `fdstore`, which is gone (the program says "unknown command").
+
+**Tests:** none run, as only documents changed.
+
+### Current state
+
+0.6.2 is published and runs on the real machine. Local, not pushed: this part's commit. The two Claude Docs now say, at the owner's request, that 0.6.2 is published and installed.
+
+### Next steps
+
+1. Owner: the LGPL notice for the code from systemd (initconvertd, initconvert-runner), now for the next release; 0.6.0 to 0.6.2 have none.
+2. Remove the `fdstore` lines from initconvertd's usage text.
+3. On the real machine: a suspend (`systemd-suspend.service` not failed); after the next Fedora package update `systemctl --failed` and no `unable to chdir`.
+4. Part 327's.

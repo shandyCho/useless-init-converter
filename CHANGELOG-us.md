@@ -620,7 +620,7 @@ Changes since 0.2.2. Details per step in `work_history.md`, parts 130-199.
   units and flatpak apps. Its transactions start units in parallel. If it
   fails a user (GNOME's failure path, a crash), it hands over to
   `systemd --user` in place for the rest of the boot (`USER_FALLBACK_ON=`).
-  See [the s6 user manager](docs/etc-us.md#the-s6-user-manager-in-progress).
+  See [the s6 user manager](docs/etc-us.md#the-s6-user-manager-removed).
 - **The s6 user manager on a normal systemd boot**, opt-in:
   `sudo initconvert-user-setup on` (package `uinitconverter-user`, which no
   longer needs any s6 boot package) runs it for every `user@`; `off` goes

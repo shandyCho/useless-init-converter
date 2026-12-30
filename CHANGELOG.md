@@ -529,7 +529,7 @@ getty의 설정. 자세한 내용은 `work_history.md` 242-260부에 있습니�
   도우미, 재부팅, 타이머와 path 유닛, 소켓(`Accept=yes` 포함), systemd-oomd 보고, podman quadlet 유닛,
   flatpak 앱이 동작합니다. 트랜잭션의 유닛은 병렬로 시작합니다. 사용자를 제대로 받지 못하면(GNOME의 실패
   경로, 충돌) 그 부팅 동안은 그 자리에서 `systemd --user`로 넘깁니다(`USER_FALLBACK_ON=`).
-  [s6 사용자 매니저](docs/etc.md#s6-사용자-매니저-진행-중) 참고.
+  [s6 사용자 매니저](docs/etc.md#s6-사용자-매니저-삭제됨) 참고.
 - **일반 systemd 부팅에서 s6 사용자 매니저**(선택): `sudo initconvert-user-setup on`(패키지
   `uinitconverter-user`. 이제 s6 부팅 패키지가 필요 없습니다)이 모든 `user@`에 이 매니저를 씁니다.
   `off`는 `systemd --user`로 되돌리고, `status`는 사용자마다 무엇이 실행되는지 보여 줍니다. 그 부팅에서도

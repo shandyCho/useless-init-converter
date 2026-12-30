@@ -77,7 +77,7 @@ if they turned out to be wrong.
   up for `tests/gnome-vm.sh ssh`. The s6 boot itself (the RPMs,
   `initconvert init`, `rc.init`, the runner's `user@`):
   `tests/vm-s6-boot.sh ~/uinitconverter-vm MODE`, modes `default`,
-  `old-config`, `upgrade` (from 0.5.1, `OLD_RPMS=`), `rollback`, `stuck`, `update`
+  `old-config`, `upgrade` (from `OLD_RPMS=`, default 0.5.1), `rollback`, `stuck`, `update`
   (Fedora's own package and kernel updates), after
   `packages/build-rpms.sh --test DIR` with
   `CORE_RPMS=DIR/rpms` and `SKARNET_RPMS=~/rpmbuild-skarnet/rpms` (the
@@ -100,8 +100,10 @@ if they turned out to be wrong.
 - Docs exist in Korean and English: `README.md`/`README-us.md` (first install
   only; everything else goes in `docs/etc.md`/`docs/etc-us.md`),
   `TESTING.md`/`TESTING-us.md`, `docs/PACKAGEBUILD.md`/`docs/PACKAGEBUILD-us.md`
-  (test and release builds), and each standalone project's README pair.
-  Change both together.
+  (test and release builds), `docs/fdstore-protocol.md`/`docs/fdstore-protocol-us.md`,
+  `packages/README.md`/`packages/README-us.md`, `CHANGELOG.md`/`CHANGELOG-us.md`,
+  `packages/release-notes/VERSION.md`/`VERSION-us.md`, and each standalone
+  project's README pair. Change both together.
 - The owner pushes to GitHub; this machine has no GitHub credentials.
 - The development machine is the owner's own Fedora 45, booted with this
   project's s6 boot: s6 is the real init here, and the installed

@@ -221,8 +221,9 @@ sudo dnf upgrade ~/rpmbuild-uinitconverter/rpms/*.rpm \
 sudo initconvert init --yes
 ```
 
-On the s6 boot, `init` restarts `initconvertd` so the new build takes over; reboot
-to finish the update. Rebuild the s6 packages only if `dist/skarnet.versions` changed.
+On the s6 boot, `init` restarts `initconvertd` so the new build takes over. Reboot
+soon to finish the update: when it can't be applied to the running system, services that
+are new in it start only after the reboot. Rebuild the s6 packages only if `dist/skarnet.versions` changed.
 
 **From 0.3.0 or older**, update to
 [0.4.0](https://github.com/shandyCho/useless-init-converter/releases/tag/v0.4.0)

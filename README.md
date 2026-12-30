@@ -213,7 +213,8 @@ sudo dnf upgrade ~/rpmbuild-uinitconverter/rpms/*.rpm \
 sudo initconvert init --yes
 ```
 
-s6 부팅에서는 `init`이 `initconvertd`를 다시 시작해 새 빌드로 바꿉니다. 업데이트를 마치려면 재부팅하세요.
+s6 부팅에서는 `init`이 `initconvertd`를 다시 시작해 새 빌드로 바꿉니다. 업데이트를 마치려면
+곧 재부팅하세요. 실행 중인 시스템에 바로 적용할 수 없는 업데이트라면, 새로 생긴 서비스는 재부팅한 뒤에야 시작됩니다.
 s6 패키지는 `dist/skarnet.versions`가 바뀌었을 때만 다시 빌드합니다.
 
 **0.3.0 이하에서 올릴 때**는 먼저

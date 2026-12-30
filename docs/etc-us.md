@@ -147,7 +147,7 @@ plain systemd is the better choice. The numbers below are release 0.6.0's, from
   If it crashes all the same, the reload retries and recovers in most cases (the new services'
   logger pipes included), and a core file is left; at worst every service stops. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
   are readable by root and the `wheel` group.
-- **More to maintain:** about 50,000 lines of Rust (tests included), much of it running as
+- **More to maintain:** about 49,000 lines of Rust (tests included), much of it running as
   root, plus the skarnet packages you have to build yourself.
 
 ### Benchmark
@@ -227,7 +227,7 @@ on its own. `initconvert init` needs the fd store, and the journal relay with `J
 
 | Tool | Commands | Role |
 |---|---|---|
-| `initconvert-gen` | `reload`, `plan` | Translates every unit into an s6-rc store, syncs the s6-rc repository with it and the hand-written stores (`EXTRA_SOURCE`), then commits the set `current` and installs it as the boot and live database (`s6-rc-set-install`). Writes a coverage report. On a running s6 boot `reload` asks initconvertd, as `systemctl daemon-reload` does; initconvertd holds the locks and jobs back and runs `initconvert-gen reload --direct` as a program, reading what it prints (it doesn't contain the generator). See [The `s6` command](#the-s6-command-s6-frontend). |
+| `initconvert-gen` | `reload`, `plan` | Translates every unit into an s6-rc store, syncs the s6-rc repository with it and the hand-written stores (`EXTRA_SOURCE`), then commits the set `current` and installs it as the boot and live database (`s6-rc-set-install`, `s6-rc-update`). Writes a coverage report. On a running s6 boot `reload` asks initconvertd, as `systemctl daemon-reload` does; initconvertd holds the locks and jobs back and runs `initconvert-gen reload --direct` as a program, reading what it prints (it doesn't contain the generator). See [The `s6` command](#the-s6-command-s6-frontend). |
 | | `enable/disable/mask/unmask/preset/is-enabled` | Offline unit file management. |
 | `initconvertd` | `daemon` | Serves `org.freedesktop.systemd1` on the system bus **and** on `/run/systemd/private` (systemd ≥ 259's `systemctl` uses only that socket when run as root). |
 | `initconvert-runner` | `run/finish/up/down`, `stop-exec`, `reload-exec`, `stop-atom`, `confine`, `accept/accept-finish`, `connection` | Called by the generated s6 scripts and the daemon; does what systemd does between `fork()` and `exec()`. `stop-atom` is the `down` of a longrun's `UNIT.stop` oneshot (its `ExecStop=`). `confine UNIT -- COMMAND` gives a program s6 starts itself the unit's cgroup, limits and sandbox (the system bus with `--bus=broker`). `accept`/`accept-finish` are the `run`/`finish` of an `Accept=yes` socket (they exec s6-ipcserverd or s6-tcpserverd), which runs `connection` for each client. |
@@ -244,8 +244,8 @@ on its own. `initconvert init` needs the fd store, and the journal relay with `J
 
 Each core tool is its own RPM package, and the packages depend on each other
 with `Requires`. The source stays in the one workspace; the library crates
-(`uinitconverter-base`, `-install`, `-exec`, `-client`) are used only to build and
-are not packaged. The packages and how to build them:
+(`uinitconverter-base`, `-install`, `-exec`, `-client`, `-version`) are used only to build
+and are not packaged. The packages and how to build them:
 [packages/README-us.md](../packages/README-us.md).
 
 **Standalone tools** (each its own project and RPM):
@@ -412,7 +412,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
   permissive domains only log the denial (to initconvertd's stderr).
 - D-Bus activation is accepted only from the bus daemon itself, and never makes
   the daemon regenerate its database.
-- Jobs on the same unit run one after another; queued jobs can be cancelled.
+- Jobs on the same unit run one after another. A queued job can be cancelled, and a stop ends a start that is running.
 - Units wanted by devices (udev's `SYSTEMD_WANTS`, e.g. `bluetooth.target` for a
   Bluetooth adapter, `sound.target`, `bolt.service`) start when the device
   appears: `initconvert-devices` (its own s6 service) reads udevd's events and, when it starts, udev's database, and asks the daemon to start them. Excluded
@@ -433,7 +433,7 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
 - `TimeoutStopFailureMode=`: a service that doesn't stop in time is killed with SIGKILL, as with systemd's own default `terminate`. Fedora's `service.d/10-timeout-abort.conf` sets `abort` for every service, which ends it with SIGABRT and leaves a core dump. The report names this setting once at the top, with the number of units, and not under each unit; "services without warnings" doesn't count it as a warning.
 - Freezing units (`systemctl freeze`): systemd-sleep suspends without freezing the user sessions.
 - Watchdog, credentials (`LoadCredential=`, `ImportCredential=`), `PrivatePIDs=`, `RemoveIPC=`, `KeyringMode=`, `RestrictFileSystems=` (a BPF LSM program in systemd), and IP accounting (`IPAccounting=`).
-- Cancelling a job that is already running.
+- Cancelling a job that is already running (`systemctl cancel`). A stop does end a running start, see the next item.
 - Job modes: jobs on a unit run one after another, so `replace` cancels a conflicting job that is still waiting, and a stop also a running start, as with systemd. Other running jobs are finished first. `ignore-dependencies` and `ignore-requirements` start a unit without its dependencies only when it runs outside s6-rc (instances, transient and user units); a unit in the s6-rc database still gets the dependencies s6-rc compiled in.
 - `PrivateNetwork=` in `[Socket]`, `JoinsNamespaceOf=` and `NetworkNamespacePath=`.
 - `KillMode=control-group` at the s6 boot's shutdown: s6-rc stops the database's services itself there, so a service's other processes get the signal only after its main process has exited (stops through the daemon signal them together as systemd does).
@@ -501,7 +501,7 @@ host's init system is never touched.
 ```sh
 cargo build                           # the core; sandbox.sh builds the standalone tools
 tests/sandbox.sh ~/sdc-sandbox        # private s6-svscan, s6-rc and D-Bus bus
-tests/check.sh ~/sdc-sandbox          # about 660 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
+tests/check.sh ~/sdc-sandbox          # about 740 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
 tests/systemctl.sh status hello.service   # the real systemctl, in a namespace
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop
@@ -532,8 +532,8 @@ works. Both come before it asks or changes anything. Backups of anything it over
    (early boot, dbus-daemon, the daemon, earlyoom). By default (`JOURNAL=no`)
    an s6-only rsyslog config is used instead of systemd-journald, so the systemd boot, where journald owns `/dev/log`, is
    unaffected; the s6 service `journal-relay` then serves journald's client
-   sockets and forwards to rsyslog (only MESSAGE, priority and identifier are
-   kept).
+   sockets and forwards to rsyslog (only MESSAGE, priority, facility,
+   identifier and PID are kept).
 3. Enables chronyd and NetworkManager when they are installed (a missing one
    is only a warning) and, when gdm is installed, enables gdm and sets
    `graphical.target` as the default.
@@ -916,6 +916,7 @@ crates/                    the core (one Cargo workspace)
     owndir.rs              directories and files below a path that a service's user may own
     inotify.rs             a small inotify wrapper
     genout.rs              the lines initconvert-gen prints and the daemon reads (reload's result, plan's report)
+    fake_store.rs          a stand-in for the fd store, in the core's tests only
   uinitconverter-install/        enable/disable/mask/preset, unit file state
   uinitconverter-exec/           how a service process is set up:
     sandbox.rs             namespaces and mounts, in systemd's order; sandbox/: mounts.rs,
@@ -976,7 +977,8 @@ standalone/                separate projects, each with its own README and spec
 dist/                      config, D-Bus policy, s6 services (one-line execline runs),
                            s6-linux-init skeleton (one-line execline scripts),
                            SELinux module (selinux/), the s6 initramfs's tree (initramfs/),
-                           what the boot steps give systemd-tmpfiles (tmpfiles/)
+                           what the boot steps give systemd-tmpfiles (tmpfiles/),
+                           the loggers' user (sysusers.conf)
 packages/                  RPM specs for the core tools (one per tool), their build script, github-release.sh
 dist/rpm/                  specs and build script for the skarnet packages in dist/skarnet.versions
 tests/                     unprivileged sandbox, scenario checks, systemctl wrapper,
