@@ -102,6 +102,13 @@ pub(super) fn parse_args(args: &[String]) -> Result<Option<Opts>, String> {
             _ => return Err(format!("unknown option {a} (see initconvert init --help)")),
         }
     }
+    // The mode is an option of the boot entry, which --grub=no leaves alone.
+    if !o.grub && o.enforcing.is_some() {
+        return Err(
+            "--selinux= changes the boot entry, which --grub=no leaves as it is: use only one"
+                .into(),
+        );
+    }
     Ok(Some(o))
 }
 

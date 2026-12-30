@@ -630,6 +630,12 @@ mod tests {
         ] {
             assert!(parse_args(&args(&[bad])).is_err(), "{bad} accepted");
         }
+        // The mode is in the boot entry, which --grub=no leaves alone.
+        for mode in ["--selinux=enforcing", "--selinux=permissive"] {
+            for both in [[mode, "--grub=no"], ["--grub=no", mode]] {
+                assert!(parse_args(&args(&both)).is_err(), "{both:?} accepted");
+            }
+        }
     }
 
     #[test]

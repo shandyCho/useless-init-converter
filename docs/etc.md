@@ -501,7 +501,7 @@ tests/sandbox.sh ~/sdc-sandbox stop
 | `--syslog=rsyslog\|syslog-ng` | `--journal=no`일 때 쓸 syslog 데몬(기본값 rsyslog). 설정은 `/etc/uinitconverter/rsyslog.conf` 또는 `syslog-ng.conf`에 쓰이고 배포판의 설정은 그대로 둡니다. 두 설정 모두 Fedora rsyslog 기본값과 같은 파일(`/var/log/messages`, `secure`, `maillog`, `cron` 등)에 기록합니다 |
 | `--resolved=yes\|no` | `no`: s6 부팅에서 systemd-resolved 없이 NetworkManager가 DNS를 직접 처리합니다 / `yes`: resolved로 되돌립니다 |
 | `--bus=daemon\|broker` | s6 부팅의 시스템 버스: dbus-daemon(기본값) 또는 systemd 부팅과 같은 dbus-broker. dbus-daemon은 설치된 채로 둡니다. dbus-broker가 설치되어 있지 않거나, 10초 뒤에도 journald의 소켓(journald, `JOURNAL=no`이면 journal-relay)이 없거나, 이번 부팅에서 `dbus-broker-launch`가 세 번 종료했으면 dbus-daemon으로 대신합니다 |
-| `--selinux=enforcing\|permissive` | s6 항목의 SELinux 모드(`permissive`이면 `enforcing=0` 추가). 처음 실행할 때는 permissive |
+| `--selinux=enforcing\|permissive` | s6 항목의 SELinux 모드(`permissive`이면 `enforcing=0` 추가). 처음 실행할 때는 permissive. 항목을 바꾸지 않는 `--grub=no`와는 함께 쓸 수 없음 |
 | `--boot-only-s6=yes\|no\|auto` | `yes`: s6 항목을 Fedora의 initramfs 대신 uinitconverter의 initramfs로 부팅해 systemd가 전혀 실행되지 않게 합니다(아래 참고, `mdevd` 필요) / `no`: Fedora의 것 / `auto`(기본값, 규칙 2-4): 루트가 그 initramfs가 못 하는 것(LVM, MD, multipath, 네트워크 루트, 별도 `/usr`, `resume=`, TPM2/FIDO2/PKCS#11 LUKS 키, `mdevd` 없음)을 요구하지 않으면 `yes`. Fedora의 것을 쓸 때는 이유를 알려 줍니다 |
 | `--default-s6` / `--default-systemd` | s6 항목을 기본 부팅 항목으로 합니다(나중에 설치되는 커널에도) / systemd 항목을 다시 기본값으로 합니다. 어느 쪽이든 systemd 항목은 메뉴에 남습니다 |
 | `--grub=yes\|no` | `no`: 부팅 항목을 추가하거나 수정하지 않습니다(다음 실행에 이어지지 않습니다) |
