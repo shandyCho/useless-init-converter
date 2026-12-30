@@ -15493,3 +15493,39 @@ Part 333's.
 
 1. Owner: 0.6.2; then the measurement for linkwatch.
 2. Part 327's.
+
+## 2026-12-30, part 335: is linkwatch still needed? Measured; two hangs of a reload found and fixed
+
+The owner asked whether `initconvert-linkwatch` is still needed. **It had nothing to do in any run, and the hangs that were found are ones it can't end.** Removing it is recommended and is the owner's decision; nothing of it was changed.
+
+**linkwatch's two cases, from the sources:**
+- A supervisor's "s" before s6-rc-update subscribed: it subscribes to each directory before it links it, and detach_down (part 311) leaves s6-svscan no down service to start again. `s6-svlink` has its own limit (5 s).
+- A start whose `s6-svc -u` found no supervisor: wait_supervised (since 0.5.0) and initconvertd's lock cover its own starts. Left: updates from 0.4.0, whose daemon has no wait_supervised. Such a start ends at its timeout (105 s for packagekit, part 252).
+
+**Hangs found on the way:**
+1. **An instance started or stopped beside a reload.** Its s6-svlink/s6-svunlink makes s6-svscan scan while s6-rc-update links its directories. The update then fails with "unable to manage new service directories" and ends supervisors, s6rc-fdholder's too; the retry waits for s6rc-fdholder without end. It came at the 2nd to 22nd reload under load, with and without detach_down. Taken as the same thing as the open item of 2026-10-22 ("s6rc-fdholder down after an s6-rc-update retry"); same symptoms, not proven. The s6-ftrigrd crash itself was not caught in a trace. Fix: `State::scan`, a lock that a live update writes and s6-svlink/s6-svunlink read.
+2. **An s6-rc change that isn't initconvertd's** (by hand, the boot's) got s6-rc's lock between detach_down and s6-rc-update, and waited for a service without a supervisor; the reload waited for that change. Every time within two reloads. detach_down brought it, so 0.6.1 has it; without detach_down 47 reloads beside 1,668 rounds passed. Fix (gen, `update()`): the child process that becomes s6-rc-update takes the shared lock, runs detach_down and execs. fcntl locks stay over an exec, and s6-rc-update makes the lock exclusive with nobody in between. For that `s6-rc-set-install --no-update` installs first and gen runs s6-rc-update itself; the boot link goes back if the update fails for good. If s6-rc-update's dry run fails (a live database of another s6-rc version), s6-rc-set-install does it all, as before, but without retries.
+3. Of part 333, unreleased: a reload waited for the next try of a service that was being started beside another change (25 s in the test, now 4 s), and a stop during a Type=notify start was recorded as a failed start.
+
+**Measured with the final code** (0 hangs, 0 failed installs, 0 actions of linkwatch):
+
+| Where | Load | Reloads |
+|---|---|---|
+| Sandbox, linkwatch running | instances, starts beside | 120 |
+| The same without detach_down | the same | 79 |
+| Sandbox, linkwatch stopped | 1,574 rounds of `s6-rc change` by hand | 54 |
+| VM, SELinux enforcing, linkwatch stopped | instances and 3,879 rounds by hand | 84 |
+
+The first two rows are from before fix 2 except for 43 of the 120. gdm and s6rc-fdholder kept their processes in the VM runs. Not measured: the real machine; whether linkwatch ever acted there (`sudo grep -h 'initconvert-linkwatch:.*waited' /run/uncaught-logs/*`); a boot's own s6-rc change beside a reload.
+
+**Tests.** `cargo test --workspace` 275. Sandbox 734, broker 735, `SANDBOX_JOURNAL=no` 748, 0 failed. The first run of the last one hung: the test's fake s6-rc-update ran the real one as its child, which waited for the lock its parent had inherited; the fake gives it up now. VM `default` 125, `upgrade` from 0.6.1 78, 0 failed. New sections "an instance beside a reload" and "s6-rc changes by hand beside reloads"; the previous code fails both.
+
+### Current state
+
+0.6.1 is published and has hangs 1 and 2. Local, not pushed: 13df9dc and everything after it.
+
+### Next steps
+
+1. The owner's decision: remove linkwatch (411 lines, an RPM, a root process that reads /proc every 2 s).
+2. The owner's decision: 0.6.2.
+3. Part 327's.
