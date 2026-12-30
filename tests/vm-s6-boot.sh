@@ -265,6 +265,8 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
     *) d=rsyslogd other=syslog-ng ;;
     esac
     x=$(exe_of syslog)
+    u=${d%d}.service
+    grep -q "/system.slice/$u" "/proc/$(s6-svstat -p /run/service/syslog)/cgroup" && ok "$d runs with $u's settings" || bad "$d isn't in $u's cgroup: $(cat "/proc/$(s6-svstat -p /run/service/syslog)/cgroup")"
     [ "$x" = "$d" ] && ok "$d runs (the s6 syslog service)" || bad "the s6 syslog service runs ${x:-nothing}, not $d"
     pgrep -f "^(/usr/s?bin/)?$other( |$)" >/dev/null && bad "$other runs too" || ok "no $other"
     tag="vmtest-$$-$RANDOM"

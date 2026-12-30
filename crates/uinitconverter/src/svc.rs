@@ -177,7 +177,8 @@ fn dbus() -> ! {
 ///  - syslog-ng: with /run/systemd/system present (uinitconverter's
 ///    sd_booted() flag) syslog-ng refuses a plain /dev/log, so it is bound
 ///    here and passed as fd 3 with LISTEN_FDS, as systemd's syslog.socket
-///    would (see /etc/uinitconverter/syslog-ng.conf).
+///    would (see /etc/uinitconverter/syslog-ng.conf). With
+///    syslog-ng.service's sandbox and limits, as rsyslog.
 fn syslog() -> ! {
     let conf = fs::read_to_string(CONF).unwrap_or_default();
     let syslog = conf_word(&conf, "SYSLOG");
@@ -203,15 +204,19 @@ fn syslog() -> ! {
     };
     match syslog.as_deref().unwrap_or("rsyslog") {
         "syslog-ng" => {
-            let ng = ["-F", "-f", "/etc/uinitconverter/syslog-ng.conf"];
+            let prog = [
+                "syslog-ng",
+                "-F",
+                "-f",
+                "/etc/uinitconverter/syslog-ng.conf",
+            ];
             if Path::new("/run/systemd/system").is_dir() {
                 std::env::set_var("UINITCONVERTER_DEVLOG", "systemd-syslog()");
-                let prog = [&["syslog-ng"], &ng[..]].concat();
                 let a = activated(&["-m", "-b0"], "/dev/log", &[], &prog);
-                exec(a[0], &a[1..]);
+                runner_confine("syslog-ng.service", &a);
             }
             std::env::set_var("UINITCONVERTER_DEVLOG", "unix-dgram(\"/dev/log\")");
-            exec("syslog-ng", &ng)
+            runner_confine("syslog-ng.service", &prog)
         }
         "rsyslog" => rsyslog(),
         other => {
