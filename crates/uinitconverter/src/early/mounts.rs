@@ -1,6 +1,8 @@
 //! The API and local filesystems: mount-api, mount-fs, umount-fs.
 
 use std::ffi::OsString;
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 
 use uinitconverter_base::{mountunit, owndir};
@@ -143,38 +145,80 @@ pub(super) fn mount_fs() {
 /// `mount -a`, a line of `fstab` at a time (alone in the file `one`): a mount
 /// point may be below an earlier one (/home), and mount(8) follows every
 /// symlink. One that a user left there would have the filesystem mounted
-/// wherever they like, so only root's are followed, as in owndir. No user's
-/// process runs yet that could change the path after the check.
+/// wherever they like, so only root's are followed, as in owndir. Users can
+/// log in on tty9 by now: where one could change the path after the check,
+/// mount(8) doesn't look it up again (mount_line_at()).
 fn mount_fstab(fstab: &Path, one: &Path) -> bool {
     let mut ok = true;
     for line in fs::read(fstab).unwrap_or_default().split(|&b| b == b'\n') {
         let Some(target) = fstab_target(line) else {
             continue;
         };
-        let refused = owndir::open_file(&target, libc::O_PATH)
-            .err()
-            .filter(|e| e.raw_os_error().is_none());
-        if let Some(e) = refused {
+        let mounted = if owndir::is_fixed(&target) {
+            mount_line(line, one)
+        } else {
+            owndir::open_file(&target, libc::O_PATH).and_then(|at| mount_line_at(line, one, &at))
+        };
+        if let Err(e) = mounted {
             warn(&format!("{} not mounted: {e}", target.display()));
             ok = false;
-            continue;
         }
-        if let Err(e) = fs::write(one, [line, b"\n"].concat()) {
-            warn(&format!("{}: {e}", one.display()));
-            ok = false;
-            continue;
-        }
-        let one = one.to_string_lossy();
-        ok &= run("mount", &["-a", "-O", "no_netdev", "-T", &one]) == Some(0);
     }
     let _ = fs::remove_file(one);
     ok
 }
 
+fn mount_line(line: &[u8], one: &Path) -> io::Result<()> {
+    fs::write(one, [line, b"\n"].concat())?;
+    let one = one.to_string_lossy();
+    match run("mount", &["-a", "-O", "no_netdev", "-T", &one]) {
+        Some(0) => Ok(()),
+        r => Err(io::Error::other(format!("mount exited {}", code(r)))),
+    }
+}
+
+/// mount_line(), but at the open `at`, whatever the line's path leads to by
+/// now: mounted at a place of root's beside `one`, and from there at `at`.
+fn mount_line_at(line: &[u8], one: &Path, at: &OwnedFd) -> io::Result<()> {
+    let link = format!("/proc/self/fd/{}", at.as_raw_fd());
+    // As mount -a, which can't see it from the other place.
+    if mountunit::is_mounted(&fs::read_link(&link)?.to_string_lossy()) {
+        return Ok(());
+    }
+    let at_file = !fs::metadata(&link)?.is_dir();
+    let stage = one.with_extension("mnt");
+    // A bind mount's target can be a file.
+    if at_file {
+        fs::write(&stage, "")?;
+    } else {
+        fs::create_dir_all(&stage)?;
+    }
+    let path = stage.to_string_lossy();
+    let mut fields: Vec<&[u8]> = fstab_fields(line).collect();
+    fields[1] = path.as_bytes();
+    let mut mounted = mount_line(&fields.join(&b' '), one);
+    if mountunit::is_mounted(&path) {
+        mounted = mounted.and_then(|()| mountunit::mount_also_at(&stage, at));
+        if !quiet("umount", &["-l", &path]) {
+            warn(&format!("umount {path} failed"));
+        }
+    }
+    let _ = if at_file {
+        fs::remove_file(&stage)
+    } else {
+        fs::remove_dir(&stage)
+    };
+    mounted
+}
+
+fn fstab_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+    line.split(|b| b" \t".contains(b)).filter(|f| !f.is_empty())
+}
+
 /// The mount point of a line of fstab that `mount -a -O no_netdev` mounts.
 /// "/" is mounted already.
 fn fstab_target(line: &[u8]) -> Option<PathBuf> {
-    let mut fields = line.split(|b| b" \t".contains(b)).filter(|f| !f.is_empty());
+    let mut fields = fstab_fields(line);
     let (what, target) = (fields.next()?, fields.next()?);
     let options = fields.nth(1).unwrap_or_default();
     let skipped = |o: &[u8]| o == b"noauto" || o == b"_netdev";
@@ -258,6 +302,34 @@ mod tests {
             let mounted = |p: &str| mountunit::is_mounted(&d.join(p).display().to_string());
             assert!(mounted("home") && mounted("home/u/dir") && mounted("disk"));
             assert!(!mounted("etc"));
+            assert!(!d.join("one.mnt").exists());
+
+            // The user swaps the directory for a symlink after the check. A
+            // bind mount at a file too.
+            fs::create_dir(d.join("home/u/new")).unwrap();
+            for (p, line) in [
+                ("home/u/new", "none /x tmpfs defaults 0 0".to_string()),
+                (
+                    "home/u/f",
+                    format!("{}/fstab /x none bind 0 0", d.display()),
+                ),
+            ] {
+                let path = d.join(p);
+                if !path.exists() {
+                    fs::write(&path, "").unwrap();
+                }
+                let at = owndir::open_file(&path, libc::O_PATH).unwrap();
+                let moved = path.with_extension("moved");
+                fs::rename(&path, &moved).unwrap();
+                symlink(d.join("etc"), &path).unwrap();
+                for _ in 0..2 {
+                    mount_line_at(line.as_bytes(), &one, &at).unwrap();
+                }
+                assert!(mountunit::is_mounted(&moved.display().to_string()));
+                assert!(!mounted("etc") && !d.join("one.mnt").exists());
+                assert!(quiet("umount", &[&moved.display().to_string()]));
+                assert!(!mountunit::is_mounted(&moved.display().to_string()));
+            }
             for p in ["home/u/dir", "home", "disk"] {
                 assert!(quiet("umount", &[&d.join(p).display().to_string()]));
             }

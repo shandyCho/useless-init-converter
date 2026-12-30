@@ -2,12 +2,13 @@
 //! is read from the kernel (mountinfo, /proc/swaps), not from s6-rc.
 
 use std::fs;
-use std::os::fd::AsRawFd;
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 use std::process::Command;
 
 use rustix::fs::Mode;
-use rustix::mount::{unmount, UnmountFlags};
+use rustix::mount::{mount_bind_recursive, unmount, UnmountFlags};
 
 use crate::loader::Unit;
 use crate::owndir;
@@ -112,6 +113,16 @@ pub fn is_mounted(where_: &str) -> bool {
     let w = where_.trim_end_matches('/');
     let w = if w.is_empty() { "/" } else { w };
     mounted_points().iter().any(|m| m == w)
+}
+
+/// Mount what is mounted at `from` at `to` as well, an open directory or
+/// file. mount(8) can't be given one: it resolves the path first, and then
+/// looks up what it found.
+pub fn mount_also_at(from: &Path, to: &OwnedFd) -> io::Result<()> {
+    Ok(mount_bind_recursive(
+        from,
+        format!("/proc/self/fd/{}", to.as_raw_fd()),
+    )?)
 }
 
 pub fn swap_active(what: &str) -> bool {

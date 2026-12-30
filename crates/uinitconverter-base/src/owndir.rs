@@ -148,6 +148,26 @@ pub fn others_parent(path: &Path) -> io::Result<Option<(OwnedFd, &OsStr)>> {
     Ok((!only).then_some((dir, last)))
 }
 
+/// Whether the absolute `path` leads to one place whoever looks it up, and
+/// whenever: it has no symlink and no `..`, and only root and this process's
+/// user can change what it goes through. Of a path that is missing, the part
+/// that is there counts, with the directory that the rest would be made in.
+pub fn is_fixed(path: &Path) -> bool {
+    for p in path.ancestors() {
+        let at = match open_file(p, libc::O_PATH) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+            Ok(at) => at,
+        };
+        let real = std::fs::read_link(format!("/proc/self/fd/{}", at.as_raw_fd()));
+        let inside = p.join("x");
+        let last = if p == path { p } else { &inside };
+        return real.is_ok_and(|r| r.components().eq(p.components()))
+            && matches!(others_parent(last), Ok(None));
+    }
+    false
+}
+
 /// Remove `rel` below `base` with what is in it, on the way make() takes.
 pub fn remove(base: &Path, rel: &Path) -> io::Result<()> {
     let mut dir = open(base, DIR, Mode::empty())?;
@@ -425,6 +445,17 @@ mod tests {
         }
         assert!(others_parent(&real.join("data/x")).is_err()); // a symlink
         assert!(others_parent(Path::new("/usr/../etc")).is_err());
+
+        // Where a path leads can't change: also of one that is missing.
+        if our_uid(fs::metadata("/").unwrap().uid()) {
+            for p in ["/", "/usr/bin", "/usr/bin/", "/usr/no/such"] {
+                assert!(is_fixed(Path::new(p)), "{p}");
+            }
+        }
+        assert!(!is_fixed(Path::new("/usr/../etc")));
+        for p in ["in/deep", "no/such", "data", "data/x"] {
+            assert!(!is_fixed(&real.join(p)), "{p}");
+        }
 
         // remove() takes the same way, and only what it was asked to.
         fs::create_dir_all(d.join("target/in/deep")).unwrap();

@@ -132,6 +132,9 @@ fi
 if [ "${5:-rsyslog}" = syslog-ng ]; then
     dnf -y -q install syslog-ng || { dnf clean metadata && dnf -y -q install --refresh syslog-ng; }
 fi
+# A mount point that its user could change: mounted where it was checked.
+runuser -u tester -- mkdir -p ~tester/vm-mnt
+echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
 # Options only when they aren't the default.
 opts=()
 [ "${3:-auto}" = auto ] || opts+=("--boot-only-s6=$3")
@@ -225,6 +228,8 @@ x=$(cd /run/systemd && stat -c '%A %n' userdb mount-rootfs inaccessible inaccess
 s6-rc -a list | grep -qx uinitconverter-devices && ok "uinitconverter-devices is up" || bad "uinitconverter-devices isn't up"
 # (grep without -q: with pipefail, -q ends `logs` with SIGPIPE on a long journal.)
 until_ok 'logs | grep "wanted by device" >/dev/null' 20 && ok "units wanted by devices were started ($(logs | grep "initconvertd: .* wanted by device" | sort -u | wc -l))" || bad "no unit wanted by a device was started: $(head -3 /run/uinitconverter/devices 2>&1 | tr '\n' ' ')"
+x=$(findmnt -no FSTYPE ~tester/vm-mnt; ls -d /run/uinitconverter-fstab* 2>/dev/null)
+[ "$x" = tmpfs ] && ok "fstab's mount point in a user's home is mounted once" || bad "fstab's mount point in a user's home: $x"
 w=$(logs | grep "uinitconverter early:" | sort -u)
 [ -z "$w" ] && ok "no early-boot warnings" || bad "early-boot warnings: $(echo "$w" | head -5 | tr '\n' ' ')"
 # The system bus (BUS=): its owner of org.freedesktop.DBus, and a service
