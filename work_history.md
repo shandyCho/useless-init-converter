@@ -15629,3 +15629,31 @@ Release notes and old changelog entries are as they were. The benchmark is still
 2. Remove the `fdstore` lines from initconvertd's usage text.
 3. On the real machine: a suspend (`systemd-suspend.service` not failed); after the next Fedora package update `systemctl --failed` and no `unable to chdir`.
 4. Part 327's.
+
+## 2026-12-30, part 340: `s6 set apply` on the real machine; a start between another s6-rc's stop and its record of it
+
+After a `dnf upgrade` (15:26:47 to 15:27:02, 21 packages) the owner ran `s6 set apply` by hand (15:28:41) and asked whether anything failed or crashed. Looked at read-only; the owner ran the commands that need root.
+
+**The machine:** no core dump since the boot, no failed unit, no SELinux denial, the database checks out, everything of `default` up. During the package update `unable to chdir` 0 times: the check open since part 311 is done. The many such lines at 15:28:41 are from the apply: a set installed by hand doesn't go through gen's `detach_down()` (parts 234, 311); the supervisors were back a second later. The apply also stopped the services that are only `usable` (bolt, colord, fwupd, packagekit, dnf5daemon-server, uresourced, alsa-state, bluetooth), as it is meant to.
+
+**Bug found:** bluetoothd ran, but systemctl and s6-rc had bluetooth.service inactive, and its logger was down. The apply's s6-rc had stopped it, something wanted it again at once (probably D-Bus), and s6-rc's `state` still had it up: do_start_inner() took the "s6-rc has it up, s6 not" branch, which only runs `s6-svc -u`. Then s6-rc wrote it down as stopped. The catch-all log has no "starting it beside", so it wasn't start_beside(). Reproduced in the sandbox by pausing that s6-rc (SIGSTOP) between the two: the same result, with JOURNAL=no the logger too.
+
+**Fix**, commit 70f6e64 (`after_other_stop()` in beside.rs, called from do_start_inner()): when s6-rc has the longrun up but s6 is told to keep it down, wait until it is down, then start it, and leave it to reconcile_beside() if a change holds the lock or s6-rc no longer has it up. The waiting is for a second gap in the same place, found by reading: with the old process still ending, the start was answered from that process, "done", and nothing started. `s6-svc -u` during the end isn't enough: the runner's finish would see "wanted up" and take the stop for an exit.
+
+Also: `initconvertd --help` no longer lists `fdstore` (part 339); docs/etc says what `s6 set apply` stops, that a package update needs none, and where the `unable to chdir` lines come from.
+
+**Tests:** new section "start between another s6-rc's stop and its record of it" in tests/check.sh; its first half failed before the fix (2 checks, 3 with JOURNAL=no). The second half was only run with the fix. cargo core 276; sandbox 748, JOURNAL=no 763, dbus-broker 749, all 0 failed. No VM run: due before the next release.
+
+On the real machine `systemctl start bluetooth.service` put the state right without a new process (same PID). It still runs 0.6.2, without this fix.
+
+**Suspend on the real machine** (open since part 311's failure of systemd-suspend.service): 15:49:47 to 16:18:39 with 0.6.2, `systemd-suspend.service` ended with `success`, no failed unit, no core dump, network connected.
+
+### Current state
+
+0.6.2 is published and runs on the real machine. Local, not pushed: this part's commits.
+
+### Next steps
+
+1. Owner: push; the LGPL notice for the code from systemd (initconvertd, initconvert-runner), now for the next release; 0.6.0 to 0.6.2 have none.
+2. Before the next release: the VM modes, with this fix.
+3. Part 327's.
