@@ -469,16 +469,26 @@ impl Daemon {
             let _reloading = self.s6.reloading();
             // s6-rc-update must see those units as up, or it keeps them down.
             self.reconcile_beside_locked(true).await;
+            // Those between two tries of Restart= aren't recorded: down for
+            // the update, which would end their supervisors, and up again
+            // after it, for the next try.
+            let left: Vec<String> = self.s6.beside.lock().unwrap().iter().cloned().collect();
+            for id in &left {
+                self.svc_want(id, false).await;
+            }
+            // A change by another s6-rc (the boot's) may wait for an instance:
+            // its end is waited for before instances have to wait.
+            let lock = self.cfg.live_dir.join("lock");
+            let _ = tokio::task::spawn_blocking(move || util::lock_shared(&lock).map(drop)).await;
+            let scan = self.s6.scan.write().await;
             let res = self.run_gen_reload().await;
+            drop(scan);
             // Before s6.lock goes: a job must find each unit where the new
             // database has it.
             *self.index.write().unwrap() = Index::load(&self.cfg);
-            // Those between two tries of Restart= weren't recorded, and
-            // s6-rc-update keeps what it doesn't know as up down.
-            let left: Vec<String> = self.s6.beside.lock().unwrap().iter().cloned().collect();
-            for id in left {
-                if self.kind_of(&id).is_some() {
-                    self.svc_want_up(&id).await;
+            for id in &left {
+                if self.kind_of(id).is_some() {
+                    self.svc_want(id, true).await;
                 }
             }
             res

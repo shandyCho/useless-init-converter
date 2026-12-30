@@ -7,7 +7,7 @@
 
 ## 미배포
 
-자세한 내용은 `work_history.md` 324~327부와 333부에 있습니다.
+자세한 내용은 `work_history.md` 324~327부와 333부, 335부에 있습니다.
 
 ### 수정
 - **부팅할 때마다 나던 SELinux 거부:** `/run/systemd/inaccessible/blk`를 만들지 못했습니다. systemd가 사용자
@@ -16,6 +16,9 @@
   `systemctl stop`도 함께 기다렸습니다. 이제 systemd처럼 첫 시도의 결과로 바로 끝나고(`Type=simple`과
   `exec`는 성공, 나머지는 실패) 서비스는 계속 다시 시도합니다. 정지는 진행 중인 시작을 취소하며, 재시도를
   기다리는 서비스를 정지하거나 시작하면 바로 처리됩니다.
+- **`systemctl daemon-reload`가 멈추고 그 뒤의 시작도 모두 멈출 수 있었습니다.** 같은 순간에 인스턴스(`foo@bar.service`)가
+  시작하거나 멈출 때(이때는 실행 중인 서비스도 꺼질 수 있었습니다), 또는 initconvertd를 거치지 않은 `s6-rc change`가
+  돌고 있을 때입니다.
 
 ### 보안
 모두 Fedora의 기본 설정에는 없는 구성에서만 해당합니다.

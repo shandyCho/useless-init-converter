@@ -2,6 +2,7 @@
 //! stopped, and its supervised services.
 
 use super::*;
+use std::os::fd::IntoRawFd;
 
 /// The services that are up and that installing the set's compiled
 /// database live would stop: s6-rc-update's dry run (its down transition,
@@ -83,6 +84,7 @@ pub(super) fn relink_supervised(live: &Path) {
     let Ok(dir) = fs::read_dir(live.join("servicedirs")) else {
         return;
     };
+    let mut relinked = Vec::new();
     for e in dir.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -96,13 +98,43 @@ pub(super) fn relink_supervised(live: &Path) {
         }
         // The target s6-rc gives it: LIVE/servicedirs/NAME as -l names LIVE.
         match std::os::unix::fs::symlink(live.join("servicedirs").join(&name), &link) {
-            Ok(()) => eprintln!(
-                "uinitconverter: relinked {} (its supervisor still runs)",
-                link.display()
-            ),
+            Ok(()) => relinked.push(name),
             Err(err) => eprintln!("uinitconverter: relinking {}: {err}", link.display()),
         }
     }
+    if !relinked.is_empty() {
+        eprintln!(
+            "uinitconverter: relinked (their supervisors still run): {}",
+            relinked.join(" ")
+        );
+    }
+}
+
+/// s6-rc-update to `db`, after detach_down() in the same process and under
+/// the same lock. s6-rc's locks are fcntl's: they stay over an exec, and
+/// s6-rc-update makes the shared one exclusive with nobody in between. With
+/// a gap there, another `s6-rc change` (the boot's, one by hand) got the lock
+/// and waited without end for a service that had no supervisor, and the
+/// update for that change.
+pub(super) fn update(cfg: &Config, db: &Path) -> Result<String, String> {
+    let mut cmd = Command::new(tools::path("s6-rc-update"));
+    // -v2 reaches the s6-rc of its down transition: "service NAME: stopping"
+    // says what the update stopped (update_stops).
+    cmd.args(["-b", "-e", "-v2", "-l"])
+        .arg(&cfg.live_dir)
+        .arg(db);
+    let c = cfg.clone();
+    // SAFETY: initconvert-gen has one thread, so the forked child may do
+    // what any process may.
+    unsafe {
+        cmd.pre_exec(move || {
+            if let Err(e) = detach_down(&c) {
+                eprintln!("uinitconverter: taking the services that are down off s6-svscan: {e}");
+            }
+            Ok(())
+        });
+    }
+    run(private(&mut cmd))
 }
 
 /// Take the services that are down off s6-svscan before s6-rc-update runs,
@@ -121,13 +153,16 @@ pub(super) fn relink_supervised(live: &Path) {
 ///
 /// A service that s6-rc has up, or that has a process, stays as it is. The
 /// links that s6-rc-update doesn't make (it failed before) come back with
-/// relink_all().
-pub(super) fn detach_down(cfg: &Config) -> Result<(), String> {
+/// relink_all(). The lock on the live state stays with the process, over an
+/// exec too.
+fn detach_down(cfg: &Config) -> Result<(), String> {
     use uinitconverter_base::util::{lock_held, lock_shared};
     let live = &cfg.live_dir;
     // No s6-rc change may start a service whose supervisor goes.
     let lock = live.join("lock");
-    let _lock = lock_shared(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    let held = lock_shared(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
+    // SAFETY: a descriptor of our own, never closed from here on.
+    unsafe { libc::fcntl(held.into_raw_fd(), libc::F_SETFD, 0) };
     let list = run(Command::new(tools::path("s6-rc"))
         .arg("-b")
         .arg("-l")

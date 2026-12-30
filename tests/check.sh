@@ -683,6 +683,27 @@ for i in "" @x; do
     ends_soon "start that fails once$i" failed "$(job StartUnit "again-once$i.service")"
     expect_state "again-once$i.service" active/running 40
 done
+# A reload while a start beside another one runs, whose first try fails:
+# recording it in s6-rc waited for the next try.
+again_fails() { printf '[Service]\nType=notify\nExecStart=/bin/sh -c "sleep %s; exit 1"\nRestart=on-failure\nRestartSec=20\n' "$2" > "$W/units/$1.service"; }
+again_fails again-notify 1
+again_fails again-pre 3
+call Reload
+call StartUnit ss again-notify.service replace
+sleep 0.3
+call StartUnit ss again-pre.service replace
+sleep 0.3
+again_fails again-simple 1
+t0=$(date +%s)
+call Reload
+took=$(($(date +%s) - t0))
+[ $took -lt 10 ] && ok "a reload doesn't wait for a next try ($took s)" || bad "a reload took $took s beside a failing start"
+for i in notify pre; do
+    n=$(s6-svstat -o wantedup "$R/live/servicedirs/again-$i.service")
+    expect_eq "again-$i.service is still tried again after the reload" "$n" true
+    call StopUnit ss again-$i.service replace
+    expect_state again-$i.service inactive/dead
+done
 tries=30
 while [ $tries -gt 0 ] && ! s6-rc -l "$R/live" -b -a list | grep -qx again-once.service; do tries=$((tries - 1)); sleep 0.2; done
 [ $tries -gt 0 ] && ok "recorded in s6-rc once it is ready" || bad "again-once.service is not in s6-rc -a list"
@@ -1857,6 +1878,26 @@ expect_eq "s6-rc-db fails for a service: it isn't started first" \
 ln -s ../db-gone "$D/gone/compiled"
 expect_eq "s6-rc-db fails for the lists: logged" "$(first default "$D/gone" | grep -c 's6-rc-db .* failed$')" "2"
 
+section "an instance beside a reload"
+# Its s6-svlink makes s6-svscan scan, and a scan while s6-rc-update links its
+# directories made the update fail and end every supervisor.
+printf '[Service]\nExecStart=/bin/sleep 1002\n' > "$W/units/besidereload@.service"
+call Reload
+echo 'TimeoutStopSec=9' >> "$W/units/besidereload@.service"
+old=$(readlink "$R/live")
+call Reload &
+reload=$!
+sleep 0.2
+call StartUnit ss besidereload@1.service replace
+tries=200
+while [ $tries -gt 0 ] && [ ! -L "$R/live/scandir/besidereload@1.service" ]; do tries=$((tries - 1)); sleep 0.05; done
+new=$(readlink "$R/live")
+[ $tries -gt 0 ] && [ "$new" != "$old" ] && ok "an instance is linked after the update" \
+    || bad "an instance was linked during the update (or never): $old, $new"
+wait $reload
+expect_state besidereload@1.service active/running
+call StopUnit ss besidereload@1.service replace
+
 section "linkwatch"
 # A supervisor that started before anyone listened: its "s" went to nobody.
 # A waiter named s6-rc-update (s6-ftrig-wait under that name) waits on it as
@@ -2212,6 +2253,23 @@ call StartUnit ss detach-new.service replace
 expect_state detach-new.service active/running
 call StopUnit ss detach-new.service replace
 call Reload && ok "the next reload works" || bad "Reload: $(cat "$W/last-error")"
+
+section "s6-rc changes by hand beside reloads"
+# One got the lock between the reload's taking services off s6-svscan and its
+# s6-rc-update, and waited for a supervisor that nobody started.
+: > "$W/by-hand"
+while [ -e "$W/by-hand" ]; do
+    timeout 15 s6-rc -l "$R/live" -b -u change loser.service && timeout 15 s6-rc -l "$R/live" -b -d change loser.service \
+        || echo failed >> "$W/by-hand.failed"
+done >/dev/null 2>&1 &
+hand=$!
+for i in 1 2 3 4; do
+    printf '[Service]\nExecStart=/bin/sleep 100%s\n' "$i" > "$W/units/detach-new.service"
+    timeout 20 $B call $MGR Reload >/dev/null 2>&1 && ok "reload $i beside them" || bad "reload $i beside them hangs or fails"
+done
+rm "$W/by-hand"
+wait $hand
+[ ! -e "$W/by-hand.failed" ] && ok "none of them failed" || bad "$(wc -l < "$W/by-hand.failed") failed or hung"
 
 section "a path unit's service ends after a quiet time"
 # lvl.path looks every 60 s by now: the daemon's signal tells it.

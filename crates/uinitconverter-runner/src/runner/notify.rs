@@ -1,6 +1,7 @@
 //! Readiness helpers that outlive exec(): Type=notify, Type=dbus and Type=exec.
 
 use super::*;
+use crate::supervisor;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::sync::atomic::{AtomicI32, Ordering::SeqCst};
@@ -417,7 +418,10 @@ impl NotifyHelper {
             }
             if died {
                 if !ready {
-                    release(Some("exited before sending READY=1"));
+                    // Ended by a stop: no failed start. (In the service
+                    // directory, as the runner.)
+                    let failed = supervisor::wanted_up();
+                    release(failed.then_some("exited before sending READY=1"));
                 }
                 break;
             }

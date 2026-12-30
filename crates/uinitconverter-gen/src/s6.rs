@@ -144,36 +144,31 @@ fn commit_and_install(
             return Ok(false);
         }
         Ok(_) => {}
-        Err(e) => eprintln!("uinitconverter: checking what the update would restart: {e}"),
+        // Such as a live database of another s6-rc version, which
+        // s6-rc-set-install converts (s6-rc-format-upgrade).
+        Err(e) => {
+            eprintln!("uinitconverter: checking what the update would restart: {e}");
+            return install(&[]).map(|_| true);
+        }
+    }
+    // Installed first and updated apart from it: update() has to be the
+    // process that s6-rc-update becomes.
+    let old = fs::read_link(cfg.boot_db()).map_err(|e| e.to_string())?;
+    install(&["--no-update"])?;
+    let db = fs::canonicalize(cfg.boot_db()).map_err(|e| e.to_string())?;
+    let is_live = || fs::canonicalize(cfg.live_dir.join("compiled")).is_ok_and(|l| l == db);
+    if is_live() {
+        return Ok(true);
     }
     // s6-rc-update can fail after its switch ("unable to manage new service
     // directories": relink_supervised) or race s6-svscan's rescan; repair
     // or rescan, and retry.
     // Report the first error: later attempts may only fail because of
     // what the first one left behind.
-    //
-    // When s6-rc-update fails, set-install has copied the database beside
-    // the boot link but not switched the link. With the copy there, running
-    // set-install again says "already installed" and exits 0 without
-    // updating anything. So: if the live state already runs on the copy
-    // (s6-rc-update failed after its switch, starting the new
-    // supervisors), run s6-rc-update on it again and switch the boot link
-    // here; otherwise remove the copy and run set-install again.
-    let copy = fs::read_link(cfg.repo_dir.join("compiled").join(&cfg.set_name))
-        .ok()
-        .zip(cfg.boot_db().parent().map(Path::to_path_buf))
-        .map(|(name, dir)| (name.clone(), dir.join(name)));
-    let detach = || {
-        if let Err(e) = detach_down(cfg) {
-            eprintln!("uinitconverter: taking the services that are down off s6-svscan: {e}");
-        }
-    };
     let mut attempt = 0;
     let mut first: Option<String> = None;
-    detach();
-    let mut res = install(&[]);
     loop {
-        let e = match res {
+        let e = match update(cfg, &db) {
             Ok(out) => {
                 let stopped = update_stops(&out);
                 if !stopped.is_empty() {
@@ -183,16 +178,21 @@ fn commit_and_install(
             }
             Err(e) => e,
         };
+        let linking = e.contains("manage new service directories");
         // A failed rollback leaves a running service's directory in the
         // new live directory: every retry fails on the rename.
         if attempt >= 3 || e.contains("unable to rollback") {
             // No retry to repair what the last attempt left: the running
             // services must not stay without their links.
-            if e.contains("manage new service directories") {
+            if linking {
                 finish_linking(&cfg.live_dir);
             }
             relink_all(&cfg.live_dir);
             wait_supervised(&cfg.live_dir);
+            swap_symlink(&old, &cfg.boot_db())?;
+            if !is_live() {
+                let _ = fs::remove_dir_all(&db);
+            }
             return Err(match first {
                 Some(f) if f != e => format!("{}\n(last attempt: {})", f.trim(), e.trim()),
                 _ => e,
@@ -203,7 +203,6 @@ fn commit_and_install(
             "uinitconverter: installing the set failed, retrying: {}",
             e.trim()
         );
-        let linking = e.contains("manage new service directories");
         first.get_or_insert(e);
         if linking {
             // No rescan here: it would kill the supervisors whose links the
@@ -216,27 +215,6 @@ fn commit_and_install(
                 .status();
         }
         std::thread::sleep(std::time::Duration::from_millis(500 * attempt));
-        detach();
-        let live_db = fs::canonicalize(cfg.live_dir.join("compiled")).ok();
-        res = match &copy {
-            Some((name, path)) if live_db.is_some() && live_db == fs::canonicalize(path).ok() => {
-                run(private(&mut Command::new(tools::path("s6-rc-update")))
-                    .arg("-b")
-                    .arg("-e")
-                    .arg("-v2")
-                    .arg("-l")
-                    .arg(&cfg.live_dir)
-                    .arg(path))
-                .and_then(|out| swap_symlink(name, &cfg.boot_db()).map(|_| out))
-            }
-            Some((_, path)) => {
-                if fs::canonicalize(cfg.boot_db()).ok() != fs::canonicalize(path).ok() {
-                    let _ = fs::remove_dir_all(path);
-                }
-                install(&[])
-            }
-            None => install(&[]),
-        };
     }
 }
 

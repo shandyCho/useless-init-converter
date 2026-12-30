@@ -7,7 +7,7 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## Unreleased
 
-Details in `work_history.md`, parts 324-327 and 333.
+Details in `work_history.md`, parts 324-327, 333 and 335.
 
 ### Fixed
 - **A SELinux denial at every boot:** `/run/systemd/inaccessible/blk`, which systemd falls
@@ -17,6 +17,9 @@ Details in `work_history.md`, parts 324-327 and 333.
   systemd, the first try's result now ends the start (`Type=simple` and `exec`: done, the
   others: failed) while the service is tried again. A stop cancels a running start, and a
   stop or start of a service that waits for its next try takes effect at once.
+- **A `systemctl daemon-reload` could hang,** and every start after it: when an instance
+  (`foo@bar.service`) started or stopped at the same moment, which could also end running
+  services, or when an `s6-rc change` ran that didn't come from initconvertd.
 
 ### Security
 All of these need a setup that Fedora doesn't have by default.

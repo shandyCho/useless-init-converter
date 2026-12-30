@@ -82,8 +82,9 @@ impl Daemon {
         let pid = std::sync::Mutex::new(None);
         let names = [id.to_string()];
         let change = async {
-            let _guard = self.s6.lock.lock().await;
-            self.s6rc_change(&["-u", "change"], &names, &pid).await
+            let guard = self.s6.lock.lock().await;
+            let r = self.s6rc_change(&["-u", "change"], &names, &pid).await;
+            (guard, r)
         };
         let over = async {
             loop {
@@ -100,21 +101,23 @@ impl Daemon {
         };
         tokio::pin!(change);
         let (pid, over) = tokio::select! {
-            r = &mut change => return r.map(|()| None),
+            (_, r) = &mut change => return r.map(|()| None),
             r = over => r,
         };
         // SAFETY: our own child, which only `change` reaps.
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-        let ended = change.await;
+        // Locked until it is in `beside`: a reload takes what isn't for down.
+        let (guard, ended) = change.await;
         if ended.is_ok() {
             // It became ready just before.
             return Ok(None);
         }
         self.s6.beside.lock().unwrap().insert(id.to_string());
         if over == "canceled" {
+            drop(guard);
             self.stop_beside(id, unit).await;
         } else {
-            self.svc_want_up(id).await;
+            self.svc_want(id, true).await;
         }
         Ok(Some(over))
     }

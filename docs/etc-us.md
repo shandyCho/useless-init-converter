@@ -858,7 +858,9 @@ Notes:
 - **Before a live update** gen takes the supervisors of the services that are down
   off s6-svscan, so that none starts again while s6-rc-update runs, which could
   crash `s6-ftrigrd` (see [Compared with booting systemd](#compared-with-booting-systemd)).
-  s6-rc-update links them again.
+  s6-rc-update links them again. Both happen in one process that keeps s6-rc's
+  lock, so no other `s6-rc change` finds a service without its supervisor. For the
+  same reason initconvertd starts and removes no instance (`foo@bar`) during the update.
 - `s6 live start/stop` and `s6 process restart` act below uinitconverter: there is
   no systemd job, so units are better started and stopped with `systemctl`.
   `s6 live stop` runs `ExecStop=` (through `UNIT.stop`, see above);

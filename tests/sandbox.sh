@@ -75,13 +75,14 @@ exec s6-svc "\$@"
 EOF
 chmod +x "$W/bin/s6-svc-logged"
 
-# The same for s6-rc-set-install: with $W/fail-linking (a logger's name in
+# The same for initconvert-gen's s6-rc-update: with $W/fail-linking (a logger's name in
 # it) it leaves what s6-rc-update leaves when s6-ftrigrd dies while it links
 # the service directories: the live state on the new database, no pipes for
 # the new logger, those of a removed one still there (check.sh, "a failed
 # linking").
-cat > "$W/bin/s6-rc-set-install-fails" <<EOF
+cat > "$W/bin/s6-rc-update-fails" <<EOF
 #!/bin/sh
+case " \$* " in *" -n "*) exec s6-rc-update "\$@" ;; esac
 # With $W/watch-install, the supervisors of services that are down go there
 # (check.sh, "nothing to start again"); with $W/fail-install it fails.
 if [ -e "$W/watch-install" ]; then
@@ -93,10 +94,13 @@ if [ -e "$W/fail-install" ]; then
     echo "s6-rc-update: fatal: check.sh wants no update" >&2
     exit 111
 fi
-[ -e "$W/fail-linking" ] || exec s6-rc-set-install "\$@"
+[ -e "$W/fail-linking" ] || exec s6-rc-update "\$@"
 log=\$(cat "$W/fail-linking")
 rm "$W/fail-linking"
-s6-rc-set-install "\$@" || exit
+# This shell has the lock that s6-rc-update, as its child, waits for:
+# closing any descriptor of the file gives it up.
+: < "$R/live/lock"
+s6-rc-update "\$@" || exit
 s=$R/live/servicedirs/s6rc-fdholder/s
 for e in r w; do
     s6-fdholder-delete "\$s" "pipe:s6rc-\$e-\$log"
@@ -105,7 +109,7 @@ done
 echo "s6-rc-update: fatal: unable to manage new service directories in $R/live: Broken pipe" >&2
 exit 111
 EOF
-chmod +x "$W/bin/s6-rc-set-install-fails"
+chmod +x "$W/bin/s6-rc-update-fails"
 
 # mount(8) for .mount units, which can't mount anything here: fails until
 # $R/mount-ok exists (check.sh, "a mount that failed").
@@ -117,7 +121,7 @@ EOF
 chmod +x "$W/bin/mount-fails"
 
 cat > "$W/uinitconverter.conf" <<EOF
-TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-set-install=$W/bin/s6-rc-set-install-fails mount=$W/bin/mount-fails"
+TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-update=$W/bin/s6-rc-update-fails mount=$W/bin/mount-fails"
 UNIT_PATH=$U
 RUNTIME_UNIT_DIR=$R/units
 PRESET_PATH=$W/presets

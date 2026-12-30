@@ -298,6 +298,7 @@ impl Daemon {
                 eprintln!("initconvertd: {id}: no s6 scan directory");
                 return "failed";
             };
+            let turn = self.s6.scan.read().await;
             let st = Command::new(tools::path("s6-svlink"))
                 .args(["-d", "-t", "5000"])
                 .arg(&scan)
@@ -305,6 +306,7 @@ impl Daemon {
                 .arg(id)
                 .status()
                 .await;
+            drop(turn);
             if !st.map(|s| s.success()).unwrap_or(false) {
                 eprintln!("initconvertd: {id}: s6-svlink failed");
                 // Never an instance, so no stop would remove the directory.
@@ -454,12 +456,14 @@ impl Daemon {
             // With a limit: s6-svscan doesn't end the supervisors while an
             // entry of the scan directory can't be stat'ed, and this stop,
             // and every job behind it, hung. It exits 0 then, too.
+            let turn = self.s6.scan.read().await;
             let _ = Command::new(tools::path("s6-svunlink"))
                 .args(["-t", "5000"])
                 .arg(&scan)
                 .arg(id)
                 .status()
                 .await;
+            drop(turn);
             // It failed before it removed the link. The directory has to
             // stay then: a dangling entry makes s6-svscan abort every scan.
             if fs::symlink_metadata(scan.join(id)).is_ok() {

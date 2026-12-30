@@ -24,6 +24,12 @@ use crate::util;
 pub struct State {
     /// Held across s6-rc changes and database updates.
     pub lock: tokio::sync::Mutex<()>,
+    /// Written by a live update, read by whatever makes s6-svscan scan (an
+    /// instance's s6-svlink, s6-svunlink). A scan while s6-rc-update links
+    /// its directories starts supervisors before it has subscribed to them
+    /// all: s6-ftrigrd dies of that, and s6-rc-update then ends the
+    /// supervisors, s6rc-fdholder's among them.
+    pub(super) scan: tokio::sync::RwLock<()>,
     /// Longruns started with s6-svc while another s6-rc change held the
     /// lock, not yet recorded in s6-rc's state (see start_beside).
     pub beside: Mutex<BTreeSet<String>>,
@@ -197,10 +203,15 @@ impl Daemon {
             .await
     }
 
-    /// `s6-svc -u` of a service that waits for its next try: no wait for it.
-    pub(super) async fn svc_want_up(&self, id: &str) {
+    /// A service that waits for its next try: `s6-svc -u`, with no wait for
+    /// it, or -d, until it is down.
+    pub(super) async fn svc_want(&self, id: &str, up: bool) {
+        let args: &[&str] = match up {
+            true => &["-u"],
+            false => &["-wD", "-T", "5000", "-d"],
+        };
         let _ = Command::new(tools::path("s6-svc"))
-            .arg("-u")
+            .args(args)
             .arg(self.scandir(id))
             .status()
             .await;

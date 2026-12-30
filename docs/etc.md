@@ -751,7 +751,9 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
   `initconvert init`이 넣고 빼는 번들 구성원을 하나도 넣지 않으므로, RPM 업데이트가 몰래 번들을 바꾸지 않습니다.
 - **라이브로 업데이트하기 전에** gen은 꺼져 있는 서비스의 supervisor를 s6-svscan에서 치웁니다. s6-rc-update가
   도는 동안 다시 시작되는 것이 없게 하려는 것이며, 다시 시작되면 `s6-ftrigrd`가 크래시할 수 있습니다([systemd 부팅과
-  비교](#systemd-부팅과-비교) 참고). s6-rc-update가 다시 연결합니다.
+  비교](#systemd-부팅과-비교) 참고). s6-rc-update가 다시 연결합니다. 두 일은 s6-rc의 잠금을 쥔 한 프로세스가
+  이어서 하므로, 다른 `s6-rc change`가 supervisor 없는 서비스를 만나지 않습니다. 같은 이유로 initconvertd는
+  업데이트하는 동안 인스턴스(`foo@bar`)를 띄우거나 치우지 않습니다.
 - `s6 live start/stop`과 `s6 process restart`는 uinitconverter 아래에서 동작합니다. systemd
   작업(job)이 없으므로 유닛의 시작과 중지는 `systemctl`이 낫습니다. `s6 live stop`은
   `ExecStop=`을 실행하고(`UNIT.stop`을 통해, 위 참고), `s6 process restart`는 실행하지 않습니다.

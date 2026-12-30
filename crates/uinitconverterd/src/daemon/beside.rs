@@ -164,17 +164,24 @@ impl Daemon {
 
     /// The caller holds `s6_lock`. s6-rc waits for a service to be ready
     /// before it records it: one that starts is waited for only with `wait`,
-    /// one between two tries of Restart= (its start failed) never. They stay
-    /// for a later pass. False: one is starting. The next try of the others
-    /// changes their state files, which starts a pass.
+    /// until its first try ends, one between two tries of Restart= never.
+    /// They stay for a later pass. False: one is starting. The next try of
+    /// the others changes their state files, which starts a pass.
     pub(super) async fn reconcile_beside_locked(&self, wait: bool) -> bool {
         let mut done = true;
         let ids: Vec<String> = self.s6.beside.lock().unwrap().iter().cloned().collect();
         for id in ids {
             // Stopped or given up since: s6-rc already considers it down.
-            let sv = self.svstat(&id).await.unwrap_or_default();
+            let began = self.began(&id);
+            let mut sv = self.svstat(&id).await.unwrap_or_default();
+            if wait && sv.up && !sv.ready {
+                // Not by s6-rc: it would wait for the next try as well.
+                let (_, unit) = self.load_unit(&id);
+                self.wait_ready(&id, &unit, began, None).await;
+                sv = self.svstat(&id).await.unwrap_or_default();
+            }
             if sv.wanted_up {
-                if !sv.up || !(sv.ready || wait) {
+                if !sv.up || !sv.ready {
                     done &= !sv.up;
                     continue;
                 }
