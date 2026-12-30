@@ -15467,5 +15467,6 @@ Part 331's.
 
 ### Next steps
 
-1. Owner: whether `signal_rest_at_stop()` stays (part 332).
-2. Part 327's.
+1. Part 327's.
+
+**Decided afterwards (owner, 2026-12-30):** `signal_rest_at_stop()` stays for now (part 332's comparison).
