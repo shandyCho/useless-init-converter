@@ -1,4 +1,4 @@
-//! Messages to syslog and to the notify socket.
+//! Messages to syslog.
 
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixDatagram;
@@ -104,30 +104,6 @@ pub fn tee_stderr_to_syslog(ident: &'static CStr) {
             unsafe { libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), c.as_ptr()) };
         }
     });
-}
-
-/// sd_notify(3): send `msg` to $NOTIFY_SOCKET (a path, or @ for the
-/// abstract namespace). Nothing when it is unset; errors are ignored.
-pub fn sd_notify(msg: &str) {
-    use std::os::linux::net::SocketAddrExt;
-    use std::os::unix::net::{SocketAddr, UnixDatagram};
-    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
-        return;
-    };
-    let path = path.to_string_lossy().into_owned();
-    let addr = match path.strip_prefix('@') {
-        Some(name) => SocketAddr::from_abstract_name(name.as_bytes()),
-        None => SocketAddr::from_pathname(&path),
-    };
-    let (Ok(addr), Ok(sock)) = (addr, UnixDatagram::unbound()) else {
-        return;
-    };
-    // Logged: a lost READY=1 leaves the unit "activating" until its start
-    // timeout, with nothing else to show why.
-    if let Err(e) = sock.send_to_addr(msg.as_bytes(), &addr) {
-        let first = msg.lines().next().unwrap_or_default();
-        eprintln!("sd_notify {first} to {path}: {e}");
-    }
 }
 
 #[cfg(test)]
