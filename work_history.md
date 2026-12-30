@@ -15734,3 +15734,32 @@ The owner had the attack surface analysed (the claude-security plugin, three sta
 1. Owner: push, and publish v0.6.3 on 5d49ed4 (part 342's 2).
 2. The rest of the analysis's findings, one at a time, as the owner decides.
 3. Part 341's 2 to 4.
+
+## 2026-12-30, part 344: the rest of the analysis's findings; a stopped unit's logger held back every reload
+
+The owner approved a plan for what was left of part 343's analysis: all but one finding fixed, that one left as it is (nothing is gained by it). Six fixes are the analysis's own patches, read again and given tests here; the others are ours. All findings were rated low.
+
+- **Found on the way, a real bug** (46a1640): with `JOURNAL=no` a unit's logger stays up when the unit stops. If the unit's file was gone at the next reload, as after a package's removal, gen's check of part 238 counted the logger as a running service that the update would restart: this and every later reload was installed for the next boot only. `live::runs()` leaves out a logger whose unit is down. Seen because the new sandbox check below removes a unit.
+- **A refused activation ran `gen plan` as root**, only to word the refusal (6ba6394). The reason comes from the last reload's report.txt. A unit the report doesn't name: "the last reload didn't translate it to s6-rc (run systemctl daemon-reload if its unit file is newer)". After an edit without a reload the reason can be the old one. gen's `plan` stays, for the admin.
+- **Notify helper** (9e1827a): a descriptor whose close() waits, sent by someone who knows the socket's path, put off TimeoutStartSec=. The helper peeks (`fdstore::peek()`); `take_elsewhere()` forks a process that receives the descriptors, stores them for FDSTORE=1 and ends with them; at most 16 at a time, then messages wait, the limits don't. The analysis proposed SO_PASSRIGHTS off for units without an fd store: not done, sd_notify's BARRIER=1 brings a descriptor, so ordinary services could have failed (from knowledge, not tried).
+- **Journal relay** (f102afd): SO_PASSCRED before the bind. No test shows the order. The standalone project's version goes up with the next release.
+- **Private socket** (7cb480d): the handshake is a state machine; order only, the uid was always checked before it.
+- **.mount units** (e80a2fc) mount as fstab's lines do since part 343, both through `mountunit::mount_through()`. docs/etc no longer warns against them in other users' directories.
+- **DevicePolicy=** with a misspelt word (510fb2c) is taken as auto; `DeviceAllow=` and `PrivateDevices=` count.
+- **EXCLUDE_ADD=** (ceb40cc) counts wherever its line is, and an excluded template shuts its `Accept=yes` socket. A socket in `INCLUDE=` whose template a default glob excludes needs the template there too.
+- **init** (4eab458) refuses `--selinux=` with `--grub=no`.
+- **Slices** (854943d): the report warns that a slice's limits aren't applied. On this machine: xfs_healer_start.service. Instances of templates (cockpit's) aren't in the report. Applying them is not planned: the sandbox is frozen.
+- **syslog-ng** (13fd8be) runs through `confine` with syslog-ng.service, as rsyslog.
+
+**Tests**, 0 failed, on 13fd8be: cargo 283 (core) and 27 (standalone); the mount tests also as a mapped root in a mount namespace. The notify test's control, the helper closing the descriptors itself, took 61 s and failed. Sandbox 756, `SANDBOX_JOURNAL=no` 771, `SANDBOX_BUS=broker` 755. tests/confine-vm.sh 155. VM, SELinux enforcing, core RPMs 0.6.3-1.*.g13fd8be with both standalone ones rebuilt: `default` 137, with `BUS=broker SYSLOG=syslog-ng` 137 (syslog-ng in its unit's cgroup, messages arrive also after its restart), `upgrade` from 0.6.3 83, vm-user-manager.sh `BOOT=s6` `lifecycle` 75. Not run: the other VM modes, the real machine.
+- Once, in an earlier run of the default sandbox, "no message" of `rc start-before-network` failed: another program wrote into the middle of its line in the shared output file. Not seen in the three runs since.
+
+### Current state
+
+0.6.2 is published; 0.6.3 (5d49ed4) is built and runs on the real machine. Parts 343 and 344 are for the version after it. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: push, and publish v0.6.3 on 5d49ed4 (part 342's 2).
+2. The next release: the VM modes not run here first, the changelog with the changed behaviour above, a new version of the journal relay.
+3. Part 341's 2 to 4.
