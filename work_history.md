@@ -15657,3 +15657,32 @@ On the real machine `systemctl start bluetooth.service` put the state right with
 1. Owner: push; the LGPL notice for the code from systemd (initconvertd, initconvert-runner), now for the next release; 0.6.0 to 0.6.2 have none.
 2. Before the next release: the VM modes, with this fix.
 3. Part 327's.
+
+## 2026-12-30, part 341: `set-property` for uresourced; a service's sockets during a reload; bytes in an `EnvironmentFile=`
+
+The owner chose three open items and approved the plan, which reverses one recorded decision (part 298: weights are accepted and ignored). Looking first changed two of the three: they were listed from the local notes, which were out of date.
+
+**1. `SetUnitProperties` applies uresourced's settings** (705c625). Named caller: uresourced. Its requests did nothing under s6: on the real machine it asked for CPU and I/O weight 500 and 250 MB of `memory.min` for user-1000.slice, and the cgroup had 100, 100 and 0. Recorded on the VM's systemd boot: `user.slice` (MemoryMin, MemoryLow), `user-UID.slice` and `user@UID.service` (those and CPUWeight, IOWeight), always with runtime=false, and all back to the defaults when it stops.
+- `cgroup::live_setting()`/`set_live()`: these four go to the running unit's cgroup. Any other setting but `Markers=` is refused now, instead of a success without effect; all are checked before the first is applied.
+- **Not kept over a reboot**, though the caller asks for it: uresourced sets them at each start. Refusing runtime=false would have refused uresourced.
+- user@UID.service has its cgroup before uresourced asks (15:05:02.01 and .14 on the real machine), so nothing has to be remembered for a unit that doesn't run: it is an error.
+- `cgroup_dir_of()` put a slice that isn't transient (user.slice) below system.slice; it uses the slice's own path now.
+- **cgroup2 is mounted with `memory_recursiveprot`**, as systemd does: without it `memory.min` of a slice doesn't hold for what is below. Not in the plan, but the protection needs it. From the next boot on.
+- Left out: `io.bfq.weight`, which systemd writes as well. `io.weight` alone does nothing for a disk with BFQ or `none` (the real machine's); a unit file's `IOWeight=` has the same limit.
+
+**2. "not in the live database"** was fixed in part 311 (859d5d6). Left, found by reading: the runner looked for a service's sockets once, and a holder moved away between two looks made them seem absent. `Units::look()` looks again (f32b366). The unit test shows the failing look; a service that really lost its sockets in a reload was not reproduced.
+
+**3. `EnvironmentFile=`** (96b1e77). Tried with systemd 262's user manager: a value that isn't UTF-8 fails the whole file there too (as ours did), a comment may have any byte (ours refused the file). The parser works on bytes now. Wildcards stay out: no unit of this machine uses one.
+
+**Tests**, 0 failed: cargo core 278 (2 new, one extended); sandbox 751, JOURNAL=no 766, dbus-broker 752; VM (core RPMs 0.6.2-1.20261230163222.g705c625, 0.6.2's standalone ones, SELinux enforcing) `session` on the systemd boot 25 + 2 and on the s6 boot 25 + 2, with the same new checks of uresourced's values on both; `default` 57, 8, 57, 3; `upgrade` from 0.6.2 10, 10, 57. The VM runs have part 340's fix too. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.2 is published and runs on the real machine. Local, not pushed: 70f6e64 to this part.
+
+### Next steps
+
+1. Owner: push; the next release (0.6.3 with parts 340 and 341; the VM modes not run here before it, and tests/confine-vm.sh). A reboot after it, for `memory_recursiveprot`.
+2. Put off by the owner: the LGPL notice for the code from systemd (initconvertd, initconvert-runner); 0.6.0 to 0.6.2 have none.
+3. Left of the local notes: drop-ins of an alias, `RequiresMountsFor=` a masked mount unit, and rarer limits.
+4. Part 327's.
