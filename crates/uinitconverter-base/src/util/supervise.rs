@@ -75,9 +75,6 @@ pub struct SvStatus {
     /// s6-svstat's `ready`: a pid and the ready flag.
     pub ready: bool,
     pub pid: u32,
-    /// The first TAI64N (bytes 0-12): when the state last changed. Only
-    /// compared with an earlier read, to tell that s6-supervise acted.
-    pub stamp: [u8; 12],
 }
 
 pub const S6_SVSTATUS_SIZE: usize = 35;
@@ -111,7 +108,6 @@ pub fn svstatus_unpack(b: &[u8]) -> SvStatus {
         wanted_up: flags & 4 != 0,
         ready: pid != 0 && flags & 8 != 0,
         pid,
-        stamp: b[0..12].try_into().unwrap(),
     }
 }
 
@@ -175,15 +171,7 @@ mod tests {
                 wanted_up: true,
                 ready: true,
                 pid: 1234,
-                stamp: [0; 12],
             }
-        );
-        // The stamp is the first 12 bytes, as s6 writes it.
-        let mut b = pack(0, 0);
-        b[..12].copy_from_slice(&[0x40, 0, 0, 0, 0x6a, 0x1b, 0x2c, 0x3d, 0, 1, 2, 3]);
-        assert_eq!(
-            svstatus_unpack(&b).stamp,
-            [0x40, 0, 0, 0, 0x6a, 0x1b, 0x2c, 0x3d, 0, 1, 2, 3]
         );
         // finishing: not up (s6-svstat's isup), still a pid
         let s = svstatus_unpack(&pack(99, 2));

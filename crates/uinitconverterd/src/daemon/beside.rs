@@ -2,7 +2,6 @@
 //! or another job's), and recording them in s6-rc's state afterwards.
 
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
 use tokio::process::Command;
 
@@ -95,12 +94,12 @@ impl Daemon {
         );
         if start_logger {
             self.s6.beside.lock().unwrap().insert(logger.clone());
-            let _ = Command::new(tools::path("s6-svc"))
-                .arg("-u")
+            let ready = Command::new(tools::path("s6-svc"))
+                .args(["-wU", "-T", "10000", "-u"])
                 .arg(self.scandir(&logger))
                 .status()
                 .await;
-            if !self.wait_up(&logger, Duration::from_secs(10)).await {
+            if !ready.is_ok_and(|s| s.success()) {
                 eprintln!("initconvertd: start {id}: logger {logger} did not come up");
                 return Some("failed");
             }
@@ -108,19 +107,6 @@ impl Daemon {
         self.s6.beside.lock().unwrap().insert(id.to_string());
         self.svc_up(&self.scandir(id)).await;
         Some(self.wait_ready(id, unit, None).await)
-    }
-
-    /// Wait until a longrun without a unit (a logger) is up and ready.
-    async fn wait_up(&self, atom: &str, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        loop {
-            match self.svstat(atom).await {
-                Some(sv) if sv.up && sv.ready => return true,
-                Some(_) if Instant::now() < deadline => {}
-                _ => return false,
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
     }
 
     /// start_beside() for each longrun of a bundle. At boot, udev wants

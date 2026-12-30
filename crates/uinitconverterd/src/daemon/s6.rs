@@ -136,35 +136,20 @@ impl Daemon {
         self.s6.svstat_cache.lock().unwrap().remove(id);
     }
 
-    /// `s6-svc -u DIR`, returning once s6-supervise has taken it in: the
-    /// status says wanted up, or changed since the command. s6-supervise
-    /// reads its control FIFO in its own loop, so a status read at once
-    /// could still be s6-svlink -d's "down, not wanted up", which
-    /// wait_ready() took for a start that had already failed. At boot that
-    /// ended logind's start job of user@1000 within milliseconds, so it let
-    /// GDM start the session before the user manager and its bus were
-    /// there, and the session failed (work_history part 193).
+    /// `s6-svc -u DIR`, returning once s6-supervise has started it. It reads
+    /// its control FIFO in its own loop, so a status read at once could still
+    /// be s6-svlink -d's "down, not wanted up", which wait_ready() took for a
+    /// start that had already failed. At boot that ended logind's start job
+    /// of user@1000 within milliseconds, so it let GDM start the session
+    /// before the user manager and its bus were there, and the session failed
+    /// (work_history part 193). With a limit: a service that s6-supervise
+    /// restarts later (its finish sleeps for RestartSec=) is wait_ready()'s.
     pub(super) async fn svc_up(&self, dir: &std::path::Path) {
-        use crate::util::{svstatus, SvRead};
-        let before = match svstatus(dir) {
-            SvRead::Status(s) => Some(s.stamp),
-            _ => None,
-        };
         let _ = Command::new(tools::path("s6-svc"))
-            .arg("-u")
+            .args(["-wu", "-T", "5000", "-u"])
             .arg(dir)
             .status()
             .await;
-        let Some(before) = before else { return };
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(5) {
-            match svstatus(dir) {
-                SvRead::Status(s) if s.wanted_up || s.stamp != before => return,
-                SvRead::Status(_) => {}
-                _ => return,
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
     }
 
     pub(super) async fn svstat(&self, atom: &str) -> Option<SvStat> {
