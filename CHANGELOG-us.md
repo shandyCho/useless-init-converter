@@ -12,6 +12,13 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
   stops bluetoothd, D-Bus wants it back at once) ran, but `systemctl` and s6-rc had it as
   inactive, and with `JOURNAL=no` its logger was off. A start that came while the old
   process was still ending was reported as done and started nothing.
+- **uresourced had no effect:** the CPU and I/O weights and the memory protection it asks for
+  (for the active user's session) were accepted and dropped. They are applied now, and
+  `systemctl set-property` refuses what it doesn't apply instead of reporting success. The
+  cgroup tree is mounted with `memory_recursiveprot`, as with systemd.
+- **An `EnvironmentFile=` with a byte that isn't UTF-8 in a comment** was refused as a whole.
+  As with systemd, only names and values have to be UTF-8.
+- A service that started at the moment a reload switched databases could miss its sockets.
 - `initconvertd --help` no longer lists `fdstore`, a command that is gone.
 
 ## 0.6.2 (2026-12-30)

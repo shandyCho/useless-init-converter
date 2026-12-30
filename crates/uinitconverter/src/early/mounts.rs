@@ -29,10 +29,12 @@ pub(super) fn mount_api() {
     mnt("sysfs", "/sys", "nosuid,nodev,noexec", false);
     mnt("devtmpfs", "/dev", "nosuid,mode=0755", false);
     mnt("tmpfs", "/run", "nosuid,nodev,mode=0755", false);
+    // memory_recursiveprot, as systemd: the protection uresourced gives
+    // user.slice holds for what is below it.
     mnt(
         "cgroup2",
         "/sys/fs/cgroup",
-        "nosuid,nodev,noexec,nsdelegate",
+        "nosuid,nodev,noexec,nsdelegate,memory_recursiveprot",
         false,
     );
     mnt(

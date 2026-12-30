@@ -132,9 +132,12 @@ fn pids_from_pidfds(v: &Value<'_>, fds: &Handles<'_>) -> Vec<u32> {
 }
 
 impl Daemon {
-    /// Runtime property changes: only Markers= is kept (package scriptlets
-    /// mark units for EnqueueMarkedJobs). What would confine or limit the unit
-    /// is refused, the others are accepted and ignored (uresourced's weights).
+    /// Property changes: Markers= is kept (package scriptlets mark units for
+    /// EnqueueMarkedJobs), and cgroup::live_setting() goes to the running
+    /// unit's cgroup (uresourced's weights and memory protection), until the
+    /// unit stops: uresourced asks for them to be kept over a reboot too, but
+    /// sets them at each start. Anything else is refused: who asks for it
+    /// must not be told that it holds.
     pub(super) async fn set_unit_properties(
         &self,
         c: &Peer,
@@ -146,15 +149,27 @@ impl Daemon {
         let (id, unit) = self.load_unit(name);
         self.mac_unit(c, msg, &id, "start").await?;
         self.require_unit(c, msg, &id, "set-property").await?;
-        // Who asks for a limit must not be told that it holds.
-        if let Some((key, _)) = props
-            .iter()
-            .find(|(k, v)| transient::not_applied(k, v) || transient::limit(k, v).is_some())
-        {
-            return Err(err(
-                E_NOT_SUPPORTED,
-                format!("uinitconverter does not change {key}= of a loaded unit; use a drop-in"),
-            ));
+        // All of them are looked at before the first is applied.
+        let mut live = Vec::new();
+        for (key, v) in props.iter().filter(|(k, _)| k != "Markers") {
+            let number = u64::try_from(&**v).ok();
+            if crate::cgroup::live_setting(key, 1).is_none() {
+                return Err(err(
+                    E_NOT_SUPPORTED,
+                    format!(
+                        "uinitconverter does not change {key}= of a loaded unit; use a drop-in"
+                    ),
+                ));
+            }
+            match number.and_then(|n| crate::cgroup::live_setting(key, n)) {
+                Some(Ok(set)) => live.push(set),
+                Some(Err(e)) => return Err(err(E_INVALID_ARGS, e)),
+                None => return Err(err(E_INVALID_ARGS, format!("{key}= takes a number"))),
+            }
+        }
+        if !live.is_empty() {
+            crate::cgroup::set_live(&self.cgroup_dir_of(&id, &unit), &live)
+                .map_err(|e| err(E_FAILED, format!("{id}: {e}")))?;
         }
         for (key, v) in props {
             if key != "Markers" {

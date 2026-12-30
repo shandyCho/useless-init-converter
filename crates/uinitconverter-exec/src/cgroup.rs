@@ -214,6 +214,49 @@ pub fn enter(unit: &Unit, pid: u32, owner: Option<(u32, u32)>) -> Result<PathBuf
     Ok(dir)
 }
 
+/// What SetUnitProperties may change of a running unit: its weights and
+/// memory protection, as uresourced sets them for the active user's session
+/// (work_history part 341). The cgroup's file and what to write to it, an
+/// error for a value it can't have, None for any other property.
+pub fn live_setting(name: &str, value: u64) -> Option<Result<(&'static str, String), String>> {
+    let (file, prefix) = match name {
+        "CPUWeight" => ("cpu.weight", ""),
+        "IOWeight" => ("io.weight", "default "),
+        "MemoryMin" => ("memory.min", ""),
+        "MemoryLow" => ("memory.low", ""),
+        _ => return None,
+    };
+    let weight = file.ends_with(".weight");
+    let text = match value {
+        // Not set: the kernel's default.
+        u64::MAX if weight => "100".to_string(),
+        u64::MAX => "max".to_string(),
+        v if weight && !(1..=10000).contains(&v) => {
+            return Some(Err(format!("{name}={v} is not between 1 and 10000")))
+        }
+        v => v.to_string(),
+    };
+    Some(Ok((file, format!("{prefix}{text}"))))
+}
+
+/// Write live_setting()s to the cgroup `dir`, which has to exist: a unit's
+/// last process takes its cgroup with it.
+pub fn set_live(dir: &Path, settings: &[(&str, String)]) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err("it has no cgroup, so it isn't running".into());
+    }
+    enable_controllers(dir);
+    for (file, value) in settings {
+        // Without O_CREAT, as a cgroup's files are the kernel's.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(file))
+            .and_then(|mut f| std::io::Write::write_all(&mut f, value.as_bytes()))
+            .map_err(|e| format!("cannot set {file}={value}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// The subgroup for a unit's ExecStop=, ExecReload= and ExecStopPost=
 /// commands, as systemd names it. Its own, because the unit's cgroup takes
 /// no process once a delegated one has given its controllers to subgroups.
@@ -380,6 +423,36 @@ mod tests {
             slice_path("system-getty.slice"),
             PathBuf::from("system.slice/system-getty.slice")
         );
+    }
+
+    #[test]
+    fn live_settings() {
+        let ok = |n: &str, v: u64| live_setting(n, v).unwrap().unwrap();
+        assert_eq!(ok("CPUWeight", 500), ("cpu.weight", "500".into()));
+        assert_eq!(ok("CPUWeight", u64::MAX), ("cpu.weight", "100".into()));
+        assert_eq!(ok("IOWeight", 500), ("io.weight", "default 500".into()));
+        assert_eq!(
+            ok("MemoryMin", 262144000),
+            ("memory.min", "262144000".into())
+        );
+        assert_eq!(ok("MemoryLow", 0), ("memory.low", "0".into()));
+        assert_eq!(ok("MemoryLow", u64::MAX), ("memory.low", "max".into()));
+        assert!(live_setting("CPUWeight", 0).unwrap().is_err());
+        assert!(live_setting("IOWeight", 10001).unwrap().is_err());
+        assert!(live_setting("MemoryMax", 1).is_none());
+
+        let d = std::env::temp_dir().join(format!("uinitconverter-live-{}", std::process::id()));
+        let set = |f: &str| set_live(&d, &[(f, "500".to_string())]);
+        assert!(set("cpu.weight").unwrap_err().contains("isn't running"));
+        fs::create_dir(&d).unwrap();
+        fs::write(d.join("cpu.weight"), "").unwrap();
+        let there = set("cpu.weight");
+        let missing = set("io.weight");
+        let text = fs::read_to_string(d.join("cpu.weight")).unwrap();
+        let made = d.join("io.weight").exists();
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!((there, text.as_str()), (Ok(()), "500"));
+        assert!(missing.is_err() && !made);
     }
 
     /// A tree with more levels than the daemon may open files, and with

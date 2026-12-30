@@ -364,8 +364,18 @@ for n in ../../etc /etc; do
 done
 call SetUnitProperties 'sba(sv)' hello.service true 1 MemoryMax t 1000000 >/dev/null \
     && bad "MemoryMax= of a loaded unit: success without effect" || ok "MemoryMax= of a loaded unit is refused"
-call SetUnitProperties 'sba(sv)' hello.service true 1 CPUWeight t 50 \
-    && ok "CPUWeight= is accepted (uresourced)" || bad "CPUWeight= was refused"
+# uresourced's weights go to the unit's cgroup, which it has none of here
+# (tests/vm-user-manager.sh looks at the real ones).
+refused() {
+    what=$1 why=$2
+    shift 2
+    e=$(call SetUnitProperties 'sba(sv)' "$@") && bad "$what: success without effect" && return
+    case $e in *"$why"*) ok "$what is refused" ;; *) bad "$what: $e" ;; esac
+}
+refused "CPUWeight= without a cgroup" "isn't running" hello.service true 1 CPUWeight t 50
+refused "CPUWeight=20000" "not between 1 and 10000" hello.service true 1 CPUWeight t 20000
+refused "a CPUWeight= that is no number" "takes a number" hello.service true 1 CPUWeight s x
+refused "Description= of a loaded unit" "does not change" hello.service true 1 Description s x
 call SetUnitProperties 'sba(sv)' hello.service true 1 Markers as 1 +needs-restart
 call SetUnitProperties 'sba(sv)' reloadable.service true 1 Markers as 1 +needs-reload
 call SetUnitProperties 'sba(sv)' once.service true 1 Markers as 1 +needs-restart

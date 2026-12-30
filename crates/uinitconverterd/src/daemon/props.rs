@@ -359,6 +359,9 @@ impl Daemon {
         if let Some(t) = self.transient.lock().unwrap().get(id) {
             return t.cgroup.clone();
         }
+        if id.ends_with(".slice") {
+            return cgroup::slice_dir(id);
+        }
         state::for_unit(&self.cfg.run_dir, id)
             .get(keys::CGROUP)
             .map(PathBuf::from)

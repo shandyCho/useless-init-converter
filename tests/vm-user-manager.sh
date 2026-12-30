@@ -213,6 +213,19 @@ out=$(as systemd-run --user --scope --quiet --unit sr-check.scope /bin/sh -c 'cu
 out=$(as busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
     GetUnitByPID u "$(pgrep -u tester -x gnome-shell | head -1)" 2>&1)
 case $out in */unit/user_40*) bad "GetUnitByPID of gnome-shell: $out" ;; "o \"/org/freedesktop/systemd1/unit/"*) out=${out##*/}; ok "GetUnitByPID of gnome-shell: ${out%\"}" ;; *) bad "GetUnitByPID of gnome-shell: $out" ;; esac
+# uresourced favours the active user's session, over SetUnitProperties.
+cgv() { cat "/sys/fs/cgroup/user.slice/$1" 2>&1; }
+want="500/default 500/262144000/0"
+for c in "user-$u.slice" "user-$u.slice/user@$u.service"; do
+    t=0
+    until v="$(cgv "$c/cpu.weight")/$(cgv "$c/io.weight")/$(cgv "$c/memory.min")/$(cgv "$c/memory.low")"
+        [ "$v" = "$want" ] || [ $t -ge 10 ]; do sleep 1; t=$((t + 1)); done
+    [ "$v" = "$want" ] && ok "uresourced's weights and memory.min hold for $c" || bad "$c has $v, uresourced asks for $want"
+done
+[ "$(cgv memory.min)" = 262144000 ] && ok "and its memory.min for user.slice" || bad "user.slice's memory.min: $(cgv memory.min)"
+grep -q ' cgroup2 .*memory_recursiveprot' /proc/mounts && ok "memory.min holds below the slices (memory_recursiveprot)" || bad "cgroup2 without memory_recursiveprot"
+e=$(busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetUnitProperties 'sba(sv)' "user-$u.slice" true 1 CPUWeight t 20000 2>&1) \
+    && bad "CPUWeight=20000 was taken" || ok "CPUWeight=20000 is refused: ${e##*: }"
 [ "$(getenforce)" = Enforcing ] && ok "SELinux is enforcing" || bad "SELinux: $(getenforce)"
 n=$(ausearch -m avc -ts boot --input-logs </dev/null 2>/dev/null | grep -c denied)
 [ "$n" = 0 ] && ok "no AVC denials" || bad "$n AVC denials"
