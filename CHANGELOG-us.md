@@ -5,9 +5,11 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
-## Unreleased
+## 0.6.2 (2026-12-30)
 
-Details in `work_history.md`, parts 324-327, 333, 335 and 336.
+Changes since 0.6.1: starts and reloads that hung no longer do, one tool less, and security
+fixes for setups that Fedora doesn't have by default. Details in `work_history.md`, parts
+324-337.
 
 ### Fixed
 - **A SELinux denial at every boot:** `/run/systemd/inaccessible/blk`, which systemd falls

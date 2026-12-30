@@ -182,6 +182,9 @@ fi
 %dir %attr(0750,root,wheel) %{_localstatedir}/log/uinitconverter
 
 %changelog
+* Wed Dec 30 2026 uinitconverter developers
+- 0.6.2, see CHANGELOG-us.md
+
 * Tue Dec 29 2026 uinitconverter developers
 - 0.6.1, see CHANGELOG-us.md
 
