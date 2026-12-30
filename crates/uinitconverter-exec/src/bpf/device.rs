@@ -119,16 +119,17 @@ pub fn device_rules(unit: &Unit, sec: &str, msgs: &mut Vec<String>) -> Option<Ve
     let mut policy = unit
         .get(sec, "DevicePolicy")
         .unwrap_or_else(|| "auto".into());
+    // As systemd: only the word is ignored, not DeviceAllow= and
+    // PrivateDevices= with it.
+    if !matches!(policy.as_str(), "auto" | "closed" | "strict") {
+        msgs.push(format!("DevicePolicy={policy} unknown, taken as auto"));
+        policy = "auto".into();
+    }
     if policy == "auto" && sec == "Service" && unit.get_bool("Service", "PrivateDevices", false) {
         policy = "closed".into();
     }
-    match policy.as_str() {
-        "auto" if allow.is_empty() => return None,
-        "auto" | "closed" | "strict" => {}
-        other => {
-            msgs.push(format!("DevicePolicy={other} unknown, ignored"));
-            return None;
-        }
+    if policy == "auto" && allow.is_empty() {
+        return None;
     }
     let proc_devices = fs::read_to_string("/proc/devices").unwrap_or_default();
     let mut rules = Vec::new();

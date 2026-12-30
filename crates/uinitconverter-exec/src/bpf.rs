@@ -488,6 +488,20 @@ mod tests {
         let u = test_unit("[Service]\nDeviceAllow=/dev/null rx\nDeviceAllow=sda rw\n");
         device_rules(&u, "Service", &mut msgs);
         assert_eq!(msgs.len(), 2, "{msgs:?}");
+        // A misspelt policy: the word is ignored, the rest is not.
+        for rest in ["DeviceAllow=/dev/null rw\n", "PrivateDevices=yes\n", ""] {
+            let mut rules = |policy: &str| {
+                let text = format!("[Service]\nExecStart=/bin/true\n{policy}{rest}");
+                msgs.clear();
+                (
+                    device_rules(&test_unit(&text), "Service", &mut msgs),
+                    msgs.len(),
+                )
+            };
+            let (without, _) = rules("");
+            assert_eq!(without.is_none(), rest.is_empty());
+            assert_eq!(rules("DevicePolicy=close\n"), (without, 1), "{rest}");
+        }
     }
 
     /// Loads and attaches the programs to a scratch cgroup and checks them
