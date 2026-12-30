@@ -15381,3 +15381,26 @@ At the owner's request the two Claude Docs of part 324 (private to the owner, no
 ### Current state and next steps
 
 Part 328's.
+
+## 2026-12-30, part 330: what the runner could leave to s6, and initconvertd looked at again
+
+**The runner** (the owner's question): nothing new to hand to s6. Part 246's table still holds for s6 2.15.1.1 (`s6-notify-fd-from-socket`, `s6-background-watch`, `s6-setuidgid`/`s6-applyuidgid`, `s6-softlimit`, `s6-permafailon`). Also looked at: `s6-notifyoncheck` for Type=dbus (a process per try, and the timeout and the results stay ours); `flag-timeout-killpg` for the leftovers (the process group, not the cgroup); s6-ipcserverd's variables for the instance name (the peer's UID, not its PID).
+
+- **f9a91ff:** std's `TcpStream` reads an Accept=yes TCP connection's addresses instead of our own `getsockname()`/`getpeername()` (33 lines less without the tests). Not s6's, only less code; the owner agreed. New unit test: IPv4, IPv6, IPv4 to a `[::]` socket, a unix socket.
+
+**initconvertd** (looked at again after parts 325 and 326, no code changed): two waits of ours after an `s6-svc -u` could be s6-svc's own.
+- `svc_up()` polls `supervise/status` every 2 ms until s6-supervise has taken the command in (part 193's race): `s6-svc -wu -T 5000 -u`.
+- `wait_up()` polls for a logger's readiness: `s6-svc -wU -T 10000 -u`.
+- Tried on a private s6-svscan: 3-7 ms, also for a service that dies at once (finish exits 125, or is restarted) or is up already; 19 at once 14 ms. One difference: a service whose finish script is sleeping for RestartSec= holds svc_up() for up to 5 s, where it returns at once now (the job then waits for it anyway).
+- `restart_longrun()` should stay: with `s6-svc -wd -r` nothing says when the main process has been signalled, and `signal_rest_at_stop()` would signal its children first.
+
+**Tests**, 0 failed: `cargo test --workspace` 274; sandbox 677, `SANDBOX_JOURNAL=no` 691, `SANDBOX_BUS=broker` 678; VM (core RPMs 0.6.1-1.20261230093629.g616983c.dirty) `default` 125, `upgrade` from 0.6.1 78. By hand in the VM, SELinux enforcing: an Accept=yes socket on `[::]:7`, a client over IPv4 and one over IPv6, right REMOTE_ADDR, REMOTE_PORT and instance names. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. The owner pushed up to 6b34375. Local, not pushed: 13df9dc and everything after it. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+1. Owner: whether initconvertd's two waits go to s6-svc.
+2. Part 327's.
