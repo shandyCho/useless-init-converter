@@ -15579,3 +15579,26 @@ So don't "finish" this delegation without a change in s6-rc.
 
 1. The owner's decision: 0.6.2 (part 336's note on its release notes).
 2. Part 327's.
+
+## 2026-12-30, part 338: 0.6.2 built and tested
+
+The owner pushed up to e27d653 and asked for release 0.6.2. Release commit b5b3130: version, changelog and notes pairs, README pair, spec changelogs. `packages/github-release.sh` on it, exit 0. ~/uinitconverter-release/assets: 8 RPMs (core 0.6.2-1.20261230142243.gb5b3130.fc45, fdstore 0.3.1, journal-relay 0.3.1, both rebuilt without a change) and SHA256SUMS, all sums right; also kept in ~/uinitconverter-vm/rpmbuild/core-0.6.2 for the next `upgrade`.
+
+**Tests**, 0 failed, on the release commit:
+- `cargo test`: core 276, standalone 13 and 14. Sandbox 739, `SANDBOX_JOURNAL=no` 753, `SANDBOX_BUS=broker` 740.
+- VM, these RPMs, SELinux enforcing, two VMs at a time: `default` 125, with `BUS=broker SYSLOG=syslog-ng` 125, `upgrade` from 0.6.1 with its standalone tools (linkwatch too) 79, `rollback` 140, `update` 166, `old-config` 57, `stuck` 155 (part 322's slow stop didn't come); vm-user-manager.sh `BOOT=s6` `session` 22, `lifecycle` 70, `confined` 7.
+- Not run: tests/confine-vm.sh; these RPMs on the real machine.
+
+**After the release commit:** the docs/etc pair said that `replace` never stops a running start; since part 333 a stop does. Corrected in this part's commit, so the tag's copy still has the old line. The RPMs don't contain that file.
+
+**The two Claude Docs** (private to the owner) were brought up to 0.6.2 at the owner's request.
+
+### Current state
+
+0.6.1 is published; 0.6.2 is built and waits to be published. Local, not pushed: b5b3130 and this part. The RPMs carry no LGPL notice for the code from systemd in initconvertd and initconvert-runner, as 0.6.0 and 0.6.1; the owner was asked again and hasn't answered.
+
+### Next steps
+
+1. Owner: decide on that notice (with it: a new commit, a rebuild, the VM runs again); push; publish v0.6.2 on b5b3130 (docs/PACKAGEBUILD pair, 2.4).
+2. On the real machine: the release RPMs, `initconvert init --yes`, a reboot soon after (part 336), a suspend; after the next Fedora package update `systemctl --failed` and no `unable to chdir`.
+3. Part 327's.
