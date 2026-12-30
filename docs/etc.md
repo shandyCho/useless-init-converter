@@ -536,7 +536,9 @@ kernel-install 플러그인이 새 커널마다 s6 항목을 추가합니다. `-
 (`/usr/sbin/init-selinux`)로 `switch_root`합니다. `rootfs` 서비스와 finish의 일은
 `initconvert initramfs root|switch`가 합니다. 이미지에 `initconvert`가 들어 있고, bash는 복구
 셸에만 쓰입니다. 실패하면 복구 셸을 열고, 셸을 나가면 다시
-시도합니다. `rd.break`는 전환 직전에 셸을 열고, `uinitconverter.initrd.timeout=초`는 디스크를 기다리는
+시도합니다. 주의: 이 셸은 암호를 묻지 않는 root 셸입니다. 암호화된 루트는 잠긴 채로 남지만, 콘솔 앞에 있는
+사람은 `/boot`처럼 암호화하지 않은 부분과 디스크 원본을 읽고 쓸 수 있습니다. 틀린 암호를 세 번 입력하면 열리므로,
+펌웨어와 GRUB을 암호로 잠근 컴퓨터에서도 s6 항목을 고를 수 있는 사람은 이 셸을 얻습니다. `rd.break`는 전환 직전에 셸을 열고, `uinitconverter.initrd.timeout=초`는 디스크를 기다리는
 시간(기본 30초)을 정합니다. dracut은 이미지를 만들 때 도구로만 쓰이며(`dracut-install`이
 프로그램을 라이브러리와 함께, 모듈을 의존 모듈과 함께 복사합니다) 부팅 때는 아무것도 실행되지
 않습니다. 암호화하지 않은 루트는 그대로 마운트합니다(QEMU에서 ext4, xfs, btrfs로 확인). `cryptsetup`은 LUKS에만

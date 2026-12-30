@@ -603,7 +603,12 @@ and stops s6-svscan, whose `.s6-svscan/finish` moves `/dev`, `/proc`, `/sys`
 and `/run` and runs `switch_root` to `init=` (`/usr/sbin/init-selinux`). The `rootfs`
 service and the finish are `initconvert initramfs root|switch`: the image
 carries `initconvert`; bash is there only for the rescue shell.
-On a failure it opens a rescue shell; exiting it tries again. `rd.break`
+On a failure it opens a rescue shell; exiting it tries again. Note that it is
+a root shell that asks for no password. An encrypted root stays locked, but
+whoever is at the console can read and write what isn't encrypted, such as
+`/boot`, and the raw disks. Three wrong passphrases open it, so even where the
+firmware and GRUB are locked with a password, anyone who can choose the s6
+entry gets this shell. `rd.break`
 gives a shell before the switch, `uinitconverter.initrd.timeout=SECONDS` sets how
 long to wait for the disks (30). dracut is used only as a tool when the
 image is built (`dracut-install` copies programs with their libraries and
