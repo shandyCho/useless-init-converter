@@ -312,6 +312,17 @@ pub fn plan(cfg: &Config) -> Plan {
                     // A longrun of its own: s6-ipcserverd starts an instance
                     // of the template per connection (runner `accept`).
                     let tmpl = ld.load(&acceptspec::template(&unit));
+                    // The connections' instances would run it all the same.
+                    if cfg.is_excluded(&tmpl.id) {
+                        plan.skipped.insert(
+                            name,
+                            format!(
+                                "Accept=yes: template {} is excluded by configuration",
+                                tmpl.id
+                            ),
+                        );
+                        continue;
+                    }
                     if tmpl.is_loaded() {
                         plan.loaded.insert(tmpl.id.clone(), tmpl.clone());
                     }

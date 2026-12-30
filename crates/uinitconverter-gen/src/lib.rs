@@ -244,6 +244,17 @@ mod tests {
         assert!(p.skipped["two.socket"].contains("only one ListenStream="));
         assert!(p.skipped["vs.socket"].contains("only one ListenStream="));
         assert!(p.skipped["note.socket"].contains("Type=notify"));
+        // The template excluded: no instance may run, so the socket stays shut.
+        for glob in ["echo@.service", "echo@*.service"] {
+            let mut cfg = cfg.clone();
+            cfg.exclude.push(glob.into());
+            let p = plan(&cfg);
+            assert!(!p.units.contains_key("echo.socket"), "{glob}");
+            assert!(
+                p.skipped["echo.socket"].contains("echo@.service is excluded"),
+                "{glob}"
+            );
+        }
         // With the program there (TOOLS= here), the TCP socket is planned.
         tools::configure("s6-tcpserverd=/bin/true").unwrap();
         let p2 = plan(&cfg);

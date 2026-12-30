@@ -897,7 +897,7 @@ Notes:
 `/etc/uinitconverter/uinitconverter.conf` (`KEY=VALUE` as in os-release(5); see `dist/uinitconverter.conf` for all keys
 and defaults). The most important keys:
 
-- `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: which units are translated.
+- `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: which units are translated. The order of the lines doesn't matter. With a template (`NAME@.service`) excluded, an `Accept=yes` socket that runs it for each connection isn't opened either.
 - `DEP_MAP`, `DEP_MAP_ADD`: systemd unit → s6 service from `EXTRA_SOURCE`.
 - `EXTRA_SOURCE`: hand-written s6-rc stores linked into the repository after the generated one (default `/etc/uinitconverter/s6:/etc/s6/sources`).
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: the repository (s6.conf's `repodir`), the generated store, the set a reload commits and installs, and the bundle its commit makes for the boot (`default`).

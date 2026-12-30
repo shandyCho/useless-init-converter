@@ -445,6 +445,8 @@ impl Config {
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
+        // Added last, wherever its lines are: EXCLUDE= replaces the list.
+        let mut exclude_add: Vec<String> = Vec::new();
         for (k, v) in vars {
             let paths = |v: &str| -> Vec<PathBuf> {
                 v.split(':')
@@ -473,7 +475,7 @@ impl Config {
                 "EXCLUDE" => cfg.exclude = v.split_whitespace().map(String::from).collect(),
                 // Removed with the s6 user manager: user@ runs systemd --user.
                 "USER_MANAGER" | "USER_EXCLUDE" | "USER_FALLBACK_ON" => {}
-                "EXCLUDE_ADD" => cfg.exclude.extend(v.split_whitespace().map(String::from)),
+                "EXCLUDE_ADD" => exclude_add.extend(v.split_whitespace().map(String::from)),
                 "INCLUDE" => cfg.include = v.split_whitespace().map(String::from).collect(),
                 "DEP_MAP" | "DEP_MAP_ADD" => {
                     if k == "DEP_MAP" {
@@ -522,6 +524,7 @@ impl Config {
                 }
             }
         }
+        cfg.exclude.extend(exclude_add);
         if !INITS.contains(&cfg.init.as_str()) {
             return Err(format!(
                 "{}: INIT={}: supported: {}",
@@ -771,6 +774,26 @@ mod tests {
             "LOG_USER=65534\n",
         ] {
             assert_eq!(load(none).logger_user(), None, "{none}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exclude_add_in_any_order() {
+        let dir = std::env::temp_dir().join(format!("uinitconverter-xa-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("c.conf");
+        for text in [
+            "EXCLUDE=a.service\nEXCLUDE_ADD=b.service\nEXCLUDE_ADD=c.service\n",
+            "EXCLUDE_ADD=b.service\nEXCLUDE_ADD=c.service\nEXCLUDE=a.service\n",
+        ] {
+            std::fs::write(&f, text).unwrap();
+            let cfg = Config::load(Some(&f)).unwrap();
+            for u in ["a.service", "b.service", "c.service"] {
+                assert!(cfg.is_excluded(u), "{u}: {text}");
+            }
+            // EXCLUDE= still replaces the default list.
+            assert!(!cfg.is_excluded("plymouth-start.service"), "{text}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

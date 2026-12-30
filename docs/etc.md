@@ -778,7 +778,7 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 `/etc/uinitconverter/uinitconverter.conf`(os-release(5)처럼 `KEY=VALUE` 형식, 모든 키와 기본값은 `dist/uinitconverter.conf` 참고).
 가장 중요한 키:
 
-- `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: 어떤 유닛을 변환할지 정합니다.
+- `EXCLUDE`, `EXCLUDE_ADD`, `INCLUDE`: 어떤 유닛을 변환할지 정합니다. 줄의 순서는 상관없습니다. 템플릿(`NAME@.service`)을 제외하면 그것을 연결마다 실행하는 `Accept=yes` 소켓도 열지 않습니다.
 - `DEP_MAP`, `DEP_MAP_ADD`: systemd 유닛 → `EXTRA_SOURCE`의 s6 서비스 대응.
 - `EXTRA_SOURCE`: 생성된 스토어 다음에 저장소에 연결할 직접 작성한 s6-rc 스토어(기본값 `/etc/uinitconverter/s6:/etc/s6/sources`).
 - `REPO_DIR`, `STORE_DIR`, `SET`, `DEFAULT_BUNDLE`: 저장소(s6.conf의 `repodir`), 생성된 스토어, reload가 커밋하고 설치하는 세트, 그 커밋이 부팅용으로 만드는 번들(`default`).
