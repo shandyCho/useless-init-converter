@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::acceptspec;
+use std::net::{SocketAddr, TcpStream};
+use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 fn socket_state(cfg: &Config, id: &str) -> UnitState {
@@ -168,46 +170,10 @@ fn peer_cred(fd: i32) -> Option<(i32, u32)> {
     (r == 0 && cred.pid > 0).then_some((cred.pid, cred.uid))
 }
 
-/// An AF_INET/AF_INET6 address from getsockname()/getpeername().
-fn sockaddr(fd: i32, peer: bool) -> Option<std::net::SocketAddr> {
-    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-    let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-    let p = &mut ss as *mut _ as *mut libc::sockaddr;
-    let r = unsafe {
-        if peer {
-            libc::getpeername(fd, p, &mut len)
-        } else {
-            libc::getsockname(fd, p, &mut len)
-        }
-    };
-    if r != 0 {
-        return None;
-    }
-    match ss.ss_family as i32 {
-        libc::AF_INET => {
-            let a = unsafe { &*(p as *const libc::sockaddr_in) };
-            Some(SocketAddr::V4(SocketAddrV4::new(
-                Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr)),
-                u16::from_be(a.sin_port),
-            )))
-        }
-        libc::AF_INET6 => {
-            let a = unsafe { &*(p as *const libc::sockaddr_in6) };
-            Some(SocketAddr::V6(SocketAddrV6::new(
-                Ipv6Addr::from(a.sin6_addr.s6_addr),
-                u16::from_be(a.sin6_port),
-                a.sin6_flowinfo,
-                a.sin6_scope_id,
-            )))
-        }
-        _ => None,
-    }
-}
-
 /// Local and remote address of a TCP connection; None for a unix one.
-fn inet_addrs(fd: i32) -> Option<(std::net::SocketAddr, std::net::SocketAddr)> {
-    Some((sockaddr(fd, false)?, sockaddr(fd, true)?))
+fn inet_addrs(fd: BorrowedFd) -> Option<(SocketAddr, SocketAddr)> {
+    let conn = TcpStream::from(fd.try_clone_to_owned().ok()?);
+    Some((conn.local_addr().ok()?, conn.peer_addr().ok()?))
 }
 
 /// systemd's n_accepted: this connection's number, counted under a lock.
@@ -271,7 +237,8 @@ pub fn connection_main(cfg: &Config, name: &str) -> i32 {
     let sst = socket_state(cfg, &sock.id);
     let n = next_number(&sst);
     let tmpl = acceptspec::template(&sock);
-    let inet = inet_addrs(conn);
+    // SAFETY: open until close_conn(), after the run.
+    let inet = inet_addrs(unsafe { BorrowedFd::borrow_raw(conn) });
     let instance = match inet {
         Some((local, remote)) => acceptspec::instance_name_inet(&tmpl, n, local, remote),
         None => acceptspec::instance_name(&tmpl, n, peer_cred(conn)),
@@ -409,5 +376,37 @@ impl Runner {
     /// The connection for the process being started: ExecStart= only.
     pub(super) fn main_conn(&self) -> Option<i32> {
         self.conn.filter(|_| self.conn_main.get())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsFd;
+
+    #[test]
+    fn addresses_of_a_tcp_connection_only() {
+        for at in ["127.0.0.1:0", "[::1]:0", "[::]:0"] {
+            // No IPv6 here: nothing to check.
+            let Ok(l) = std::net::TcpListener::bind(at) else {
+                continue;
+            };
+            let port = l.local_addr().unwrap().port();
+            // To [::] over IPv4, as most clients of a socket unit.
+            let to = if at == "[::]:0" { "127.0.0.1:0" } else { at };
+            let mut to: SocketAddr = to.parse().unwrap();
+            to.set_port(port);
+            let client = TcpStream::connect(to).unwrap();
+            let (conn, _) = l.accept().unwrap();
+            let (local, remote) = inet_addrs(conn.as_fd()).unwrap();
+            let me = client.local_addr().unwrap();
+            assert_eq!(acceptspec::plain_ip(local.ip()), to.ip());
+            assert_eq!(acceptspec::plain_ip(remote.ip()), me.ip());
+            assert_eq!((local.port(), remote.port()), (port, me.port()));
+            // Still the caller's to use.
+            std::io::Write::write_all(&mut &conn, b"x").unwrap();
+        }
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(inet_addrs(a.as_fd()).is_none());
     }
 }
