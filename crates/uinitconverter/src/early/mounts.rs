@@ -2,8 +2,8 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::ffi::OsStringExt;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use uinitconverter_base::{mountunit, owndir};
 
@@ -180,35 +180,11 @@ fn mount_line(line: &[u8], one: &Path) -> io::Result<()> {
 /// mount_line(), but at the open `at`, whatever the line's path leads to by
 /// now: mounted at a place of root's beside `one`, and from there at `at`.
 fn mount_line_at(line: &[u8], one: &Path, at: &OwnedFd) -> io::Result<()> {
-    let link = format!("/proc/self/fd/{}", at.as_raw_fd());
-    // As mount -a, which can't see it from the other place.
-    if mountunit::is_mounted(&fs::read_link(&link)?.to_string_lossy()) {
-        return Ok(());
-    }
-    let at_file = !fs::metadata(&link)?.is_dir();
-    let stage = one.with_extension("mnt");
-    // A bind mount's target can be a file.
-    if at_file {
-        fs::write(&stage, "")?;
-    } else {
-        fs::create_dir_all(&stage)?;
-    }
-    let path = stage.to_string_lossy();
-    let mut fields: Vec<&[u8]> = fstab_fields(line).collect();
-    fields[1] = path.as_bytes();
-    let mut mounted = mount_line(&fields.join(&b' '), one);
-    if mountunit::is_mounted(&path) {
-        mounted = mounted.and_then(|()| mountunit::mount_also_at(&stage, at));
-        if !quiet("umount", &["-l", &path]) {
-            warn(&format!("umount {path} failed"));
-        }
-    }
-    let _ = if at_file {
-        fs::remove_file(&stage)
-    } else {
-        fs::remove_dir(&stage)
-    };
-    mounted
+    mountunit::mount_through(&one.with_extension("mnt"), at, |stage| {
+        let mut fields: Vec<&[u8]> = fstab_fields(line).collect();
+        fields[1] = stage.as_os_str().as_bytes();
+        mount_line(&fields.join(&b' '), one)
+    })
 }
 
 fn fstab_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {

@@ -115,14 +115,38 @@ pub fn is_mounted(where_: &str) -> bool {
     mounted_points().iter().any(|m| m == w)
 }
 
-/// Mount what is mounted at `from` at `to` as well, an open directory or
-/// file. mount(8) can't be given one: it resolves the path first, and then
-/// looks up what it found.
-pub fn mount_also_at(from: &Path, to: &OwnedFd) -> io::Result<()> {
-    Ok(mount_bind_recursive(
-        from,
-        format!("/proc/self/fd/{}", to.as_raw_fd()),
-    )?)
+/// Mount at the open `at` (a directory, or a file for a bind mount), whatever
+/// its path leads to by now. mount(8) can't be given it: it resolves the path
+/// first, and then looks up what it found. So `mount` mounts at `stage`, a
+/// place of root's that is made for it, and from there it gets to `at`.
+pub fn mount_through(
+    stage: &Path,
+    at: &OwnedFd,
+    mount: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let link = format!("/proc/self/fd/{}", at.as_raw_fd());
+    if is_mounted(&fs::read_link(&link)?.to_string_lossy()) {
+        return Ok(());
+    }
+    let at_file = !fs::metadata(&link)?.is_dir();
+    if at_file {
+        fs::write(stage, "")?;
+    } else {
+        fs::create_dir_all(stage)?;
+    }
+    let mut mounted = mount(stage);
+    if is_mounted(&stage.to_string_lossy()) {
+        mounted = mounted.and_then(|()| Ok(mount_bind_recursive(stage, &link)?));
+        if let Err(e) = unmount(stage, UnmountFlags::DETACH | UnmountFlags::NOFOLLOW) {
+            eprintln!("uinitconverter: umount {}: {e}", stage.display());
+        }
+    }
+    let _ = if at_file {
+        fs::remove_file(stage)
+    } else {
+        fs::remove_dir(stage)
+    };
+    mounted
 }
 
 pub fn swap_active(what: &str) -> bool {
@@ -147,7 +171,12 @@ fn run(cmd: &mut Command) -> i32 {
     }
 }
 
-pub fn mount_up(unit: &Unit) -> i32 {
+/// `run_dir`: root's directory, for mount_through().
+pub fn mount_up(unit: &Unit, run_dir: &Path) -> i32 {
+    mount_where(unit, run_dir, owndir::is_fixed)
+}
+
+fn mount_where(unit: &Unit, run_dir: &Path, fixed: fn(&Path) -> bool) -> i32 {
     let where_ = where_of(unit);
     if is_mounted(&where_) {
         return 0;
@@ -161,13 +190,17 @@ pub fn mount_up(unit: &Unit) -> i32 {
         .and_then(|m| u32::from_str_radix(&m, 8).ok())
         .map(Mode::from_raw_mode);
     // mount(8) follows symlinks, and is_mounted() finds only the real path.
-    if let Err(e) = owndir::make_canonical(Path::new(&where_), mode) {
+    let refused = |e: io::Error| {
         eprintln!(
             "uinitconverter: {}: not mounted: Where={where_}: {e}",
             unit.id
         );
-        return 1;
-    }
+        1
+    };
+    let at = match owndir::make_canonical(Path::new(&where_), mode) {
+        Ok(at) => at,
+        Err(e) => return refused(e),
+    };
     let mut cmd = Command::new(tools::path("mount"));
     if let Some(t) = unit.get("Mount", "Type") {
         cmd.arg("-t").arg(t);
@@ -186,8 +219,17 @@ pub fn mount_up(unit: &Unit) -> i32 {
     if !opts.is_empty() {
         cmd.arg("-o").arg(opts.join(","));
     }
-    cmd.arg(&what).arg(&where_);
-    run(&mut cmd)
+    cmd.arg(&what);
+    if fixed(Path::new(&where_)) {
+        return run(cmd.arg(&where_));
+    }
+    let stage = run_dir.join(format!("mount.{}", unit.id));
+    let mut code = 0;
+    let mounted = mount_through(&stage, &at, |stage| {
+        code = run(cmd.arg(stage));
+        Ok(())
+    });
+    mounted.map_or_else(refused, |()| code)
 }
 
 pub fn mount_down(unit: &Unit) -> i32 {
@@ -347,6 +389,48 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Where a user could change the path, the mount goes to the directory that
+    /// was checked: here one that a program in mount(8)'s place moves away,
+    /// for a symlink. Needs what unmounts_without_a_lookup needs.
+    #[test]
+    fn mounts_at_the_checked_directory() {
+        let _l = tools::TEST_LOCK.lock().unwrap();
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let d = tmp.join(format!("uinitconverter-mount-at-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for p in ["others/m", "etc", "run"] {
+            fs::create_dir_all(d.join(p)).unwrap();
+        }
+        fs::set_permissions(d.join("others"), fs::Permissions::from_mode(0o777)).unwrap();
+        let swaps = d.join("swaps");
+        let text = format!(
+            "#!/bin/sh\ncd {} && mv others/m others/was && ln -s ../etc others/m\nexec mount \"$@\"\n",
+            d.display()
+        );
+        fs::write(&swaps, text).unwrap();
+        fs::set_permissions(&swaps, fs::Permissions::from_mode(0o755)).unwrap();
+        let own_ns =
+            fs::read_link("/proc/self/ns/user").ok() != fs::read_link("/proc/1/ns/user").ok();
+        let etc = d.join("etc");
+        if own_ns && mount_bind_recursive(&etc, &etc).is_ok() {
+            unmount(&etc, UnmountFlags::empty()).unwrap();
+            tools::configure(&format!("mount={}", swaps.display())).unwrap();
+            let text = format!(
+                "[Mount]\nWhat=none\nType=tmpfs\nWhere={}/others/m\n",
+                d.display()
+            );
+            assert_eq!(mount_up(&unit("x.mount", &text), &d.join("run")), 0);
+            tools::configure("").unwrap();
+            let mounted = |p: &str| is_mounted(&d.join(p).display().to_string());
+            assert!(mounted("others/was") && !mounted("etc"));
+            assert_eq!(fs::read_dir(d.join("run")).unwrap().count(), 0);
+            unmount(d.join("others/was"), UnmountFlags::empty()).unwrap();
+        } else {
+            eprintln!("can't mount, skipping");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// With cp in mount(8)'s place: it puts What= (a file) into Where=.
     #[test]
     fn mounts_only_at_the_real_path() {
@@ -365,7 +449,8 @@ mod tests {
                 "[Mount]\nWhat={0}/what\nWhere={0}/{where_}\nDirectoryMode=0711\n",
                 d.display()
             );
-            mount_up(&unit("x.mount", &text))
+            // As where only root can change the path, which /tmp isn't.
+            mount_where(&unit("x.mount", &text), &d, |_| true)
         };
         let mode = |p: &str| fs::metadata(d.join(p)).unwrap().mode() & 0o7777;
 

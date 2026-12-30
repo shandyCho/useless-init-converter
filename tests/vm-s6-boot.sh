@@ -135,6 +135,7 @@ fi
 # A mount point that its user could change: mounted where it was checked.
 runuser -u tester -- mkdir -p ~tester/vm-mnt
 echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
+printf '[Mount]\nWhat=none\nType=tmpfs\nWhere=%s\n' ~tester/vm-unit >"/etc/systemd/system/$(systemd-escape -p --suffix=mount ~tester/vm-unit)"
 # Options only when they aren't the default.
 opts=()
 [ "${3:-auto}" = auto ] || opts+=("--boot-only-s6=$3")
@@ -230,6 +231,9 @@ s6-rc -a list | grep -qx uinitconverter-devices && ok "uinitconverter-devices is
 until_ok 'logs | grep "wanted by device" >/dev/null' 20 && ok "units wanted by devices were started ($(logs | grep "initconvertd: .* wanted by device" | sort -u | wc -l))" || bad "no unit wanted by a device was started: $(head -3 /run/uinitconverter/devices 2>&1 | tr '\n' ' ')"
 x=$(findmnt -no FSTYPE ~tester/vm-mnt; ls -d /run/uinitconverter-fstab* 2>/dev/null)
 [ "$x" = tmpfs ] && ok "fstab's mount point in a user's home is mounted once" || bad "fstab's mount point in a user's home: $x"
+u=$(systemd-escape -p --suffix=mount ~tester/vm-unit)
+x="$(systemctl start "$u" 2>&1; findmnt -no FSTYPE ~tester/vm-unit; ls -d /run/uinitconverter/mount.* 2>/dev/null; systemctl stop "$u" 2>&1; findmnt -no TARGET ~tester/vm-unit)"
+[ "$x" = tmpfs ] && ok "a .mount unit in a user's home is mounted once, and unmounted" || bad "$u: $x"
 w=$(logs | grep "uinitconverter early:" | sort -u)
 [ -z "$w" ] && ok "no early-boot warnings" || bad "early-boot warnings: $(echo "$w" | head -5 | tr '\n' ' ')"
 # The system bus (BUS=): its owner of org.freedesktop.DBus, and a service

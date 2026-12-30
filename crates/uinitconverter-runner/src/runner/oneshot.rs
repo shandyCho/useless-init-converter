@@ -7,7 +7,7 @@ impl Runner {
     fn mount_job(&self, up: bool) -> i32 {
         use crate::mountunit;
         let code = match (self.unit.utype(), up) {
-            ("mount", true) => mountunit::mount_up(&self.unit),
+            ("mount", true) => mountunit::mount_up(&self.unit, &self.cfg.run_dir),
             ("mount", false) => mountunit::mount_down(&self.unit),
             ("swap", true) => mountunit::swap_up(&self.unit),
             _ => mountunit::swap_down(&self.unit),
