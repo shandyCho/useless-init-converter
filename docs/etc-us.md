@@ -396,6 +396,10 @@ everything ordered after it. uinitconverter therefore uses s6-rc only for orderi
   grant for systemd's action IDs (`manage-units`, `manage-unit-files`,
   `reload-daemon`, `set-environment`; the policy ships with systemd). Without
   polkit, non-root callers are denied. `ALLOW_UIDS` is root-equivalent.
+  Which calls of other users than root the system bus passes on is decided by
+  systemd's bus policy file, as on the systemd boot; uinitconverter has none of
+  its own. What it doesn't list (`systemctl reload-or-restart --marked`,
+  uinitconverter's own interface) the bus refuses, to a user in `ALLOW_UIDS` too.
   Calls on one unit pass polkit the `unit` and `verb` details as systemd does,
   so rules that match on them work. As in systemd, `AttachProcessesToUnit`
   with an empty unit name means the caller's own unit, and an unprivileged
