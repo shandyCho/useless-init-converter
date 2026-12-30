@@ -145,6 +145,27 @@ fn private_tmp(unit: &Unit) -> bool {
     unit.utype() == "service" && unit.private_tmp()
 }
 
+/// What the service's slice limits: nothing here applies a slice's settings.
+fn slice_warning(ld: &Loader, unit: &Unit) -> Option<String> {
+    const LIMITS: [&str; 10] = [
+        "CPUQuota",
+        "DeviceAllow",
+        "DevicePolicy",
+        "IOWeight",
+        "IPAddressDeny",
+        "MemoryHigh",
+        "MemoryLimit",
+        "MemoryMax",
+        "MemorySwapMax",
+        "TasksMax",
+    ];
+    let id = unit.get("Service", "Slice")?;
+    let slice = ld.load(&id);
+    let mut keys = slice.file.keys_in("Slice");
+    keys.retain(|k| LIMITS.contains(k));
+    (!keys.is_empty()).then(|| format!("Slice={id}: its {}= not applied", keys.join("=, ")))
+}
+
 /// Ordering: After= plus reversed Before= of other units.
 fn ordering_sets(
     raw: &BTreeMap<String, Raw>,
@@ -516,6 +537,7 @@ pub fn plan(cfg: &Config) -> Plan {
         if unit.utype() == "socket" {
             warnings.extend(accept_warnings(&ld, unit));
         }
+        warnings.extend(slice_warning(&ld, unit));
         // Accept=no sockets aren't planned on their own either.
         for sock in &sockets {
             let ignored = ignored_settings(sock).into_iter();

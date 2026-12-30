@@ -368,6 +368,40 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// The limits of a service's slice aren't applied, and the report says so.
+    #[test]
+    fn limits_of_a_slice_are_reported() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-slice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let write = |n: &str, s: &str| fs::write(tmp.join(n), s).unwrap();
+        write(
+            "lim.slice",
+            "[Slice]\nMemoryMax=1G\nCPUAccounting=yes\nTasksMax=5\n",
+        );
+        write("free.slice", "[Unit]\nDescription=x\n");
+        write(
+            "multi-user.target",
+            "[Unit]\nWants=a.service b.service c.service\n",
+        );
+        std::os::unix::fs::symlink("multi-user.target", tmp.join("default.target")).unwrap();
+        for (n, slice) in [("a", "lim"), ("b", "free"), ("c", "none")] {
+            write(
+                &format!("{n}.service"),
+                &format!("[Service]\nExecStart=/bin/true\nSlice={slice}.slice\n"),
+            );
+        }
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![tmp.clone()];
+        let p = plan(&cfg);
+        let warnings = |n: &str| p.units[n].warnings.join("; ");
+        let w = "Slice=lim.slice: its MemoryMax=, TasksMax= not applied";
+        assert_eq!(warnings("a.service"), w);
+        assert_eq!(warnings("b.service") + &warnings("c.service"), "");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     /// The setting Fedora's service.d drop-in gives every service is in the
     /// report once, and its services count as without warnings.
     #[test]
