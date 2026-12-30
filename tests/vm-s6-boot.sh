@@ -242,6 +242,15 @@ case ${4:-daemon} in
 broker) [ "$b" = dbus-broker-launch ] && ok "the system bus is dbus-broker ($b)" || bad "the system bus runs ${b:-nothing}, not dbus-broker-launch" ;;
 *) [ "$b" = dbus-daemon ] && ok "the system bus is dbus-daemon" || bad "the system bus runs ${b:-nothing}, not dbus-daemon" ;;
 esac
+# Whose calls to initconvertd the bus passes on is systemd's own policy: a
+# user's to what that lists, and nothing else (nor uinitconverter's own
+# interface, which is root's).
+call() { runuser -u tester -- busctl --system call org.freedesktop.systemd1 /org/freedesktop/systemd1 "$@" 2>&1; }
+[ ! -e /usr/share/dbus-1/system.d/uinitconverter.conf ] && ok "no bus policy of uinitconverter's" || bad "uinitconverter.conf is in the bus's policy"
+x=$(call org.uinitconverter.Manager StartWanted ss cups.service x; call org.uinitconverter.Manager StopInstances; call org.freedesktop.systemd1.Manager NoSuchMethod)
+[ "$(grep -ci 'access denied\|rejected send\|Sender is not authorized' <<<"$x")" = 3 ] && ok "the bus refuses a user's calls that systemd's policy doesn't list" || bad "a user's calls: $x"
+x=$(call org.freedesktop.systemd1.Manager GetUnit s dbus.service; runuser -u tester -- systemctl is-active dbus.service; runuser -u tester -- systemctl show -p Id --value dbus.service; runuser -u tester -- systemctl --no-ask-password stop cups.service 2>&1)
+case $x in 'o "'*active*dbus*.service*[Aa]uthentication*) ok "a user's systemctl works, and stop asks polkit" ;; *) bad "a user's systemctl: $x" ;; esac
 h=$(timeout 30 busctl get-property org.freedesktop.hostname1 /org/freedesktop/hostname1 org.freedesktop.hostname1 Hostname 2>&1)
 case $h in s\ *) ok "bus activation (hostnamed): $h" ;; *) bad "bus activation (hostnamed): $h" ;; esac
 # The syslog daemon with JOURNAL=no (SYSLOG=): it runs, rsyslog's or

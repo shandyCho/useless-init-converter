@@ -61,13 +61,11 @@ cargo test --release --offline -p uinitconverterd -p uinitconverter-base -p uini
 
 %install
 install -Dm0755 target/release/initconvertd %{buildroot}%{_libexecdir}/uinitconverter/initconvertd
-install -Dm0644 dist/dbus/uinitconverter.conf %{buildroot}%{_datadir}/dbus-1/system.d/uinitconverter.conf
 
 %files
 %license THIRD-PARTY-LICENSES
 %dir %{_libexecdir}/uinitconverter
 %{_libexecdir}/uinitconverter/initconvertd
-%{_datadir}/dbus-1/system.d/uinitconverter.conf
 
 %changelog
 * Wed Dec 30 2026 uinitconverter developers

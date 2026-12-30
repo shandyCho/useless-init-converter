@@ -398,7 +398,6 @@ fn setup_selinux(ctx: &Ctx) {
         "/usr/sbin/init-selinux",
         "/etc/uinitconverter",
         SHARE,
-        "/usr/share/dbus-1/system.d/uinitconverter.conf",
     ]
     .iter()
     .map(|s| s.to_string())
