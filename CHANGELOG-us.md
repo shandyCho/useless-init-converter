@@ -7,7 +7,8 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## 0.6.3 (2026-12-30)
 
-Changes since 0.6.2: bug fixes only. Details in `work_history.md`, parts 340 and 341.
+Changes since 0.6.2: bug fixes, and fixes for low-severity security findings of an attack
+surface analysis. Details in `work_history.md`, parts 340-344.
 
 ### Fixed
 - **A service started again at the very moment another s6-rc stopped it** (`s6 set apply`
@@ -21,7 +22,38 @@ Changes since 0.6.2: bug fixes only. Details in `work_history.md`, parts 340 and
 - **An `EnvironmentFile=` with a byte that isn't UTF-8 in a comment** was refused as a whole.
   As with systemd, only names and values have to be UTF-8.
 - A service that started at the moment a reload switched databases could miss its sockets.
+- **With `JOURNAL=no`, after a service was stopped and its unit file removed (a package
+  removal), every reload was held back until the next boot:** the logger left behind counted
+  as a running service.
+- An `EXCLUDE=` line after `EXCLUDE_ADD=` dropped the added units. The order of the lines no
+  longer matters.
+- syslog-ng (`SYSLOG=syslog-ng`) runs with its unit's sandbox, limits and cgroup, as rsyslog.
 - `initconvertd --help` no longer lists `fdstore`, a command that is gone.
+
+### Security
+- **The system bus passes on ordinary users' calls by systemd's policy only.** The bus policy
+  file that was installed beside it allowed more, uinitconverter's own interface included; it
+  is gone.
+- A mount point in a directory that another user can change (`/etc/fstab` and `.mount` units)
+  is mounted on the very directory that was checked. Before, the path could be swapped after
+  the check.
+- A user who knew the notify socket's path of a starting `Type=notify` service could keep its
+  start timeout from firing.
+- Each refused D-Bus activation made a new conversion plan as root. The last reload's report
+  is read instead.
+- A misspelt `DevicePolicy=` also switched off the device limits of `DeviceAllow=` and
+  `PrivateDevices=`.
+- An excluded template still ran for each connection to its `Accept=yes` socket. Such a socket
+  isn't opened now.
+- The journal relay asks for the senders' credentials before it opens its socket, and
+  `/run/systemd/private` keeps the order of the authentication's messages.
+
+### Changed
+- `initconvert init` doesn't take `--selinux=` together with `--grub=no`: the SELinux mode is
+  in the boot entry, which `--grub=no` leaves as it is. Before, it said that the entry boots
+  enforcing when it hadn't changed.
+- The conversion report warns that limits in a service's `Slice=` aren't applied.
+- Standalone tools: `uinitconverter-journal-relay` 0.3.2.
 
 ## 0.6.2 (2026-12-30)
 

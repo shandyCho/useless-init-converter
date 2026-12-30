@@ -1,6 +1,6 @@
 [package]
 name = "uinitconverter-journal-relay"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "journald's client sockets without journald: forwards log messages to syslog"
 
