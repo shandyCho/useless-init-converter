@@ -2261,6 +2261,21 @@ while [ $tries -gt 0 ]; do
 done
 [ $tries -gt 0 ] && ok "started again ($((20 - tries)) x 0.2 s)" || bad "lvl.service not started again: MainPID $new, was $pid"
 
+section "a path unit whose service ends at once, again and again"
+# It stopped looking after 64 signals of the service.
+printf '[Service]\nExecStart=/bin/sh -c "echo x >> %s/again.runs"\n' "$R" > "$W/units/pathagain.service"
+printf '[Unit]\nStartLimitIntervalSec=0\n' >> "$W/units/pathagain.service"
+printf '[Path]\nPathExists=%s/again-flag\n' "$R" > "$W/units/pathagain.path"
+touch "$R/again-flag"
+call Reload
+call StartUnit ss pathagain.path replace
+sleep 26
+n=$(wc -l < "$R/again.runs")
+sleep 2
+[ "$(wc -l < "$R/again.runs")" -gt "$n" ] && ok "still started after $n times" || bad "not started any more after $n times"
+rm "$R/again-flag"
+call StopUnit ss pathagain.path replace
+
 section "stop commands of a service that never started"
 # As systemd 262 does (work_history part 283): "after the start|after the stop".
 sp() { [ ! -e "$R/sp-$1.out" ] || tr '\n' ' ' < "$R/sp-$1.out"; }

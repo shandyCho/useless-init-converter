@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use tokio::io::unix::AsyncFd;
 use tokio::io::Interest;
 use uinitconverter_base::inotify::{Events, Inotify, WatchFlags};
@@ -244,6 +244,10 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             };
+            // The signals so far say nothing that active() doesn't. Left there
+            // while the unit is started over and over, they fill the stream's
+            // queue (64), and then no reply arrives on this connection either.
+            while let Some(Some(_)) = t.changes.next().now_or_never() {}
             let level = specs.iter().any(|(k, p)| level_holds(k, p));
             let mut fire = level && !t.active().await;
             if !fire {
