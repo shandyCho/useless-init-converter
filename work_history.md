@@ -15422,3 +15422,25 @@ Part 328's.
 
 1. The start of a failing service with a long RestartSec= (above).
 2. Part 327's.
+
+## 2026-12-30, part 332: is `signal_rest_at_stop()` still needed? Compared, no code changed
+
+`signal_rest_at_stop()` (part 167) sends KillSignal= to the rest of a unit's cgroup when a stop through initconvertd begins, as systemd does for the default KillMode=control-group. Its caller was gnome-shell, which `systemd --user` stops since part 205. The owner had an initconvertd without it (built outside the repository) compared with the present one in two VMs, SELinux enforcing; ten of the services again with the daemons exchanged. Three restarts and three stops of each.
+
+- **16 Fedora services with the default KillMode:** postfix, dovecot, php-fpm, smb, nmb, mariadb, supervisord, avahi-daemon, named, vsftpd, lighttpd, fail2ban, memcached, cups, sssd, ModemManager. No difference in the times beyond their spread, in the results or in their logs. (In the first round the present daemon's side was part 330's build, which has the function too.)
+- **A main process that waits for its child and doesn't signal it** (`trap "wait; exit 0" TERM; sleep 1000 & wait; wait`): stopped in 45-266 ms with the function (2.7 s once, the first stop); without it, it is killed at TimeoutStopSec=, the stop job fails and a restart takes as long.
+- **A server that starts its worker again when it dies:** 12 clean stops of 12 with each daemon; the main process had its signal first in the restarts too.
+- **Fedora's shell services** (this machine's units): none found that depends on it. mdcheck, the one with a trap, waits so that the signal ends the wait.
+
+Without it: about 70 lines less, and `restart_longrun()` could be `s6-svc -wd -r`. Recommended to the owner: keep it, since a program of the second kind would hang at every stop and nothing in its unit file tells.
+
+Not looked at: other packages' services, the real machine.
+
+### Current state
+
+Part 331's.
+
+### Next steps
+
+1. Owner: whether `signal_rest_at_stop()` stays.
+2. Part 331's.
