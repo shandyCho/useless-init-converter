@@ -15444,3 +15444,28 @@ Part 331's.
 
 1. Owner: whether `signal_rest_at_stop()` stays.
 2. Part 331's.
+
+## 2026-12-30, part 333: a start ends with its first try (part 331's finding)
+
+**94d1c41.** Measured first with `systemd --user` 262 and RestartSec=5: the start of a Type=simple/exec service that fails at once is done (0.13 s), of a notify, forking or dbus one, or with a failing ExecStartPre=, failed (0.17 s); Restart= goes on either way. A stop during the delay takes 0.01-0.1 s and leaves the unit inactive, result success; a start during it runs at once; a stop during a slow start cancels it. Callers: Fedora units with RestartSec= of 5, 30, 42 and 60 s on this machine.
+
+- **Runner:** `finish` waits for RestartSec= in steps of 0.1 s and ends when the service is no longer wanted up, or at START_REQUESTED or PARK_REQUESTED.
+- **initconvertd:** `start_over()` ends a wait for a start when NRESTARTS grew since before it (`Began`) or a stop job waits for the unit; `failed_try()` gives the result by Type=.
+- **A database unit's first start is `s6-rc -u change`,** which waits for readiness until timeout-up. `s6rc_start()` ends that s6-rc with SIGTERM, only once the service itself was started. s6-rc then sends the service `s6-svc -d` (failure_longrun()); a first version overlooked that, and the service was not tried again. So it gets `s6-svc -u` afterwards and goes to the `beside` set, recorded once it is ready. If the runner's `finish` sees the moment in between, the next try comes early.
+- **Recording** (`reconcile_beside_locked()`) no longer waits for a unit between two tries, and doesn't poll it. After a reload such a unit gets `s6-svc -u` again.
+- **Status:** a failed start between two tries is activating/auto-restart; it was failed/failed.
+
+**Changed for callers:** a notify, forking or dbus service that fails once and comes up at the second try has a failed start job now, as with systemd; it was done after the second try.
+
+**Left as it is:** the boot's own `s6-rc change` still waits for such a service until its start timeout. An isolate doesn't stop a service that is between two tries and not recorded in s6-rc yet (from reading the code, not tried).
+
+**Tests:** new section "a failed first try with a long RestartSec=" (45 checks; most of its cases timed out with the previous code). `cargo test --workspace` 275 (new: `job_result_of_a_failed_first_try`). Sandbox with the final code: 722, broker 723, `SANDBOX_JOURNAL=no` 735 and 1 failed, then 736 twice. The failure was "no job left": the check asked for the jobs a second time, and cal.timer starts one every 3 s; most likely that, the failed run kept no proof. It asks once now. VM (0.6.1-1.20261230104347.g8e7787f.dirty, the final crates) `default` 125, `upgrade` from 0.6.1 78, 0 failed. In the VM, SELinux enforcing, RestartSec=30: simple start 44 ms, notify start 111 ms (failed), stops during the delay 30-42 ms, stop of a slow start 28 ms; on-demand starts 114 ms median, 30 at once 409 ms, as before. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.6.1 is published. The owner pushed up to 6b34375. Local, not pushed: 13df9dc and everything after it. The real machine had 0.6.0 when last checked.
+
+### Next steps
+
+1. Owner: whether `signal_rest_at_stop()` stays (part 332).
+2. Part 327's.
