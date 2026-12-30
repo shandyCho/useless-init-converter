@@ -404,7 +404,10 @@ impl Daemon {
                         // restart so conditions and requirements are re-checked.
                         return self.restart_longrun(id, unit, sv.pid).await;
                     }
-                    if sv.up {
+                    if !sv.wanted_up {
+                        self.after_other_stop(id, unit).await;
+                        self.svc_up(&self.scandir(id)).await;
+                    } else if sv.up {
                         // Runs: not for the wait after its next failure.
                         st.clear(keys::START_REQUESTED);
                     } else {

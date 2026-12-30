@@ -5,6 +5,15 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## Unreleased
+
+### Fixed
+- **A service started again at the very moment another s6-rc stopped it** (`s6 set apply`
+  stops bluetoothd, D-Bus wants it back at once) ran, but `systemctl` and s6-rc had it as
+  inactive, and with `JOURNAL=no` its logger was off. A start that came while the old
+  process was still ending was reported as done and started nothing.
+- `initconvertd --help` no longer lists `fdstore`, a command that is gone.
+
 ## 0.6.2 (2026-12-30)
 
 Changes since 0.6.1: starts and reloads that hung no longer do, one tool less, and security

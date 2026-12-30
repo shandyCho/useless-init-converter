@@ -820,6 +820,17 @@ How it fits together:
 | `sudo s6 process kill -s HUP NAME` | send a signal to the process |
 | `sudo s6 system reboot\|poweroff` | the same s6-linux-init shutdown as `systemctl reboot\|poweroff` |
 
+No `apply` is needed after a package update: the reload has built and installed
+the database already. `apply` also stops every running service that is only
+`usable` in the set (those D-Bus or a device starts on demand, such as colord,
+fwupd or bluetooth). Those D-Bus starts come back on demand, those only a device
+starts (alsa-state) at the next boot or with `systemctl start`. Both `live install` and `apply`
+leave `s6-supervise: fatal: unable to chdir to NAME` lines in
+`/run/uncaught-logs`: s6-svscan starts supervisors of stopped services again a
+moment before their new directories are there. They come up a second later, and
+running services aren't touched. A reload prevents this; a set installed by hand
+doesn't go through it.
+
 Notes:
 
 - **`--no-snapshot`**: s6-rc 0.8.0.2's `s6-rc-set-install` checks the

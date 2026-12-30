@@ -1067,6 +1067,13 @@ cat > "$U/beside2.service" <<EOF
 [Service]
 ExecStart=/bin/sleep 1000
 EOF
+# Started again after another s6-rc took it down and before that one wrote
+# it into its state. The stop takes long enough to pause that s6-rc.
+cat > "$U/restop.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'echo restop up; trap "sleep 1; exit 0" TERM; while :; do sleep 0.1; done'
+KillMode=process
+EOF
 # A target started while hold3's change keeps the lock (udev wanting
 # bluetooth.target while the boot waits for the network).
 cat > "$U/beside3.service" <<EOF

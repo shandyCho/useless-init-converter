@@ -28,8 +28,6 @@ usage: initconvertd [--config PATH] [daemon] [OPTIONS]
                 serve org.freedesktop.systemd1 (default: system bus and
                 PRIVATE_SOCKET); with --ready-fd, write a newline to fd N
                 when ready. This is also what initconvertd does with no command.
-  fdstore       hold the fd store until stdin closes; the daemon runs this
-                when initconvert-fdstore doesn't hold it
 ";
 
 fn die(msg: &str) -> ! {

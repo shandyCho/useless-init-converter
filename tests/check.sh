@@ -1132,6 +1132,47 @@ in_s6rc beside3.service && ok "beside3 recorded in s6-rc afterwards" || bad "bes
 # -b: the daemon may be recording beside3 in s6-rc right now.
 $L -b -d change hold1.service hold2.service hold3.service beside3.service
 
+section "start between another s6-rc's stop and its record of it"
+# `s6 set apply` stopped bluetoothd, and D-Bus wanted it again at once: s6-rc
+# still had it up, so the daemon only ran s6-svc -u, and then s6-rc wrote it
+# down as stopped: bluetoothd ran, inactive for everybody, without its logger.
+call StartUnit ss restop.service replace
+expect_state restop.service active/running
+[ $journal = no ] && restop="restop.service.log" || restop="restop.service"
+$L -b -d change $restop &
+change=$!
+sleep 0.4
+kill -STOP $change
+s6-svwait -D -t 5000 "$R/live/servicedirs/restop.service"
+in_s6rc_now() { $L --no-lock -a list | grep -qx "$1"; }
+in_s6rc_now restop.service && ok "s6-rc hasn't written the stop down yet" || bad "s6-rc already has restop down"
+call StartUnit ss restop.service replace
+s6-svwait -u -t 5000 "$R/live/servicedirs/restop.service" && ok "started meanwhile" || bad "restop not started"
+kill -CONT $change
+wait $change
+tries=30
+while [ $tries -gt 0 ] && ! in_s6rc_now restop.service; do tries=$((tries - 1)); sleep 0.2; done
+in_s6rc_now restop.service && ok "restop recorded in s6-rc afterwards" || bad "restop runs, but s6-rc has it down"
+expect_state restop.service active/running
+if [ $journal = no ]; then
+    in_s6rc_now restop.service.log && ok "its logger runs too" || bad "restop's logger is down"
+fi
+# While the old process still ends: it isn't the answer to the new start.
+old=$(s6-svstat -o pid "$R/live/servicedirs/restop.service")
+$L -b -d change $restop &
+change=$!
+sleep 0.4
+call StartUnit ss restop.service replace
+wait $change
+tries=30
+while [ $tries -gt 0 ] && ! in_s6rc_now restop.service; do tries=$((tries - 1)); sleep 0.2; done
+in_s6rc_now restop.service && ok "recorded after a start during the stop" || bad "started during the stop, but s6-rc has it down"
+expect_state restop.service active/running
+new=$(s6-svstat -o pid "$R/live/servicedirs/restop.service")
+[ "$new" -gt 0 ] && [ "$new" != "$old" ] && ok "with a new process" || bad "restop's process: $new, was $old"
+call StopUnit ss restop.service replace
+expect_state restop.service inactive/dead
+
 section "socket started on its own, re-activated on activity"
 call StartUnit ss react.socket replace
 tries=30

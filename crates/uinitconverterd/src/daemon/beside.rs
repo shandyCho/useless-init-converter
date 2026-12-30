@@ -263,6 +263,29 @@ impl Daemon {
         false
     }
 
+    /// Before starting a longrun that s6-rc has up and s6 is told to keep
+    /// down: another s6-rc (`s6 set apply`) is stopping it, or has and didn't
+    /// write that into its state yet. Waits for the old process, whose
+    /// finish must still see a stop, and leaves the service to
+    /// reconcile_beside(): that s6-rc writes it down as stopped although it
+    /// runs again (bluetoothd, wanted by D-Bus at once; work_history part
+    /// 340). One that gave up is down for good and up for s6-rc: only
+    /// started.
+    pub(super) async fn after_other_stop(&self, id: &str, unit: &Unit) {
+        let ms = (unit.stop_timeout_usec() / 1000)
+            .saturating_add(5000)
+            .min(u32::MAX as u64);
+        let _ = Command::new(tools::path("s6-svwait"))
+            .args(["-D", "-t", &ms.to_string()])
+            .arg(self.scandir(id))
+            .status()
+            .await;
+        // In this order: with the lock free, what s6-rc says is final.
+        if self.s6rc_lock_held() || !self.active_atoms_live().await.contains(id) {
+            self.s6.beside.lock().unwrap().insert(id.to_string());
+        }
+    }
+
     /// Stop a longrun that start_beside() started and s6-rc does not know
     /// about yet (`s6-rc -d change` would do nothing). False if it is not one.
     pub(super) async fn stop_beside(&self, id: &str, unit: &Unit) -> bool {

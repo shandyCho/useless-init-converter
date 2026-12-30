@@ -724,6 +724,14 @@ uinitconverter의 저장소(repository), 스토어(store), 부팅 데이터베�
 | `sudo s6 process kill -s HUP NAME` | 프로세스에 시그널 보내기 |
 | `sudo s6 system reboot\|poweroff` | `systemctl reboot\|poweroff`와 같은 s6-linux-init 종료 |
 
+패키지 업데이트 뒤에는 `apply`가 필요 없습니다. 재적재가 이미 데이터베이스를 만들어 설치했습니다. `apply`는
+세트에서 `usable`일 뿐인 실행 중 서비스(colord, fwupd, bluetooth처럼 D-Bus나 장치가 필요할 때 시작하는 것)도
+모두 멈춥니다. D-Bus가 시작하는 것은 필요할 때 다시 뜨고, 장치만 시작하는 것(alsa-state)은 다음 부팅이나
+`systemctl start` 때 뜹니다. `live install`과 `apply`는 둘 다 `/run/uncaught-logs`에
+`s6-supervise: fatal: unable to chdir to NAME` 줄을 남깁니다. 멈춰 있는 서비스의 supervisor를 s6-svscan이 새
+디렉터리가 생기기 직전에 다시 시작하기 때문입니다. 1초 뒤에 올라오고, 실행 중인 서비스는 영향을 받지 않습니다.
+재적재는 이것을 막지만, 세트를 직접 설치하면 재적재를 거치지 않습니다.
+
 참고:
 
 - **`--no-snapshot`**: s6-rc 0.8.0.2의 `s6-rc-set-install`은 세트의 스냅샷을 끝에
