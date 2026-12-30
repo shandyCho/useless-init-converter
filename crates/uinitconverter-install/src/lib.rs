@@ -371,6 +371,13 @@ fn state_with(
 /// The prescription the s6 set gives a service (always, active, usable,
 /// masked), from the set's rx directories; None when the set doesn't list
 /// it (no repository, a template, a unit uinitconverter doesn't convert).
+///
+/// Read without the repository's lock, for initconvertd, the plan and
+/// `is-enabled`. s6-rc-set-status takes that lock as a writer, without a
+/// limit, and s6-rc-set-install holds it for a whole live update: a service
+/// started by the update that asks initconvertd would wait for itself. The
+/// lock is also root's alone (close_lock() in gen), and `is-enabled` isn't.
+/// The reload's own steps use s6-rc-set-status (gen's s6/set.rs).
 pub fn set_rx(cfg: &Config, name: &str) -> Option<&'static str> {
     let set = cfg.repo_dir.join("sources").join(&cfg.set_name);
     ["always", "active", "usable", "masked"]

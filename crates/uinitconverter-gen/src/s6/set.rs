@@ -92,6 +92,52 @@ fn close_lock(lock: &Path) -> std::io::Result<()> {
     util::write_atomic_mode(lock, b"", 0o600)
 }
 
+/// The set's services and their rx (always, active, usable, masked), as
+/// s6-rc-set-status has them. For the steps of a reload only: it locks the
+/// repository as a writer and waits for that, so whoever answers questions
+/// uses install::set_rx() (see there).
+fn status(cfg: &Config) -> Result<BTreeMap<String, String>, String> {
+    let out = run(Command::new(tools::path("s6-rc-set-status"))
+        .arg("-r")
+        .arg(&cfg.repo_dir)
+        .arg(&cfg.set_name))?;
+    parse_status(&out)
+}
+
+/// s6-rc-set-status's lines, NAME/RX.
+fn parse_status(out: &str) -> Result<BTreeMap<String, String>, String> {
+    out.lines()
+        .map(|l| match l.rsplit_once('/') {
+            Some((name, rx)) => Ok((name.to_string(), rx.to_string())),
+            None => Err(format!("s6-rc-set-status: not NAME/RX: {l}")),
+        })
+        .collect()
+}
+
+/// Move services to an rx, `opts` before the set's name. `why` is for the
+/// reload's list of changes.
+fn change(
+    cfg: &Config,
+    opts: &[&str],
+    rx: &str,
+    names: &[String],
+    why: &str,
+    changes: &mut Vec<String>,
+) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    run(Command::new(tools::path("s6-rc-set-change"))
+        .arg("-r")
+        .arg(&cfg.repo_dir)
+        .args(opts)
+        .arg(&cfg.set_name)
+        .arg(rx)
+        .args(names))?;
+    changes.push(format!("{} -> {rx} ({why})", names.join(" ")));
+    Ok(())
+}
+
 /// The early services are `always`: those with flag-essential, and the
 /// members of SYSINIT_BUNDLE (initconvert init adds or removes syslog,
 /// journal-relay and resolv there, so they carry no flag of their own).
@@ -101,50 +147,23 @@ fn close_lock(lock: &Path) -> std::io::Result<()> {
 pub(super) fn sync_essentials(cfg: &Config, changes: &mut Vec<String>) -> Result<(), String> {
     let sources = cfg.repo_dir.join("sources");
     let atomics = sources.join(".atomics");
-    let Ok(rd) = fs::read_dir(&atomics) else {
-        return Ok(());
-    };
-    let members: BTreeSet<String> = fs::read_dir(
-        sources
-            .join(".bundles")
-            .join(&cfg.sysinit_bundle)
-            .join("contents.d"),
-    )
-    .map(|rd| {
-        rd.flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect()
-    })
-    .unwrap_or_default();
-    let mut up = Vec::new();
-    let mut down = Vec::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let flagged =
-            atomics.join(&name).join("flag-essential").exists() || members.contains(&name);
-        match (flagged, install::set_rx(cfg, &name)) {
-            (true, Some(rx)) if rx != "always" => up.push(name),
-            (false, Some("always")) => down.push(name),
+    let members = sources
+        .join(".bundles")
+        .join(&cfg.sysinit_bundle)
+        .join("contents.d");
+    let (mut up, mut down) = (Vec::new(), Vec::new());
+    for (name, rx) in status(cfg)? {
+        let early = atomics.join(&name).join("flag-essential").exists()
+            || fs::symlink_metadata(members.join(&name)).is_ok();
+        match (early, rx == "always") {
+            (true, false) => up.push(name),
+            (false, true) => down.push(name),
             _ => {}
         }
     }
-    for (rx, names) in [("always", up), ("active", down)] {
-        if names.is_empty() {
-            continue;
-        }
-        run(Command::new(tools::path("s6-rc-set-change"))
-            .arg("-r")
-            .arg(&cfg.repo_dir)
-            .arg("-e")
-            .arg(&cfg.set_name)
-            .arg(rx)
-            .args(&names))?;
-        changes.push(format!("{} -> {rx} (early boot service)", names.join(" ")));
-    }
-    Ok(())
+    let why = "early boot service";
+    change(cfg, &["-e"], "always", &up, why, changes)?;
+    change(cfg, &["-e"], "active", &down, why, changes)
 }
 
 /// A logger is `active` with its service (both were in the boot closure),
@@ -155,43 +174,21 @@ pub(super) fn sync_essentials(cfg: &Config, changes: &mut Vec<String>) -> Result
 /// dependency), and set-fix -u makes it active again with the service.
 pub(super) fn sync_loggers(cfg: &Config, changes: &mut Vec<String>) -> Result<(), String> {
     let atomics = cfg.repo_dir.join("sources").join(".atomics");
-    let Ok(rd) = fs::read_dir(&atomics) else {
-        return Ok(());
-    };
-    let mut idle = Vec::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let dir = atomics.join(&name);
-        if name.starts_with('.') || dir.join("producer-for").exists() {
-            continue;
-        }
-        let Ok(producers) = fs::read_to_string(dir.join("consumer-for")) else {
-            continue;
-        };
-        if install::set_rx(cfg, &name) == Some("active")
-            && !producers
-                .lines()
-                .filter(|l| !l.is_empty())
-                .any(|p| matches!(install::set_rx(cfg, p), Some("active" | "always")))
-        {
-            idle.push(name);
-        }
-    }
-    if idle.is_empty() {
-        return Ok(());
-    }
-    idle.sort();
-    run(Command::new(tools::path("s6-rc-set-change"))
-        .arg("-r")
-        .arg(&cfg.repo_dir)
-        .arg(&cfg.set_name)
-        .arg("usable")
-        .args(&idle))?;
-    changes.push(format!(
-        "{} -> usable (logger of a service that is not active)",
-        idle.join(" ")
-    ));
-    Ok(())
+    let set = status(cfg)?;
+    let boots = |p: &str| matches!(set.get(p).map(String::as_str), Some("active" | "always"));
+    let idle: Vec<String> = set
+        .iter()
+        .filter(|(name, rx)| {
+            let dir = atomics.join(name);
+            *rx == "active"
+                && !dir.join("producer-for").exists()
+                && fs::read_to_string(dir.join("consumer-for"))
+                    .is_ok_and(|producers| !producers.lines().any(boots))
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    let why = "logger of a service that is not active";
+    change(cfg, &[], "usable", &idle, why, changes)
 }
 
 /// A longrun's `.stop` oneshot (see write_stop_atom) takes its service's
@@ -201,37 +198,17 @@ pub(super) fn sync_loggers(cfg: &Config, changes: &mut Vec<String>) -> Result<()
 /// bundle, so `s6 live reset` would take it down alone and run X's
 /// ExecStop= while X stays up.
 pub(super) fn sync_stop_atoms(cfg: &Config, changes: &mut Vec<String>) -> Result<(), String> {
-    let atomics = cfg.repo_dir.join("sources").join(".atomics");
-    let Ok(rd) = fs::read_dir(&atomics) else {
-        return Ok(());
-    };
-    let mut moves: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Some(base) = name.strip_suffix(".stop") else {
-            continue;
-        };
-        if stop_atom(base) != name || !atomics.join(base).exists() {
-            continue;
-        }
-        let want = match install::set_rx(cfg, base) {
-            Some("always" | "active") => "active",
-            Some(rx) => rx,
-            None => continue,
-        };
-        if install::set_rx(cfg, &name) != Some(want) {
-            moves.entry(want).or_default().push(name);
+    let set = status(cfg)?;
+    let mut moves: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (base, rx) in &set {
+        let want = if rx == "always" { "active" } else { rx };
+        let stop = stop_atom(base);
+        if set.get(&stop).is_some_and(|rx| rx != want) {
+            moves.entry(want).or_default().push(stop);
         }
     }
-    for (rx, mut names) in moves {
-        names.sort();
-        run(Command::new(tools::path("s6-rc-set-change"))
-            .arg("-r")
-            .arg(&cfg.repo_dir)
-            .arg(&cfg.set_name)
-            .arg(rx)
-            .args(&names))?;
-        changes.push(format!("{} -> {rx} (with its service)", names.join(" ")));
+    for (rx, names) in moves {
+        change(cfg, &[], rx, &names, "with its service", changes)?;
     }
     Ok(())
 }
@@ -240,20 +217,27 @@ pub(super) fn sync_stop_atoms(cfg: &Config, changes: &mut Vec<String>) -> Result
 /// started. Masked or disabled in the set, the tools would lose the units
 /// it carries, so the set's state is put back here.
 pub(super) fn sync_holder(cfg: &Config, changes: &mut Vec<String>) -> Result<(), String> {
-    match install::set_rx(cfg, snapshot::HOLDER) {
-        None | Some("usable") => Ok(()),
-        Some(rx) => {
-            run(Command::new(tools::path("s6-rc-set-change"))
-                .arg("-r")
-                .arg(&cfg.repo_dir)
-                .arg(&cfg.set_name)
-                .arg("usable")
-                .arg(snapshot::HOLDER))?;
-            changes.push(format!(
-                "{} {rx} -> usable (it holds the units)",
-                snapshot::HOLDER
-            ));
-            Ok(())
+    let holder = snapshot::HOLDER.to_string();
+    match status(cfg)?.get(&holder) {
+        Some(rx) if rx != "usable" => {
+            let why = format!("was {rx}; it holds the units");
+            change(cfg, &[], "usable", &[holder], &why, changes)
         }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_lines() {
+        let s = parse_status("a.service/always\nb@x.service.log/usable\n").unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s["a.service"], "always");
+        assert_eq!(s["b@x.service.log"], "usable");
+        assert!(parse_status("").unwrap().is_empty());
+        assert!(parse_status("no rx\n").is_err());
     }
 }

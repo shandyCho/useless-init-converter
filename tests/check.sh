@@ -1701,6 +1701,22 @@ expect_eq "UnitFileState follows an s6 set change without a reload" "$(prop hell
 call Reload
 expect_eq "UnitFileState of an active service" "$(prop hello.service Unit UnitFileState)" "enabled"
 [ -n "$(rx hello.service.log)" ] && expect_eq "the logger is active again with its service" "$(rx hello.service.log)" "active"
+# A live s6-rc-set-install holds the repository's lock until the update is
+# through; a service it starts may ask initconvertd. s6-rc-set-status waits.
+s6-setlock -r "$W/repo/lock" sleep 20 & holder=$!
+sleep 0.3
+timeout 1 s6-rc-set-status -r "$W/repo" current >/dev/null 2>&1
+[ $? = 124 ] && ok "s6-rc-set-status waits for the repository's lock" || bad "s6-rc-set-status did not wait: is the lock held?"
+expect_eq "GetUnitFileState answers while the repository is locked" \
+    "$(timeout 5 $B call $MGR GetUnitFileState s hello.service 2>&1)" 's "enabled"'
+expect_eq "and is-enabled" "$(timeout 5 "$GEN" --config "$W/uinitconverter.conf" is-enabled hello.service 2>&1)" "enabled"
+timeout 5 "$GEN" --config "$W/uinitconverter.conf" plan >/dev/null 2>&1 && ok "and the plan" || bad "initconvert-gen plan while the repository is locked"
+kill "$holder"; wait "$holder" 2>/dev/null
+# Only the early services are always.
+s6-rc-set-change -r "$W/repo" -e current always repo-helper.service 2>/dev/null
+expect_eq "a service moved to always by hand" "$(rx repo-helper.service)" "always"
+call Reload
+expect_eq "is active again after a reload: it is no early service" "$(rx repo-helper.service)" "active"
 # A .stop oneshot follows its service, also when that was moved without -p.
 s6-rc-set-change -r "$W/repo" current usable stopper.service 2>/dev/null
 call Reload
