@@ -15763,3 +15763,26 @@ The owner approved a plan for what was left of part 343's analysis: all but one 
 1. Owner: push, and publish v0.6.3 on 5d49ed4 (part 342's 2).
 2. The next release: the VM modes not run here first, the changelog with the changed behaviour above, a new version of the journal relay.
 3. Part 341's 2 to 4.
+
+## 2026-12-30, part 345: 0.6.3 built again with the fixes of parts 343 and 344; memory of the s6 processes
+
+The owner asked whether 0.6.3 could be published with these fixes. v0.6.3 was never public (`git ls-remote origin`: main 1b13ada, tags up to v0.6.2), so yes: **v0.6.3 goes on 094ce87, not on 5d49ed4** (this replaces the next steps of parts 342 to 344). 094ce87: changelog and notes pairs with the fixes and the changed behaviour, journal-relay 0.3.2. The release part of an RPM carries the build's time, so `dnf upgrade` takes the real machine from g5d49ed4 to this build.
+
+`packages/github-release.sh` on 094ce87, exit 0: 8 RPMs and SHA256SUMS in ~/uinitconverter-release/assets, a copy in ~/uinitconverter-vm/rpmbuild/core-0.6.3; the build of 5d49ed4 is in core-0.6.3-g5d49ed4 beside it.
+
+**Tests**, 0 failed, on 094ce87: cargo 283 (core) and 27 (standalone); sandbox 756, `SANDBOX_JOURNAL=no` 771, `SANDBOX_BUS=broker` 755. VM, these RPMs, SELinux enforcing, two at a time: `default` 137, `BUS=broker SYSLOG=syslog-ng` 137, `upgrade` from 0.6.2 83 and from 5d49ed4 with dbus-broker 83, `rollback` 152, `update` 178, `old-config` 63, `stuck` 167; vm-user-manager.sh `BOOT=s6` `session` 27, `lifecycle` 75, `confined` 7. tests/confine-vm.sh ran on 13fd8be only (155); since then only texts and the relay's version changed.
+
+**Memory** (the owner asked how to use less). Real machine, 2 h 41 min after boot, RssAnon + swap: 311 s6-supervise 38 MiB (175 of them idle), 61 s6-log 7.1, 14 waiting runners 7.7, initconvertd 4.7; 67 of the 88 MiB of all these processes were in zram. What s6-supervise and s6-log are linked with, 20 processes of each, RssAnon + page tables scaled to 311 + 61: as now 65 MiB; skalibs inside 56; skalibs and glibc inside 39; skalibs inside with a shared musl 33; musl inside too 24. s6-log is about a quarter slower with musl (150 MB: 1.4 s against 1.7-1.8). The musl builds started and stopped services and logged; none was booted.
+- The owner chose skalibs inside, glibc shared: branch `skalibs-static` (92a36e6, specs in dist/rpm and docs only), RPMs in ~/rpmbuild-skarnet-static, its VM tests running as this is written. Not in 0.6.3.
+- With a shared musl (Fedora's musl-libc) fixes also come through `dnf update`; it needs skalibs built for both libcs. The owner hasn't decided.
+
+### Current state
+
+0.6.2 is published. 0.6.3 (094ce87) is built and tested, not installed on the real machine, which runs 5d49ed4. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: install the RPMs of 094ce87, `sudo initconvert init --yes`, reboot, use it.
+2. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release (assets and NOTES.md).
+3. After 0.6.3: skalibs inside or a shared musl for s6-supervise and s6-log.
+4. Part 341's 2 to 4.
