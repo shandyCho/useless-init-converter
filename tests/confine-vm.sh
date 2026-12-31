@@ -148,6 +148,8 @@ pu_unit ro-link ProtectKernelTunables=yes ReadWritePaths=/var/lib/ro-link
 ln -s /proc/sys/kernel "$R/var/lib/ro-link"
 pu_unit wd-chroot RootDirectory=/pu-root WorkingDirectory=-/missing
 pu_unit wd-own User=puser StateDirectory=wd StateDirectoryMode=0700 WorkingDirectory=/var/lib/wd
+pu_unit dir-link User=puser ProtectSystem=strict "StateDirectory=dl:dl-link dl:sub/link" 'ExecStartPre=/bin/sh -c "echo \$\$STATE_DIRECTORY >/var/lib/dl-link/var"'
+pu_unit dir-taken User=puser StateDirectory=dt:dl
 pu_unit wd-closed User=puser WorkingDirectory=/closed/work
 pu_unit env-user User=puser EnvironmentFile=-/etc/env/root
 pu_unit env-chroot User=puser RootDirectory=/pu-root EnvironmentFile=-/etc/env/root
@@ -463,6 +465,15 @@ cd /
 is "WorkingDirectory=-PATH missing in RootDirectory=: starts in the root" "$(pu wd-chroot cwd)" /
 pu_run run wd-own
 is "WorkingDirectory= with User=: the user's own 0700 directory" "$(pu wd-own cwd)" /var/lib/wd
+# StateDirectory=NAME:LINK, twice: the links are there the second time.
+for how in run confine; do
+    pu_run "$how" dir-link
+    is "StateDirectory=NAME:LINK ($how): the links" "$(readlink /var/lib/dl-link) $(readlink /var/lib/sub/link)" "dl ../dl"
+done
+is "StateDirectory=NAME:LINK: written through it, NAME once in the variable" "$(cat /var/lib/dl/var)" /var/lib/dl
+/usr/libexec/uinitconverter/initconvert-runner run -- dir-taken.service >/run/dir-taken.log 2>&1 &&
+    bad "StateDirectory=NAME:LINK, LINK a directory: started" || ok "StateDirectory=NAME:LINK, LINK a directory: not started"
+[ -L /var/lib/dl ] || [ ! -e /var/lib/dl/var ] && bad "StateDirectory=NAME:LINK: replaced a directory"
 mkdir -p -m 700 /closed
 mkdir /closed/work
 /usr/libexec/uinitconverter/initconvert-runner run -- wd-closed.service >/run/wd-closed.log 2>&1

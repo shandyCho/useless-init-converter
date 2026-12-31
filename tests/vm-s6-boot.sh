@@ -426,6 +426,16 @@ rm -r "$o"
 systemctl reset-failed vmtest-nest.service 2>/dev/null
 timeout 60 systemctl start vmtest-nest.service
 [ "$(systemctl is-active vmtest-nest.service) $(nest)" = "active socket tester 600" ] && ok "with its directory back it starts" || bad "vmtest-nest.service: $(systemctl is-active vmtest-nest.service), $(nest)"
+# StateDirectory=NAME:LINK of a Fedora unit, whose NSS module reads LINK.
+if [ -e /usr/lib/systemd/system/malcontent-webd.service ]; then
+    timeout 60 systemctl start malcontent-webd.service
+    x="$(systemctl show -P ExecMainStartTimestampMonotonic malcontent-webd.service) $(stat -c '%N %U %C' /var/lib/malcontent-nss 2>&1)"
+    echo "$x" | grep -q "^[1-9][0-9]* '/var/lib/malcontent-nss' -> 'malcontent-webd' root .*:var_lib_t:" \
+        && ok "malcontent-webd.service starts with its StateDirectory= link" || bad "malcontent-webd.service: $x $(logs | grep malcontent-webd | tail -3 | tr '\n' ' ')"
+    systemctl stop malcontent-webd.service
+else
+    bad "no malcontent-webd.service to check StateDirectory=NAME:LINK with"
+fi
 ip link add vmtest0 type dummy
 until_ok '[ -s /run/vmtest-dev ]' 20 && ok "a new device starts the unit it wants" || bad "vmtest-dev.service didn't start: $(logs | grep -E 'vmtest|initconvert-devices' | tail -3 | tr '\n' ' ')"
 ip link del vmtest0

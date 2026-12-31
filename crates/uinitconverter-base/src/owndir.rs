@@ -12,8 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
-    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType,
-    Mode, OFlags, ResolveFlags, StatxFlags, CWD,
+    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, symlinkat, AtFlags,
+    FileType, Mode, OFlags, ResolveFlags, StatxFlags, CWD,
 };
 use rustix::io::Errno;
 
@@ -96,6 +96,27 @@ pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
         dir = enter(&dir, name).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok((dir, made))
+}
+
+/// Make the symlink `link` to `name`, both below `base`, relative as systemd
+/// makes it, and what is missing above it. Anything but this very symlink in
+/// its place is an error and stays.
+pub fn make_link(base: &Path, name: &Path, link: &Path) -> Result<(), String> {
+    let fail = |e: Errno| format!("{}: {e}", base.join(link).display());
+    let last = link.file_name().ok_or_else(|| fail(Errno::INVAL))?;
+    let above = link.parent().unwrap_or(Path::new(""));
+    let up = above.components().map(|_| "..");
+    let to = up.collect::<PathBuf>().join(name);
+    let (dir, _) = make(base, above)?;
+    match symlinkat(&to, &dir, last) {
+        Err(Errno::EXIST)
+            if readlinkat(&dir, last, Vec::new())
+                .is_ok_and(|old| old.as_bytes() == to.as_os_str().as_bytes()) =>
+        {
+            Ok(())
+        }
+        done => done.map_err(fail),
+    }
 }
 
 /// The directory `name` in `dir`; symlinks are followed as open_file() does.
@@ -378,6 +399,42 @@ mod tests {
     use std::fs;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::fs::{lchown, symlink, MetadataExt, PermissionsExt};
+
+    #[test]
+    fn makes_a_link_only_where_nothing_else_is() {
+        let base =
+            std::env::temp_dir().join(format!("uinitconverter-dirlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("others")).unwrap();
+        let link = |l: &str| make_link(&base, Path::new("a/b"), Path::new(l));
+        let to = |l: &str| fs::read_link(base.join(l)).unwrap();
+        make(&base, Path::new("a/b")).unwrap();
+        for _ in 0..2 {
+            link("l").unwrap();
+            link("x/y/l").unwrap();
+        }
+        assert_eq!((to("l"), to("x/y/l")), ("a/b".into(), "../../a/b".into()));
+        assert!(fs::metadata(base.join("x/y/l")).unwrap().is_dir());
+        // What is there stays: a directory, a file, a link elsewhere or to
+        // the same place by another path.
+        fs::create_dir(base.join("dir")).unwrap();
+        fs::write(base.join("file"), "f").unwrap();
+        symlink("others", base.join("else")).unwrap();
+        symlink(base.join("a/b"), base.join("abs")).unwrap();
+        for l in ["dir", "file", "else", "abs"] {
+            let e = link(l).unwrap_err();
+            assert!(e.contains("File exists"), "{e}");
+        }
+        assert_eq!(to("else"), Path::new("others"));
+        assert_eq!(fs::read(base.join("file")).unwrap(), b"f");
+        assert!(link("../l").is_err() && link("..").is_err());
+        // Not through what a user could have put in a directory of theirs.
+        fs::set_permissions(base.join("others"), fs::Permissions::from_mode(0o777)).unwrap();
+        symlink("../dir", base.join("others/way")).unwrap();
+        assert!(link("others/way/l").is_err());
+        assert!(!base.join("dir/l").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn follows_only_symlinks_in_our_own_directories() {

@@ -2,7 +2,9 @@
 
 use std::io::{self, ErrorKind};
 use std::os::fd::{AsFd, AsRawFd};
+use std::path::Component;
 
+use uinitconverter_base::loader::expand_specifiers;
 use uinitconverter_base::owndir;
 
 use super::*;
@@ -46,6 +48,35 @@ pub(super) fn dirs() -> Vec<(&'static str, String, &'static str)> {
     ]
 }
 
+/// The setting `key` of dirs(): each directory and the symlink to it that
+/// NAME:LINK asks for (malcontent-webd.service), or what is wrong with a word,
+/// which systemd leaves out as a whole too. Split before the specifiers are
+/// expanded: an instance's name can have a `:`.
+fn directories(unit: &Unit, key: &str) -> Vec<Result<(String, Option<String>), String>> {
+    let below = |p: &str| {
+        let mut parts = Path::new(p).components().peekable();
+        parts.peek().is_some() && parts.all(|c| matches!(c, Component::Normal(_)))
+    };
+    let mut out = Vec::new();
+    for word in unit.file.get_words("Service", key) {
+        let mut parts = word.split(':').map(|p| expand_specifiers(p, unit));
+        let name = parts.next().unwrap_or_default();
+        let link = parts.next().filter(|l| !l.is_empty());
+        if name.is_empty() && link.is_none() {
+            continue;
+        }
+        let fits = below(&name) && link.as_ref().is_none_or(|l| below(l));
+        out.push(
+            if fits && (link.is_none() || key != "ConfigurationDirectory") {
+                Ok((name, link))
+            } else {
+                Err(format!("{key}={word} ignored"))
+            },
+        );
+    }
+    out
+}
+
 pub(super) fn env_set(env: &mut Vec<(String, String)>, k: &str, v: &str) {
     if let Some(e) = env.iter_mut().find(|(ek, _)| ek == k) {
         e.1 = v.to_string();
@@ -81,12 +112,13 @@ impl Runner {
             self.setenv("SHELL", &shell);
         }
         for (key, base, var) in dirs() {
-            let dirs: Vec<String> = self
-                .unit
-                .get_words("Service", key)
-                .iter()
-                .map(|d| format!("{base}/{}", d.split(':').next().unwrap_or(d)))
-                .collect();
+            let mut dirs: Vec<String> = Vec::new();
+            for (name, _) in directories(&self.unit, key).into_iter().flatten() {
+                let dir = format!("{base}/{name}");
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
             if !dirs.is_empty() {
                 self.setenv(var, &dirs.join(":"));
             }
@@ -194,8 +226,14 @@ impl Runner {
                 .get("Service", &format!("{key}Mode"))
                 .and_then(|m| u32::from_str_radix(&m, 8).ok())
                 .unwrap_or(if private { 0o700 } else { 0o755 });
-            for d in self.unit.get_words("Service", key) {
-                let d = d.split(':').next().unwrap_or(&d).to_string();
+            for d in directories(&self.unit, key) {
+                let (d, link) = match d {
+                    Ok(d) => d,
+                    Err(e) => {
+                        log(&self.unit.id, &e);
+                        continue;
+                    }
+                };
                 let path = PathBuf::from(&base).join(&d);
                 // Everything below on the open directory, not on its path:
                 // its parent may belong to the service's user.
@@ -215,6 +253,19 @@ impl Runner {
                     }
                 }
                 self.writable_dirs.push(path.display().to_string());
+                match link {
+                    // Under Fedora's policy systemd can't make one in /run.
+                    Some(link) if key == "RuntimeDirectory" => {
+                        log(
+                            &self.unit.id,
+                            &format!("{key}={d}:{link}: the link isn't made"),
+                        );
+                    }
+                    Some(link) => {
+                        owndir::make_link(Path::new(&base), Path::new(&d), Path::new(&link))?;
+                    }
+                    None => {}
+                }
             }
         }
         self.sandbox.writable_dirs = self.writable_dirs.clone();
@@ -229,11 +280,11 @@ impl Runner {
         if preserve == "yes" || preserve == "restart" {
             return;
         }
-        for d in self.unit.get_words("Service", "RuntimeDirectory") {
-            let d = d.split(':').next().unwrap_or(&d).to_string();
-            if !d.is_empty() && !d.contains("..") {
-                let _ = owndir::remove(Path::new(&dirs()[0].1), Path::new(&d));
-            }
+        for (d, _) in directories(&self.unit, "RuntimeDirectory")
+            .into_iter()
+            .flatten()
+        {
+            let _ = owndir::remove(Path::new(&dirs()[0].1), Path::new(&d));
         }
     }
 
@@ -278,6 +329,60 @@ mod tests {
 
     fn var<'a>(env: &'a [(String, String)], k: &str) -> Option<&'a str> {
         env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn directories_and_their_links() {
+        let d = test_dir("directories");
+        let words = "a b:l b:m/n c::ro d:e:ro %%x ../e f:../g h:/i /j . : k:";
+        let r = runner(
+            &d,
+            &format!(
+                "[Service]\nStateDirectory={words}\nConfigurationDirectory=p q::ro r:s\n\
+                 RuntimeDirectory=t-%i\n"
+            ),
+        )
+        .unwrap();
+        let mut unit = r.unit.clone();
+        let of = |unit: &Unit, key: &str| -> Vec<String> {
+            directories(unit, key)
+                .into_iter()
+                .map(|d| match d {
+                    Ok((name, link)) => format!("{name}>{}", link.unwrap_or_default()),
+                    Err(e) => e,
+                })
+                .collect()
+        };
+        assert_eq!(
+            of(&unit, "StateDirectory"),
+            [
+                "a>",
+                "b>l",
+                "b>m/n",
+                "c>",
+                "d>e",
+                "%x>",
+                "StateDirectory=../e ignored",
+                "StateDirectory=f:../g ignored",
+                "StateDirectory=h:/i ignored",
+                "StateDirectory=/j ignored",
+                "StateDirectory=. ignored",
+                "k>",
+            ]
+        );
+        assert_eq!(
+            of(&unit, "ConfigurationDirectory"),
+            ["p>", "q>", "ConfigurationDirectory=r:s ignored"]
+        );
+        // The instance's `:` separates nothing.
+        unit.id = "t@a:b.service".into();
+        assert_eq!(of(&unit, "RuntimeDirectory"), ["t-a:b>"]);
+        // A directory with two links is in the variable once.
+        assert_eq!(
+            var(&r.env, "STATE_DIRECTORY"),
+            Some("/var/lib/a:/var/lib/b:/var/lib/c:/var/lib/d:/var/lib/%x:/var/lib/k")
+        );
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
