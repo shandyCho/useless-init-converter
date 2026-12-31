@@ -522,6 +522,12 @@ pub fn notify_helper_main(args: &[String]) -> i32 {
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
     let st = UnitState::new(h.st_dir.clone());
+    // It reads what the service sends, and needs one right beyond root's own
+    // files: SIGTERM to another user's process when the start times out.
+    let least = || util::keep_capabilities(util::CapabilitySet::KILL);
+    if !h.post {
+        least();
+    }
     h.run(&|pid| {
         if !h.post {
             st.stamp(keys::ACTIVE_ENTER);
@@ -551,6 +557,7 @@ pub fn notify_helper_main(args: &[String]) -> i32 {
         } else {
             wait_pid(child);
         }
+        least();
     });
     0
 }

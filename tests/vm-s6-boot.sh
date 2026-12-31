@@ -340,7 +340,9 @@ root_with() { # LABEL PATTERN (pgrep -f) CAPS
     local n=0 p x
     for p in $(pgrep -u root -f "$2"); do
         n=$((n + 1))
-        x=$(awk '/^(CapPrm|CapEff|NoNewPrivs):/ { print $2 }' "/proc/$p/status" 2>/dev/null | xargs)
+        # Of every thread, as each has its own.
+        x=$(cat "/proc/$p"/task/*/status 2>/dev/null | awk '/^(CapPrm|CapEff|NoNewPrivs):/ { printf "%s%s", $2, /^NoNew/ ? "\n" : " " }' | sort -u)
+        [ -n "$x" ] || continue # it has ended
         [ "$x" = "$3 $3 1" ] || { bad "$1 (PID $p): capabilities and no_new_privs: $x"; return; }
     done
     [ "$n" -gt 0 ] && ok "$1: capabilities $3 ($n)" || bad "no $1 runs"
@@ -348,7 +350,28 @@ root_with() { # LABEL PATTERN (pgrep -f) CAPS
 root_with "a timer" '^/usr/libexec/uinitconverter/initconvert-timers timer-run' 0000000000000000
 root_with "a path unit" '^/usr/libexec/uinitconverter/initconvert-timers path-run' 0000000000000004
 root_with "initconvert-devices" '^/usr/libexec/uinitconverter/initconvert-devices' 0000000000000000
-rm -f /run/vmtest-timer /run/vmtest-path /run/vmtest-dev
+# None of these units has ExecStartPost=, whose commands need the rest.
+root_with "a notify helper" '^initconvert-runner notify-helper' 0000000000000020
+rm -f /run/vmtest-timer /run/vmtest-path /run/vmtest-dev /run/vmtest-post
+# As root without capabilities it still writes its state and the stamp.
+systemd-run -q --unit=vmtest-stamp --on-calendar='*:*:*' --timer-property=Persistent=yes true
+until_ok '[ -s /var/lib/uinitconverter/timers/vmtest-stamp.timer ]' 20 \
+    && [ -n "$(systemctl show -P LastTriggerUSec vmtest-stamp.timer)" ] \
+    && ok "a Persistent= timer keeps its last run" || bad "vmtest-stamp.timer: no stamp: $(logs | grep vmtest-stamp | tail -3 | tr '\n' ' ')"
+systemctl stop vmtest-stamp.timer 2>/dev/null
+rm -f /var/lib/uinitconverter/timers/vmtest-stamp.timer
+# The helper ends another user's process with the one right that it keeps, and
+# without any for ExecStartPost=, which runs as root with all of root's.
+systemd-run -q --unit=vmtest-late -p Type=notify -p User=tester -p TimeoutStartSec=2 sleep 600 2>/dev/null
+until_ok '! pgrep -u tester -x sleep >/dev/null' 10 && [ "$(systemctl show -P Result vmtest-late)" = timeout ] \
+    && ok "a start that takes too long is ended" || bad "vmtest-late.service: $(systemctl show -P Result vmtest-late), $(pgrep -u tester -x sleep | xargs)"
+systemctl reset-failed vmtest-late 2>/dev/null
+systemd-run -q --unit=vmtest-post -p Type=notify -p NotifyAccess=all \
+    -p ExecStartPost="/bin/sh -c 'grep CapEff /proc/self/status >/run/vmtest-post'" sh -c 'systemd-notify --ready; exec sleep 600'
+x=$(awk '/^CapEff:/ { print $2 }' /run/vmtest-post 2>/dev/null)
+[ "$x" = "$(awk '/^CapEff:/ { print $2 }' /proc/1/status)" ] && ok "ExecStartPost= of a notify service has root's capabilities" || bad "ExecStartPost=: $x"
+root_with "a notify helper, after ExecStartPost=" '^initconvert-runner notify-helper.* --unit vmtest-post' 0000000000000020
+systemctl stop vmtest-post
 systemd-run -q --unit=vmtest-timer --on-active=1 sh -c 'echo fired >/run/vmtest-timer'
 until_ok '[ -s /run/vmtest-timer ]' 20 && ok "a timer starts its unit" || bad "vmtest-timer.timer didn't start its unit: $(logs | grep vmtest-timer | tail -3 | tr '\n' ' ')"
 d=~tester/vmtest-private

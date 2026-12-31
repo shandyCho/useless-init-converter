@@ -29,12 +29,24 @@ pub fn keep_capabilities(keep: CapabilitySet) {
 mod tests {
     use super::*;
 
-    // Run as root (or `unshare -r`) it has some to give up; else only the
-    // flag shows. In a thread: both are a thread's own.
+    // An ordinary user has none to give up: then the test runs itself again
+    // as root of a user namespace, where there may be one. In a thread, as
+    // both are a thread's own.
     #[test]
     fn keeps_only_these() {
-        std::thread::spawn(|| {
-            let had = capabilities(None).unwrap().permitted;
+        let had = capabilities(None).unwrap().permitted;
+        let root = |args: &[&str]| {
+            let mut c = std::process::Command::new("unshare");
+            c.arg("-r").args(args).stdout(std::process::Stdio::null());
+            c.status().is_ok_and(|s| s.success())
+        };
+        if had.is_empty() && root(&["true"]) {
+            let me = std::env::current_exe().unwrap();
+            let name = "util::privs::tests::keeps_only_these";
+            assert!(root(&[me.to_str().unwrap(), "--exact", name]));
+            return;
+        }
+        std::thread::spawn(move || {
             keep_capabilities(CapabilitySet::DAC_READ_SEARCH);
             let now = capabilities(None).unwrap();
             assert_eq!(now.permitted, had & CapabilitySet::DAC_READ_SEARCH);

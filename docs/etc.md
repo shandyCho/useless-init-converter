@@ -114,7 +114,7 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
 | 항목 | systemd와 비교한 s6의 결과 |
 |---|---|
 | 메모리 | 거의 같습니다. 아무것도 열지 않은 GNOME 데스크톱에서 1219 대 1214 MiB를 씁니다. s6 부팅은 자체 프로세스 때문에 약 87 MiB를 더 쓰고, systemd 부팅은 initramfs 약 94 MiB가 메모리에 남습니다. |
-| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스가 root로 실행됩니다. 로거, 저널 릴레이, fd 저장소는 예외입니다([root로 실행되는 것](#root로-실행되는-것)). 두 부팅에서 모두 실행되는 서비스 27개를 비교하면 s6가 더 약한 설정이 하나 있습니다. `uresourced`가 `/run`에 쓸 수 있습니다(systemd에서는 읽기 전용). 다른 78개는 다르지만 더 약하지는 않으며, 그중 26개는 부팅 때 남은 메모리에 따라 정해지는 프로세스 수 한도입니다. |
+| 보안 | 전체적으로 낫지 않습니다. PID 1은 작아지지만 `initconvertd`와 도우미 프로세스가 root로 실행됩니다. 로거, 저널 릴레이, fd 저장소는 예외입니다([root로 실행되는 것](#root로-실행되는-것)). 두 부팅에서 모두 실행되는 서비스 27개를 비교하면 s6가 더 약한 설정이 하나 있습니다. `uresourced`가 `/run`에 쓸 수 있습니다(systemd에서는 읽기 전용). 두 부팅에서 모두 모든 권한(capability)을 가진 root로 실행되므로 큰 차이는 아닙니다. 다른 78개는 다르지만 더 약하지는 않으며, 그중 26개는 부팅 때 남은 메모리에 따라 정해지는 프로세스 수 한도입니다. |
 | systemd 줄이기 | 일부만 줄어듭니다. udevd, logind, `systemd --user`는 계속 실행되고(GNOME에 logind와 사용자 매니저가 필요합니다), `systemd` 패키지도 설치된 채로 남습니다. uinitconverter는 `systemd --user`를 대체하지 않습니다([범위](#범위) 참고). |
 
 **systemd와 비교한 비용**
@@ -261,7 +261,7 @@ root가 필요 없는 프로세스는 각자의 전용 사용자로, 권한(capa
 | `s6-svscan`, `s6-supervise`, s6-rc와 s6-linux-init 자체의 서비스 | 모든 사용자의 프로세스를 시작하고 시그널을 보내며, s6-rc 변경을 실행합니다. |
 | `initconvertd` | 서비스를 시작하고 멈추며 cgroup을 만듭니다. |
 | `initconvert-runner run` | 스스로 서비스가 되거나, 그때를 기다립니다. cgroup과 샌드박스를 준비하고 `User=`로 바꿉니다. `user@UID`에서는 PAM 세션도 닫습니다. |
-| `initconvert-runner notify-helper` | initconvertd가 믿는 유닛 상태(예: 시그널을 보낼 주 프로세스)를 기록하고, 너무 오래 걸리는 시작을 끝내며, `ExecStartPost=`를 실행합니다. |
+| `initconvert-runner notify-helper` | initconvertd가 믿는 유닛 상태(예: 시그널을 보낼 주 프로세스)를 기록하고, 너무 오래 걸리는 시작을 끝내며, `ExecStartPost=`를 실행합니다. 서비스가 보내는 내용을 읽으므로, 다른 사용자의 프로세스를 끝내는 데 필요한 `CAP_KILL`만 남깁니다. `ExecStartPost=`가 있으면 그 명령들이 끝난 뒤에 버립니다. |
 | `initconvert-timers`, `initconvert-devices` | initconvertd에 유닛 시작을 요청하는데, 이것은 root만 할 수 있습니다. 다른 사용자로 실행하려면 initconvertd에 그 사용자를 위한 권한을 따로 만들어야 하지만, 이 프로그램들은 사용자의 입력을 읽지 않습니다. 시작한 뒤에는 권한(capability)을 모두 버립니다. `path-run`은 닫힌 디렉터리도 감시하므로 `CAP_DAC_READ_SEARCH`만 남깁니다. 여전히 root이므로 initconvertd에는 무엇이든 요청할 수 있습니다. |
 
 udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 사용자로 실행됩니다.

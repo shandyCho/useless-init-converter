@@ -124,7 +124,7 @@ plain systemd is the better choice. The numbers below are release 0.6.0's, from
 | Area | Result on s6 compared with systemd |
 |---|---|
 | Memory | About the same: 1219 vs 1214 MiB in use at the idle GNOME desktop. The s6 boot's own processes need about 87 MiB more; the systemd boot keeps about 94 MiB of its initramfs. |
-| Security | Not better overall. PID 1 is smaller, but `initconvertd` and its helper processes run as root, except the loggers, the journal relay and the fd store ([What runs as root](#what-runs-as-root)). In the comparison of the 27 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd). 78 others differ without being weaker, 26 of them a process limit that depends on the memory left at boot. |
+| Security | Not better overall. PID 1 is smaller, but `initconvertd` and its helper processes run as root, except the loggers, the journal relay and the fd store ([What runs as root](#what-runs-as-root)). In the comparison of the 27 services that run on both boots, one setting is weaker on s6: `/run` is writable for `uresourced` (read-only with systemd), which matters little, as it is root with every capability on both. 78 others differ without being weaker, 26 of them a process limit that depends on the memory left at boot. |
 | Less systemd | Only partly. udevd, logind and `systemd --user` still run (GNOME needs logind and a user manager), and the `systemd` package stays installed. uinitconverter doesn't replace `systemd --user` (see [Scope](#scope)). |
 
 **Costs compared with systemd**
@@ -280,7 +280,7 @@ The rest runs as root:
 | `s6-svscan`, `s6-supervise`, s6-rc's and s6-linux-init's own services | They start and signal processes of every user, and run the s6-rc changes. |
 | `initconvertd` | Starts and stops services, makes cgroups. |
 | `initconvert-runner run` | Becomes the service, or waits to: it sets up the cgroup and the sandbox and changes to `User=`. For `user@UID` it also closes the PAM session. |
-| `initconvert-runner notify-helper` | Writes the unit's state, which initconvertd trusts (the main process it signals, for one), ends a start that takes too long, and runs `ExecStartPost=`. |
+| `initconvert-runner notify-helper` | Writes the unit's state, which initconvertd trusts (the main process it signals, for one), ends a start that takes too long, and runs `ExecStartPost=`. It reads what the service sends, so it keeps only `CAP_KILL`, for ending another user's process; with `ExecStartPost=` from when those commands are done. |
 | `initconvert-timers`, `initconvert-devices` | They tell initconvertd to start units, which only root may. As other users they would need rights of their own in initconvertd, for programs that read nothing from users. Once started they give up every capability; `path-run` keeps `CAP_DAC_READ_SEARCH`, as it also watches closed directories. They are still root, so they can ask initconvertd for anything. |
 
 udevd, rsyslog, earlyoom and the translated services run as the users that Fedora's
