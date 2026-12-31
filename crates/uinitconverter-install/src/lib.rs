@@ -306,7 +306,7 @@ fn any_link_to(dir: &Path, targets: &BTreeSet<String>, depth: u32, aliases: bool
 /// systemd's UnitFileState: enabled, enabled-runtime, disabled, static,
 /// masked, alias, indirect, linked, bad.
 pub fn unit_file_state(cfg: &Config, name: &str) -> Result<String, String> {
-    state_with(cfg, name, |dir, targets, aliases| {
+    state_with(&Loader::new(cfg), name, |dir, targets, aliases| {
         any_link_to(dir, targets, 0, aliases)
     })
 }
@@ -314,12 +314,12 @@ pub fn unit_file_state(cfg: &Config, name: &str) -> Result<String, String> {
 /// unit_file_state() with `has_link(dir, names, aliases)` in place of
 /// any_link_to(), so list_unit_files() can answer from one reading.
 fn state_with(
-    cfg: &Config,
+    ld: &Loader,
     name: &str,
     has_link: impl Fn(&Path, &BTreeSet<String>, bool) -> bool,
 ) -> Result<String, String> {
     let any_link_to = |d: &Path, t: &BTreeSet<String>, _depth: u32, a: bool| has_link(d, t, a);
-    let ld = Loader::new(cfg);
+    let cfg = ld.cfg;
     let unit = ld.load(name);
     match unit.load_state {
         LoadState::Masked => {
@@ -501,6 +501,7 @@ pub fn preset_state(cfg: &Config, name: &str) -> &'static str {
 /// All unit files with their state, for ListUnitFiles.
 pub fn list_unit_files(cfg: &Config) -> Vec<(String, String)> {
     let links = Links::read(cfg);
+    let ld = Loader::new(cfg);
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for dir in &cfg.unit_path {
@@ -511,7 +512,7 @@ pub fn list_unit_files(cfg: &Config) -> Vec<(String, String)> {
                 continue;
             }
             let state =
-                state_with(cfg, &n, |d, t, a| links.any(d, t, a)).unwrap_or_else(|_| "bad".into());
+                state_with(&ld, &n, |d, t, a| links.any(d, t, a)).unwrap_or_else(|_| "bad".into());
             out.push((e.path().display().to_string(), state));
         }
     }

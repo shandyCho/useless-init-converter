@@ -179,6 +179,19 @@ ExecStart=/bin/sh -c 'echo one >> $W/snap.out; exec sleep 1000'
 WantedBy=multi-user.target
 EOF
 
+# Wanted by the default target's other name (podman.service has
+# WantedBy=default.target), with a drop-in for its own other name.
+cat > "$U/by-alias.service" <<EOF
+[Unit]
+Description=Wanted and configured through aliases
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
+ln -s by-alias.service "$U/by-alias-too.service"
+mkdir -p "$U/default.target.wants" "$U/by-alias-too.service.d"
+ln -s ../by-alias.service "$U/default.target.wants/by-alias.service"
+printf '[Unit]\nDescription=From the alias\n' > "$U/by-alias-too.service.d/name.conf"
+
 # Stands in for gdm: at shutdown it's asked down at once, and Restart=always
 # must not bring it back.
 cat > "$U/fake-dm.service" <<EOF

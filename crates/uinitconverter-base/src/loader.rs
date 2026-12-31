@@ -1,5 +1,6 @@
 //! Unit lookup: search path, aliases, templates, masking, drop-ins, specifiers.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -166,13 +167,97 @@ fn find_fragment(cfg: &Config, name: &str) -> Option<(PathBuf, bool)> {
     None
 }
 
+/// The name that the symlink `link` makes its own another name of, by
+/// systemd's rules: a file of the search path (`dirs`) and of the same type,
+/// a template's for a template or an instance.
+fn alias_target(link: &Path, dirs: &[PathBuf]) -> Option<String> {
+    let to = link.parent()?.join(fs::read_link(link).ok()?);
+    let (name, target) = (link.file_name()?.to_str()?, to.file_name()?.to_str()?);
+    let (n, t) = (parse_name(name)?, parse_name(target)?);
+    let fits = if t.is_template {
+        n.is_template || n.instance.is_some()
+    } else {
+        !n.is_template && n.instance == t.instance
+    };
+    (name != target
+        && n.suffix == t.suffix
+        && fits
+        && (to.parent() == link.parent() || dirs.contains(&fs::canonicalize(to.parent()?).ok()?)))
+    .then(|| target.to_string())
+}
+
 pub struct Loader<'a> {
     pub cfg: &'a Config,
+    links: OnceCell<BTreeMap<String, Option<String>>>,
 }
 
 impl<'a> Loader<'a> {
     pub fn new(cfg: &'a Config) -> Self {
-        Loader { cfg }
+        Loader {
+            cfg,
+            links: OnceCell::new(),
+        }
+    }
+
+    /// The names of the files that find_fragment() finds, each with the name
+    /// it is an alias of, if it is one. Read once per Loader.
+    fn links(&self) -> &BTreeMap<String, Option<String>> {
+        self.links.get_or_init(|| {
+            let path = &self.cfg.unit_path;
+            let dirs: Vec<PathBuf> = path.iter().flat_map(fs::canonicalize).collect();
+            let mut out = BTreeMap::new();
+            for e in path.iter().flat_map(fs::read_dir).flatten().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let Ok(kind) = e.file_type() else { continue };
+                if kind.is_dir() || parse_name(&name).is_none() || out.contains_key(&name) {
+                    continue;
+                }
+                let mut target = None;
+                if kind.is_symlink() {
+                    let link = e.path();
+                    if link.is_file() {
+                        target = alias_target(&link, &dirs);
+                    } else if !is_dev_null(&link) {
+                        continue;
+                    }
+                }
+                out.insert(name, target);
+            }
+            out
+        })
+    }
+
+    /// The id of the unit that `name` is a name of: `name` itself, or what
+    /// its symlink, or its template's, leads to.
+    fn canonical(&self, name: &str) -> String {
+        let links = self.links();
+        let mut id = name.to_string();
+        // Files of the same names in several directories can lead in a circle.
+        for _ in 0..8 {
+            let target = match links.get(&id) {
+                Some(t) => t.as_ref(),
+                None => template_of(&id).and_then(|t| links.get(&t)?.as_ref()),
+            };
+            let Some(target) = target else { break };
+            id = match parse_name(&id) {
+                Some(n) if n.instance.is_some() => resolve_template(target, &id),
+                _ => target.clone(),
+            };
+        }
+        id
+    }
+
+    /// The other names of the unit `id`.
+    fn aliases(&self, id: &str) -> Vec<String> {
+        let instance = parse_name(id).is_some_and(|n| n.instance.is_some());
+        let links = self.links().iter().filter(|(_, target)| target.is_some());
+        links
+            .map(|(name, _)| match instance {
+                true => resolve_template(name, id),
+                false => name.clone(),
+            })
+            .filter(|name| name != id && self.canonical(name) == id)
+            .collect()
     }
 
     pub fn load(&self, name: &str) -> Unit {
@@ -185,18 +270,18 @@ impl<'a> Loader<'a> {
             load_error: None,
             file: UnitFile::default(),
         };
-        let Some(parsed) = parse_name(name) else {
+        if parse_name(name).is_none() {
             unit.load_state = LoadState::BadSetting;
             unit.load_error = Some(format!("Invalid unit name \"{name}\""));
             return unit;
-        };
-
-        let mut lookup = find_fragment(self.cfg, name);
-        if lookup.is_none() {
-            if let Some(t) = template_of(name) {
-                lookup = find_fragment(self.cfg, &t);
-            }
         }
+
+        unit.id = self.canonical(name);
+        if unit.id != name {
+            unit.names = vec![unit.id.clone(), name.to_string()];
+        }
+        let lookup = find_fragment(self.cfg, &unit.id)
+            .or_else(|| find_fragment(self.cfg, &template_of(&unit.id)?));
         let Some((path, masked)) = lookup else {
             return unit;
         };
@@ -205,23 +290,7 @@ impl<'a> Loader<'a> {
             unit.fragment = Some(path);
             return unit;
         }
-
-        // Alias resolution: if the file we found is a symlink to a unit file
-        // with a different name, that name is canonical.
-        let real = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if let Some(target_name) = real.file_name().and_then(|s| s.to_str()) {
-            let looked_up = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if target_name != looked_up && parse_name(target_name).is_some() {
-                let canonical = match (parse_name(target_name), parsed.instance) {
-                    (Some(t), Some(inst)) if t.is_template => {
-                        format!("{}@{}.{}", t.prefix, inst, t.suffix)
-                    }
-                    _ => target_name.to_string(),
-                };
-                unit.id = canonical.clone();
-                unit.names = vec![canonical, name.to_string()];
-            }
-        }
+        let real = fs::canonicalize(&path).unwrap_or(path);
         unit.fragment = Some(real.clone());
 
         if let Err(e) = unit.file.parse_file(&real) {
@@ -229,7 +298,10 @@ impl<'a> Loader<'a> {
             unit.load_error = Some(format!("{}: {e}", real.display()));
             return unit;
         }
-        unit.dropins = self.dropins_for(&unit);
+        unit.dropins = self
+            .entries(&unit.id, "d", |n| n.ends_with(".conf"))
+            .into_values()
+            .collect();
         for d in unit.dropins.clone() {
             if let Err(e) = unit.file.parse_file(&d) {
                 eprintln!("uinitconverter: {}: {e}", d.display());
@@ -240,39 +312,43 @@ impl<'a> Loader<'a> {
         unit
     }
 
-    fn dropins_for(&self, unit: &Unit) -> Vec<PathBuf> {
-        let mut dirs: Vec<String> = Vec::new();
-        let ty = unit_type(&unit.id);
-        // Type-wide drop-ins (service.d), then dash prefixes (user-.slice.d
-        // for user-1000.slice, shortest first), then template, then each name.
-        dirs.push(format!("{ty}.d"));
-        let stem = unit.id.split(['@', '.']).next().unwrap_or("");
-        for (i, _) in stem.match_indices('-') {
-            dirs.push(format!("{}-.{ty}.d", &stem[..i]));
+    /// What the directories NAME.KIND/ of the unit `id` hold, by file name.
+    /// As systemd orders them, the weakest first: the type's (service.d), each
+    /// alias's, the id's. Of one name, a later directory of the search path is
+    /// weaker, and in each the dash prefixes' (user-.slice.d for
+    /// user-1000.slice, the shortest first) and the template's are weaker than
+    /// the name's own. /dev/null hides the weaker files of its name.
+    fn entries(&self, id: &str, kind: &str, keep: fn(&str) -> bool) -> BTreeMap<String, PathBuf> {
+        let ty = unit_type(id);
+        let mut dirs = vec![vec![format!("{ty}.{kind}")]];
+        for name in self.aliases(id).iter().map(String::as_str).chain([id]) {
+            let stem = name.split(['@', '.']).next().unwrap_or("");
+            let mut of_name: Vec<String> = stem
+                .match_indices('-')
+                .map(|(i, _)| format!("{}-.{ty}.{kind}", &stem[..i]))
+                .collect();
+            of_name.extend(template_of(name).map(|t| format!("{t}.{kind}")));
+            of_name.push(format!("{name}.{kind}"));
+            dirs.push(of_name);
         }
-        if let Some(t) = template_of(&unit.id) {
-            dirs.push(format!("{t}.d"));
-        }
-        for n in &unit.names {
-            dirs.push(format!("{n}.d"));
-        }
-
-        // Same basename in a higher-priority directory wins.
-        let mut by_name: BTreeMap<String, PathBuf> = BTreeMap::new();
-        for d in &dirs {
+        let mut out = BTreeMap::new();
+        for of_name in &dirs {
             for base in self.cfg.unit_path.iter().rev() {
-                let Ok(rd) = fs::read_dir(base.join(d)) else {
-                    continue;
-                };
-                for e in rd.flatten() {
-                    let fname = e.file_name().to_string_lossy().into_owned();
-                    if fname.ends_with(".conf") {
-                        by_name.insert(fname, e.path());
+                for d in of_name {
+                    let Ok(rd) = fs::read_dir(base.join(d)) else {
+                        continue;
+                    };
+                    for e in rd.flatten() {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        if keep(&name) {
+                            out.insert(name, e.path());
+                        }
                     }
                 }
             }
         }
-        by_name.into_values().filter(|p| !is_dev_null(p)).collect()
+        out.retain(|_, p| !is_dev_null(p));
+        out
     }
 
     /// Every unit file name in the search path (templates included, aliases resolved later).
@@ -292,34 +368,19 @@ impl<'a> Loader<'a> {
 
     /// Entries of `<unit>.wants/` (or `.requires/`, `.upholds/`) across the search path.
     pub fn dir_deps(&self, unit: &Unit, kind: &str) -> Vec<String> {
-        let mut out = BTreeSet::new();
-        let mut names = unit.names.clone();
-        if let Some(t) = template_of(&unit.id) {
-            names.push(t);
-        }
-        for n in &names {
-            for dir in &self.cfg.unit_path {
-                let Ok(rd) = fs::read_dir(dir.join(format!("{n}.{kind}"))) else {
-                    continue;
-                };
-                for e in rd.flatten() {
-                    let dep = e.file_name().to_string_lossy().into_owned();
-                    if parse_name(&dep).is_some() && !is_dev_null(&e.path()) {
-                        // A template linked into a template's directory
-                        // (foo@.target.wants/bar@.service) is this
-                        // instance's (bar@x.service for foo@x.target).
-                        let dep = match parse_name(&unit.id) {
-                            Some(UnitName {
-                                instance: Some(_), ..
-                            }) => resolve_template(&dep, &unit.id),
-                            _ => dep,
-                        };
-                        out.insert(dep);
-                    }
-                }
-            }
-        }
-        out.into_iter().collect()
+        let entries = self.entries(&unit.id, kind, |n| parse_name(n).is_some());
+        // A template linked into a template's directory
+        // (foo@.target.wants/bar@.service) is this instance's
+        // (bar@x.service for foo@x.target).
+        let instance = parse_name(&unit.id).is_some_and(|n| n.instance.is_some());
+        let deps: BTreeSet<String> = entries
+            .into_keys()
+            .map(|dep| match instance {
+                true => resolve_template(&dep, &unit.id),
+                false => dep,
+            })
+            .collect();
+        deps.into_iter().collect()
     }
 }
 
@@ -653,6 +714,132 @@ mod tests {
             unit("[Service]\nType=exec\nBusName=a.b\nExecStart=/bin/true\n").service_type(),
             "exec"
         );
+    }
+
+    /// What systemd 262 does (tried): every name of a unit brings its
+    /// directories, whichever one is asked for.
+    #[test]
+    fn aliases_bring_their_directories() {
+        use std::os::unix::fs::symlink;
+        let d = std::env::temp_dir().join(format!("uinitconverter-aliases-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (etc, lib) = (d.join("etc"), d.join("lib"));
+        let file = |p: PathBuf, text: &str| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        let link = |to: &str, p: PathBuf| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            symlink(to, p).unwrap();
+        };
+        fs::create_dir_all(&etc).unwrap();
+        for u in ["real", "te@", "own", "foo-bar", "l1", "l2", "../opt/other"] {
+            file(lib.join(format!("{u}.service")), "[Service]\n");
+        }
+        for (name, to) in [
+            ("al.service", "real.service"),
+            ("al2.service", "../lib/al.service"),
+            ("qu-ux.service", "real.service"),
+            ("ta@.service", "te@.service"),
+            ("one@i.service", "te@.service"),
+            // None of these is another name of its target.
+            ("wrong.target", "real.service"),
+            ("plain.service", "te@.service"),
+            ("out.service", "../opt/other.service"),
+            ("over.service", "real.service"),
+            ("masked.service", "real.service"),
+        ] {
+            link(to, lib.join(name));
+        }
+        file(etc.join("over.service"), "[Service]\n");
+        link("/dev/null", etc.join("masked.service"));
+        link("../lib/l2.service", etc.join("l1.service"));
+        link("../lib/l1.service", etc.join("l2.service"));
+        // Each drop-in says where it is; same.conf is in several places.
+        for dir in [
+            "etc/al.service.d",
+            "lib/al2.service.d",
+            "lib/qu-.service.d",
+            "lib/real.service.d",
+            "etc/ta@.service.d",
+            "etc/ta@i.service.d",
+            "etc/one@i.service.d",
+            "lib/service.d",
+            "lib/foo-bar.service.d",
+            "etc/foo-.service.d",
+            "etc/wrong.target.d",
+            "etc/plain.service.d",
+            "etc/out.service.d",
+            "etc/other.service.d",
+            "etc/over.service.d",
+            "etc/masked.service.d",
+        ] {
+            let text = format!("[Service]\nSyslogIdentifier={dir}\n");
+            let own = dir.replace('/', "-");
+            file(d.join(dir).join(format!("{own}.conf")), &text);
+            file(d.join(dir).join("zz-same.conf"), &text);
+        }
+        link("../v.service", lib.join("real.service.wants/v.service"));
+        link("/dev/null", etc.join("real.service.wants/v.service"));
+        link("../w.service", etc.join("al.service.wants/w.service"));
+
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![etc, lib];
+        let ld = Loader::new(&cfg);
+        let check = |name: &str, id: &str, own: &[&str], strongest: &str| {
+            let u = ld.load(name);
+            assert_eq!((u.id.as_str(), u.load_state), (id, LoadState::Loaded));
+            let files = u.dropins.iter().filter_map(|p| p.file_stem()?.to_str());
+            let mut want = own.to_vec();
+            want.push("lib-service.d");
+            want.sort();
+            assert_eq!(files.filter(|f| *f != "zz-same").collect::<Vec<_>>(), want);
+            let same = u.get("Service", "SyslogIdentifier");
+            assert_eq!(same.as_deref(), Some(strongest), "{name}");
+            u
+        };
+        let of_real = [
+            "etc-al.service.d",
+            "lib-al2.service.d",
+            "lib-qu-.service.d",
+            "lib-real.service.d",
+        ];
+        for name in ["real.service", "al.service", "al2.service"] {
+            let u = check(name, "real.service", &of_real, "lib/real.service.d");
+            assert_eq!(ld.dir_deps(&u, "wants"), ["w.service"]);
+            assert!(u.names.iter().all(|n| n == "real.service" || n == name));
+        }
+        let of_i = [
+            "etc-one@i.service.d",
+            "etc-ta@.service.d",
+            "etc-ta@i.service.d",
+        ];
+        for name in ["te@i.service", "ta@i.service", "one@i.service"] {
+            let u = ld.load(name);
+            assert_eq!((u.id.as_str(), u.dropins.len()), ("te@i.service", 5));
+            for f in of_i {
+                assert!(u.dropins.iter().any(|p| p.ends_with(format!("{f}.conf"))));
+            }
+        }
+        check(
+            "te@j.service",
+            "te@j.service",
+            &of_i[1..2],
+            "etc/ta@.service.d",
+        );
+        // The directory of the search path counts before the kind of name.
+        let of_foo = ["etc-foo-.service.d", "lib-foo-bar.service.d"];
+        let foo = "foo-bar.service";
+        check(foo, foo, &of_foo, "etc/foo-.service.d");
+        for name in ["plain", "out", "over"] {
+            let name = format!("{name}.service");
+            let own = format!("etc-{name}.d");
+            check(&name, &name, &[&own], &format!("etc/{name}.d"));
+        }
+        assert_eq!(ld.load("wrong.target").id, "wrong.target");
+        assert_eq!(ld.load("masked.service").load_state, LoadState::Masked);
+        assert!(ld.load("l1.service").is_loaded());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

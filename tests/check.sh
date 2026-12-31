@@ -1939,6 +1939,8 @@ snap_runs() {
     while [ $st -gt 0 ] && [ "$(wc -l <"$W/snap.out" 2>/dev/null || echo 0)" = "$sn" ]; do st=$((st - 1)); sleep 0.2; done
     tail -1 "$W/snap.out" 2>/dev/null
 }
+expect_state by-alias.service active/running
+expect_eq "a drop-in for a unit's alias counts" "$(prop by-alias.service Unit Description)" "From the alias"
 expect_eq "snap.service runs its database's command" "$(snap_runs)" "one"
 expect_eq "NeedDaemonReload is false while the files match" "$(prop snap.service Unit NeedDaemonReload)" "false"
 sed -i 's/echo one/echo two/' "$W/units/snap.service"
