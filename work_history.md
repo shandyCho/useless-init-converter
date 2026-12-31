@@ -15809,3 +15809,37 @@ The owner also asked why the docs call the security no better than systemd's, an
 2. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
 3. The owner's word on the security plan.
 4. Part 341's 2 to 4.
+
+## 2026-12-31, part 347: fewer capabilities; the security plan after three reviews
+
+The owner had three adversarial reviewers (subagents: an attacker's view, the project's rules, reliability) assess part 346's plan. Their main claims were checked in the code.
+
+**The plan now.** A: 1. timers, path units and devices without capabilities; 2. the notify helper with CAP_KILL only; 3. timers and path units say what fails. B: 4. the notify and relay parsers with seeded random input in `cargo test`, no new tool; 5. one bounded review of the runner's file operations as root on paths that a service's user can change; 6. `cargo-deny` at a release. C, the owner's decision later: 7. an SELinux domain for timers and devices (three releases to bring in safely, and upkeep with every policy update; not recommended now).
+- **Dropped:** uresourced's writable /run (decided in parts 55/56, and it is root with every capability, so read-only wouldn't hold it); domains for the loggers and the relay (no capabilities there already, and a logger that is denied holds up its service); splitting the notify helper (races around READY=1, exit and MAINPID=; 2 does most of it); fewer capabilities for initconvertd (undone through s6, or logins break); less `unsafe` as an aim of its own.
+- **Corrected:** udevd and logind have SELinux domains of their own on the s6 boot too. The number of root processes says little: most are s6-supervise, which reads nothing from users.
+
+**Done** (the owner approved 1, then 2 and 3):
+- **8a5627b** timers, path units, devices: `util::keep_capabilities()` once started, with no_new_privs. path-run keeps CAP_DAC_READ_SEARCH for closed directories. They stay root and may ask initconvertd for anything, so the gain is small.
+- **1f5b23f** notify helper: CAP_KILL only, for SIGTERM to another user's process at the start timeout. With ExecStartPost= only from when those commands are done, as they need root's; of the 61 Type=notify units installed here none has it.
+- **ced250a** a start that the daemon refused is no trigger: it was written as LastTrigger and as the Persistent= stamp, so `systemctl list-timers` showed a run that never was and a missed run wasn't caught up. The elapse still counts as over, so nothing is retried in a loop. A path unit that can't reach the daemon, or can't read its unit's state, says so, once per message; an unknown state was taken as "not running". `client::answered()` tells an answer from a daemon that is away.
+- **02190ca** found by the new VM checks: `/run/systemd/transient`, made by initconvertd, had init_t's default label (init_var_run_t). The policy then refused initconvert-timers the start of the units in it, so with SELinux enforcing a timer made by `systemd-run` never started its service. Older than this branch: the label doesn't depend on the capabilities. The directory gets its file_contexts label when it is made.
+- docs/etc pair: the rows on security and on what runs as root.
+- Not changed: `systemd-run --path-property=` makes a path unit without paths, as the `Paths` property isn't supported; it is only logged. No caller is known, so by the scope rule it isn't added. Refusing it would be better than a unit that does nothing.
+
+**Tests.** cargo 285 (core), 0 failed; the capability test runs itself again as a mapped root. Sandbox, 0 failed: 8a5627b 756, `SANDBOX_JOURNAL=no` 771, `SANDBOX_BUS=broker` 755; 1f5b23f's code 760, 775, 759. VM, RPMs 0.6.3-1.20261231125759.g462ed5e (the same code; the commits' messages were corrected after) with the new s6 packages and 0.6.3's standalone ones, SELinux enforcing: `default` 159, `upgrade` from 0.6.3 94, `lifecycle` 75, 0 failed.
+- **`BUS=broker SYSLOG=syslog-ng` `default`: 158 passed, 1 failed, in 8 of 10 runs** (the other two 159, 0 failed): the shutdown takes 28 to 29 s instead of 4 to 5. The cause was found, and it isn't in what changed here: the test restarts journal-relay, whose clients then hold the old socket. Not reproduced on 0.6.3 itself (its four runs took 4 to 5 s, with other timing, but its log has the same stale socket). To be fixed on its own; until then don't restart journal-relay on a system with `BUS=broker`, or reboot after it.
+- The first runs' failures were the check's own: a path unit from systemd-run (above), then a watched file in a user's home, which the policy denies init_t.
+- New VM checks: every thread's capabilities and no_new_privs, a Persistent= stamp written without capabilities, a timed out start of another user's process, ExecStartPost= with root's capabilities, a path unit in a user's closed directory. A slow shutdown prints where its log stood still.
+- Not run: `rollback`, `update`, `old-config`, `stuck`, `session`, `confined`, the real machine.
+
+### Current state
+
+0.6.2 is published. 0.6.3 (094ce87) is built and tested, not installed on the real machine, which runs 5d49ed4 and the old s6 packages. This part is for the version after it. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: install 0.6.3 (part 345's 1) and, with it or later, the new s6 packages; reboot; push; publish v0.6.3 on 094ce87.
+2. The journal relay's sockets have to outlive its restart (asked; look at s6-fdholder first).
+3. The plan's 4 to 6; 7 is the owner's decision.
+4. The next release: the changelog with this part's fixes, the VM modes not run here.
+5. Part 341's 2 to 4.
