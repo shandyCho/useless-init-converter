@@ -16112,6 +16112,30 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 
 **A code document** (asked by the owner, 2027-01-01): what the structs and functions do, with diagrams of the crates' dependencies, of the main structs and of the calls (one per crate or group of crates), in Korean, as a Claude Doc: https://claude.ai/artifact/Etr1Wt7pWcchLpKEaHfHZE, linked from the handover document. It describes 2aae38c: all types, and the functions that are entry points or called from several places, not every one; the comments in the sources have the rest. The drawn calls were read in the sources. It isn't kept up with the code. No code changed.
 
+**A document of the directories** (asked by the owner, 2027-01-01), in Korean, as a Claude Doc: https://claude.ai/artifact/J6xMqDdhpnxNNRurJuMi1X, linked from the handover document: the repository's directories, those that builds and tests make, and where things are once installed. The docs/etc pair named a D-Bus policy in `dist/` that isn't there; removed.
+
+**Code review of the whole source** (asked by the owner; one agent, no code changed): 20 findings. Each was looked up in the source again, and none was refuted; the logrotate one also shows in the times of /var/log's files. The agent reproduced some with the debug build. They are ordinary bugs, and all 20 are in 0.6.3 too, so 0.7.0 makes none of them worse. Not fixed:
+1. jobs.rs `execute_job`: a start asked for after a stop can merge into the canceled start before it, and the unit stays down.
+2. servicedir.rs `finish_ms` (RestartSec= + 5 s): a longer ExecStopPost= is killed with the finish script, and the service starts again even with Restart=no. Leftover processes get 2 s, not TimeoutStopSec=.
+3. finish.rs: RemainAfterExit=yes counts for Type=oneshot only (libvirt-guests.service is Type=exec: its ExecStop= never runs, so guests are killed at poweroff).
+4. JOURNAL=no: logrotate's `systemctl reload rsyslog.service` is refused, so rsyslogd writes to the rotated file until the next boot.
+5. early/mounts.rs: `_netdev` lines of fstab are never mounted, and nothing says so.
+6. dynamic.rs: at a shutdown, on-demand longruns without ExecStop= get only the final 3 s.
+7. install `disable()`: takes the links of a template's other instances, and an alias link that points to another unit.
+8. timer.rs: Persistent= without a stamp never catches up (systemd writes one at the first start).
+9. dynamic.rs `dyn_remove`: a stop waits 120 s at most, then the unit is forgotten though it still runs.
+10. dispatch.rs: `kill --kill-whom=main` fails for on-demand units.
+11. dispatch.rs: `--kill-whom=control`, and any unknown value, means "all".
+12. jobs.rs: `reload-or-restart` of a crashed service with ExecReload= fails instead of starting it.
+13. cgroup.rs: a limit taken out of a unit stays until the next boot.
+14. pathunit.rs: PathChanged=/PathModified= fire for other files' events while the path is missing, or with several paths.
+15. timer.rs: OnBootSec=0 counts as "no elapse".
+16. sockets.rs: LISTEN_PID is the runner's for Type=forking, NotifyAccess=all and PAMName=.
+17. initramfs/build.rs: a failed copy of the kernel modules isn't noticed.
+18. loader.rs: TimeoutSec= of .mount and .swap is ignored without a warning.
+19. oneshot.rs: DEPENDENCY_FAILED of a mount or swap is never cleared.
+20. oneshot.rs: ExecStop= of a oneshot has no time limit.
+
 ### Current state
 
 0.6.3 is published. 0.7.0 (2aae38c) runs on the real machine, with dbus-daemon; not pushed, not published.
@@ -16121,3 +16145,4 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 1. Owner: push main and publish v0.7.0 on 2aae38c in one sitting, with ~/uinitconverter-release. Until then main isn't pushed.
 2. After the release: the Claude Docs (planning, architecture, handover) say "published" instead of "about to be".
 3. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+4. The code review's 20 findings, in a release after 0.7.0 (proposed, not decided): 1 to 6 and 9 first.

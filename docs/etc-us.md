@@ -1001,7 +1001,7 @@ crates/                    the core (one Cargo workspace)
 standalone/                separate projects, each with its own README and spec
   uinitconverter-fdstore/        file descriptor store server
   uinitconverter-journal-relay/  journald's client sockets to syslog (JOURNAL=no)
-dist/                      config, D-Bus policy, s6 services (one-line execline runs),
+dist/                      config, s6 services (one-line execline runs),
                            s6-linux-init skeleton (one-line execline scripts),
                            SELinux module (selinux/), the s6 initramfs's tree (initramfs/),
                            what the boot steps give systemd-tmpfiles (tmpfiles/),

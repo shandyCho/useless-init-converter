@@ -881,7 +881,7 @@ crates/                    본체 (Cargo 작업공간 하나)
 standalone/                별도 프로젝트. 각각 README와 spec이 있습니다
   uinitconverter-fdstore/        파일 디스크립터 저장소 서버
   uinitconverter-journal-relay/  journald 클라이언트 소켓을 syslog로 전달(JOURNAL=no)
-dist/                      설정, D-Bus 정책, s6 서비스(execline 한 줄 run),
+dist/                      설정, s6 서비스(execline 한 줄 run),
                            s6-linux-init 골격(execline 한 줄 스크립트),
                            SELinux 모듈(selinux/), s6 initramfs의 트리(initramfs/),
                            부팅 단계가 systemd-tmpfiles에 주는 목록(tmpfiles/),
