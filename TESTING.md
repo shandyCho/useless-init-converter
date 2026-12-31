@@ -197,6 +197,10 @@ tests/container.sh build   # 한 번만. podman과 skarnet RPM이 필요합니�
 tests/all.sh               # 약 10분
 ```
 
+모든 로컬 사용자가 root의 알림 도우미와 저널 릴레이에 보낼 수 있는 내용은 무작위 입력으로도 검사합니다
+(`notify/random.rs`, `relay/random.rs`). 입력은 매번 같습니다. `RANDOM_SEED=N cargo test random`으로 다른 입력을
+시험할 수 있고, 실패하면 그 시드를 알려줍니다.
+
 `tests/all.sh`는 `cargo test`, 독립 프로젝트의 테스트, fd 저장소 규약 검사, `hardencompare-check`, `memtest-check`, 모든 셸
 스크립트의 `bash -n`과 `shellcheck`, 그리고 기본 설정, `SANDBOX_JOURNAL=no`,
 `SANDBOX_BUS=broker`로 샌드박스 스위트를 실행합니다. 이것들은 커밋하지 않은 변경까지 포함한 이 트리의 복사본으로,

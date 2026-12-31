@@ -211,6 +211,10 @@ tests/container.sh build   # once; needs podman and the skarnet RPMs
 tests/all.sh               # about 10 minutes
 ```
 
+What any local user may send to root's notify helper and to the journal relay is also
+tested with random input (`notify/random.rs`, `relay/random.rs`). It is the same input
+each time; `RANDOM_SEED=N cargo test random` tries another, and a failure names its seed.
+
 `tests/all.sh` runs `cargo test`, the standalone projects' tests, the fd store protocol check,
 `hardencompare-check`, `memtest-check`, `bash -n` and `shellcheck` on every shell
 script, and the sandbox suite with default settings, `SANDBOX_JOURNAL=no`
