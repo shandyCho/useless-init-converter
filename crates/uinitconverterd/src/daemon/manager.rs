@@ -34,7 +34,7 @@ const LIST_MAX: usize = UNIT_CACHE_MAX;
 
 /// The body of a call with two such lists (an entry has its length before
 /// it and a NUL after it).
-const LISTS_BODY_MAX: usize = 2 * (4 + LIST_MAX * (4 + NAME_MAX + 1));
+pub(super) const LISTS_BODY_MAX: usize = 2 * (4 + LIST_MAX * (4 + NAME_MAX + 1));
 
 /// All entries with a `[` together: fnmatch() reads what follows it again
 /// at each position of a name, which makes them by far the slowest.
@@ -416,10 +416,17 @@ impl Daemon {
             "StartTransientUnit" => self.start_transient(c, msg).await,
             "AttachProcessesToUnit" => self.attach_processes(c, msg).await,
             "SetUnitProperties" => {
-                self.check_long(c, msg).await?;
-                let (name, _runtime, props): (String, bool, Vec<(String, OwnedValue)>) =
-                    Self::args(msg)?;
-                self.set_unit_properties(c, msg, &name, &props).await
+                let name = {
+                    let body = msg.body();
+                    Self::signed(&body, "(sba(sv))")?;
+                    // Only the name: see set_unit_properties().
+                    let name = body.data().deserialize_for_signature::<_, String>("s");
+                    name.map_err(|e| err(E_INVALID_ARGS, e.to_string()))?.0
+                };
+                self.set_unit_properties(c, msg, &name, || {
+                    Self::args(msg).map(|(_, _, props): (String, bool, _)| props)
+                })
+                .await
             }
             "EnqueueMarkedJobs" => self.enqueue_marked(c, msg).await,
             // Reference counting is accepted and ignored.

@@ -32,9 +32,9 @@ pub(super) fn subcgroup(sub: &str) -> Option<&str> {
         .then_some(rel)
 }
 
-/// The longest body of AttachProcessesToUnit and Set(Unit)Properties read
-/// before the caller has manage-units: 3000 PIDs beside the longest unit name
-/// and path. systemd --user sends one PID.
+/// The longest body of AttachProcessesToUnit read before the caller has
+/// manage-units: 3000 PIDs beside the longest unit name and path. systemd
+/// --user sends one PID.
 pub(super) const ATTACH_BODY_MAX: usize = 16 * 1024;
 
 /// Whose turn it is to have a list of processes attached: any user may send
@@ -143,12 +143,15 @@ impl Daemon {
         c: &Peer,
         msg: &Message,
         name: &str,
-        props: &[(String, OwnedValue)],
+        props: impl FnOnce() -> R<Vec<(String, OwnedValue)>>,
     ) -> R<()> {
         Self::valid_name(name)?;
         let (id, unit) = self.load_unit(name);
         self.mac_unit(c, msg, &id, "start").await?;
         self.require_unit(c, msg, &id, "set-property").await?;
+        // Not read before: they take many times the message's size, and polkit
+        // may keep the call waiting.
+        let props = &props()?;
         // All of them are looked at before the first is applied.
         let mut live = Vec::new();
         for (key, v) in props.iter().filter(|(k, _)| k != "Markers") {
@@ -544,19 +547,12 @@ impl Daemon {
         unit_of_cgroup(&cg)
     }
 
-    /// Before a call's arguments are even read, which takes time and memory
-    /// too (a property's byte array has many times its size): a long one needs
-    /// manage-units first. Whether it was long.
-    pub(super) async fn check_long(&self, c: &Peer, msg: &Message) -> R<bool> {
+    pub(super) async fn attach_processes(&self, c: &Peer, msg: &Message) -> R<()> {
+        // Even reading the arguments takes time and memory.
         let long = msg.body().len() > ATTACH_BODY_MAX;
         if long {
             self.require_privileged(c, msg).await?;
         }
-        Ok(long)
-    }
-
-    pub(super) async fn attach_processes(&self, c: &Peer, msg: &Message) -> R<()> {
-        let long = self.check_long(c, msg).await?;
         let (name, sub, pids): (String, String, Vec<u32>) = Self::args(msg)?;
         let pids = distinct(pids);
         let Some(sub) = subcgroup(&sub) else {

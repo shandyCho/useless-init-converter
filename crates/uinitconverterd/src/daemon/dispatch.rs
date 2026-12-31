@@ -278,9 +278,9 @@ impl Daemon {
                 return self.reply(c, msg, &()).await;
             }
             "SetProperties" => {
-                self.check_long(c, msg).await?;
-                let (_runtime, props): (bool, Vec<(String, OwnedValue)>) = Self::args(msg)?;
-                return self.set_unit_properties(c, msg, name, &props).await;
+                Self::signed(&msg.body(), "(ba(sv))")?;
+                let props = || Self::args(msg).map(|(_, props): (bool, _)| props);
+                return self.set_unit_properties(c, msg, name, props).await;
             }
             // Reference counting is accepted and ignored.
             "Ref" | "Unref" => {
