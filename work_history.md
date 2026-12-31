@@ -15903,3 +15903,30 @@ Corrects part 347: the bus isn't gone at once. Failing activations stay unanswer
 2. The security plan's 4 to 6 (tests with random input for the notify and relay parsers, one review of the runner's file operations as root, cargo-deny at releases); 7 is the owner's decision.
 3. The next release: the changelog with parts 347 and 348, relay 0.4.0, the VM modes not run here.
 4. The kinstall test above; part 341's 2 to 4.
+
+## 2026-12-31, part 349: random input for the notify and relay parsers
+
+The security plan's 4 (part 347), febe89f and 1b0c926. No new dependency: a generator of six lines in each project's tests (standalone projects share no code). The input is the same each time; `RANDOM_SEED=N` gives another, a failure names its seed.
+
+- **Relay** (`relay/random.rs`): the native protocol, the stream header and lines, the line for syslog; about 125,000 inputs in a second, and 2300 to a running relay, which must still serve the next client. A panic would end the whole relay since 0.4.0 (`panic = "abort"`).
+- **Notify helper** (`notify/random.rs`): the product code is unchanged. The real loop gets the messages from a real sender (python3, as the test beside it), some with descriptors, while another process's messages are to be refused; what it recorded is compared with a plain reading of them. In half the rounds the service has ended before the helper reads.
+
+**Found**, both in the relay, fixed in 0.4.0 (not released yet); the notify helper: nothing.
+- The sender's name had no limit. With one of 230 KB the message was too large for syslog's socket: lost, and reported as "syslog had no room for them". Cut to 128 characters now.
+- A name of blanks or control characters only was forwarded as none. The process's name is used instead.
+
+**Do the tests find bugs?** 18 bugs put into a copy, one at a time: 6 were missed at first (NUL bytes too rare, no expected values for the numbers and for a field that comes twice, hardly ever a message left when the service ends). With the tests improved, all 18 are found. Then other seeds: relay 530 runs, notify helper 79, the runner's whole unit tests 22 times beside them, 0 failed.
+
+**Tests**, 0 failed: cargo 287, the relay's 19; sandbox `SANDBOX_JOURNAL=no` 798, with dbus-broker 797; VM `BUS=broker` `default` 175 with the new relay (core RPMs of 0f02179, the same product code). Not run again: the sandbox with journald (no relay there), the other VM modes, the real machine.
+- The sandbox's first run was void: `cargo build` hadn't been run after the merge, so the copy had the binary of before. `tests/sandbox.sh` builds only the standalone tools.
+
+### Current state
+
+As in part 348; this part is for the version after 0.6.3 too. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: part 347's 1.
+2. The security plan's 5 (one review of the runner's file operations as root on paths that a service's user can change) and 6 (cargo-deny at releases); 7 is the owner's decision.
+3. The next release: the changelog with parts 347 to 349, relay 0.4.0, the VM modes not run.
+4. Part 348's kinstall test; part 341's 2 to 4.
