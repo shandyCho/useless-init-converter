@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 
 use uinitconverter_exec::seccomp::all_namespaces;
+use uinitconverter_exec::selinux;
 use zbus::zvariant::Value;
 
 use super::{Daemon, Handles, Transient};
@@ -537,7 +538,13 @@ impl Daemon {
         props: &[(String, Value<'_>)],
         aux: &[(String, Vec<(String, Value<'_>)>)],
     ) -> Result<(), String> {
-        fs::create_dir_all(&self.cfg.transient_dir).map_err(|e| e.to_string())?;
+        let dir = &self.cfg.transient_dir;
+        if !dir.exists() {
+            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            // The units get the directory's label. With init_t's default one
+            // the policy refuses initconvert-timers their start and status.
+            selinux::restorecon(&dir.display().to_string());
+        }
         let mut files = vec![(name.to_string(), unit_file(name, props)?)];
         for (n, p) in aux {
             // Becomes a file name in TRANSIENT_DIR, as the main name does.
