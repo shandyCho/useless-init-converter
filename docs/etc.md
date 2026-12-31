@@ -262,7 +262,7 @@ root가 필요 없는 프로세스는 각자의 전용 사용자로, 권한(capa
 | `initconvertd` | 서비스를 시작하고 멈추며 cgroup을 만듭니다. |
 | `initconvert-runner run` | 스스로 서비스가 되거나, 그때를 기다립니다. cgroup과 샌드박스를 준비하고 `User=`로 바꿉니다. `user@UID`에서는 PAM 세션도 닫습니다. |
 | `initconvert-runner notify-helper` | initconvertd가 믿는 유닛 상태(예: 시그널을 보낼 주 프로세스)를 기록하고, 너무 오래 걸리는 시작을 끝내며, `ExecStartPost=`를 실행합니다. |
-| `initconvert-timers`, `initconvert-devices` | initconvertd에 유닛 시작을 요청하는데, 이것은 root만 할 수 있습니다. 다른 사용자로 실행하려면 initconvertd에 그 사용자를 위한 권한을 따로 만들어야 하지만, 이 프로그램들은 사용자의 입력을 읽지 않습니다. `path-run`은 root만 읽을 수 있는 디렉터리도 감시합니다. |
+| `initconvert-timers`, `initconvert-devices` | initconvertd에 유닛 시작을 요청하는데, 이것은 root만 할 수 있습니다. 다른 사용자로 실행하려면 initconvertd에 그 사용자를 위한 권한을 따로 만들어야 하지만, 이 프로그램들은 사용자의 입력을 읽지 않습니다. 시작한 뒤에는 권한(capability)을 모두 버립니다. `path-run`은 닫힌 디렉터리도 감시하므로 `CAP_DAC_READ_SEARCH`만 남깁니다. 여전히 root이므로 initconvertd에는 무엇이든 요청할 수 있습니다. |
 
 udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 사용자로 실행됩니다.
 

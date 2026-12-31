@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::config::Config;
 use crate::loader::Unit;
 use crate::state::{self, UnitState};
-use crate::util;
+use crate::util::{self, CapabilitySet};
 pub use uinitconverter_base::timerspec::*;
 use uinitconverter_base::unit::parse_timespan_usec;
 
@@ -202,6 +202,9 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
     st.clear(ELAPSED);
     st.stamp(crate::state::keys::ACTIVE_ENTER);
     let target_st = state::for_unit(&cfg.run_dir, &target);
+
+    // From here on: its own files (root's) and the daemon.
+    util::keep_capabilities(CapabilitySet::empty());
 
     // Readiness for s6: the timer is "active (waiting)" right away.
     unsafe {

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod names;
+mod privs;
 mod process;
 mod quote;
 mod supervise;
@@ -14,6 +15,7 @@ mod syslog;
 mod users;
 
 pub use names::*;
+pub use privs::*;
 pub use process::*;
 pub use quote::*;
 pub use supervise::*;

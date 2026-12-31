@@ -132,6 +132,9 @@ fi
 if [ "${5:-rsyslog}" = syslog-ng ]; then
     dnf -y -q install syslog-ng || { dnf clean metadata && dnf -y -q install --refresh syslog-ng; }
 fi
+# A unit that a device asks for (udev's SYSTEMD_WANTS): initconvert-devices.
+printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "echo wanted >>/run/vmtest-dev"\n' >/etc/systemd/system/vmtest-dev.service
+echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="vmtest0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vmtest-dev.service"' >/etc/udev/rules.d/99-vmtest.rules
 # A mount point that its user could change: mounted where it was checked.
 runuser -u tester -- mkdir -p ~tester/vm-mnt
 echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
@@ -331,6 +334,35 @@ runs_as() { # NAME (15 bytes, as pgrep -x) USER
     [ "$n" -gt 0 ] && ok "$1 runs as $2 ($n)" || bad "no $1 runs"
 }
 runs_as s6-log uinitconverter-log
+# These stay root's, as they ask initconvertd for starts, but with nothing more:
+# path-run reads directories closed to root's own rights (CAP_DAC_READ_SEARCH).
+root_with() { # LABEL PATTERN (pgrep -f) CAPS
+    local n=0 p x
+    for p in $(pgrep -u root -f "$2"); do
+        n=$((n + 1))
+        x=$(awk '/^(CapPrm|CapEff|NoNewPrivs):/ { print $2 }' "/proc/$p/status" 2>/dev/null | xargs)
+        [ "$x" = "$3 $3 1" ] || { bad "$1 (PID $p): capabilities and no_new_privs: $x"; return; }
+    done
+    [ "$n" -gt 0 ] && ok "$1: capabilities $3 ($n)" || bad "no $1 runs"
+}
+root_with "a timer" '^/usr/libexec/uinitconverter/initconvert-timers timer-run' 0000000000000000
+root_with "a path unit" '^/usr/libexec/uinitconverter/initconvert-timers path-run' 0000000000000004
+root_with "initconvert-devices" '^/usr/libexec/uinitconverter/initconvert-devices' 0000000000000000
+rm -f /run/vmtest-timer /run/vmtest-path /run/vmtest-dev
+systemd-run -q --unit=vmtest-timer --on-active=1 sh -c 'echo fired >/run/vmtest-timer'
+until_ok '[ -s /run/vmtest-timer ]' 20 && ok "a timer starts its unit" || bad "vmtest-timer.timer didn't start its unit: $(logs | grep vmtest-timer | tail -3 | tr '\n' ' ')"
+d=~tester/vmtest-private
+as mkdir -p -m 0700 "$d"
+systemd-run -q --unit=vmtest-path --path-property=PathExists="$d/go" sh -c "rm -f $d/go; echo fired >/run/vmtest-path"
+sleep 1
+as touch "$d/go"
+# Sooner than path-run's own look (every 2 s and more seldom) isn't asked.
+until_ok '[ -s /run/vmtest-path ]' 20 && ok "a path unit sees into a user's closed directory" || bad "vmtest-path.path didn't start its unit: $(logs | grep vmtest-path | tail -3 | tr '\n' ' ')"
+systemctl stop vmtest-timer.timer vmtest-path.path 2>/dev/null
+as rm -rf "$d"
+ip link add vmtest0 type dummy
+until_ok '[ -s /run/vmtest-dev ]' 20 && ok "a new device starts the unit it wants" || bad "vmtest-dev.service didn't start: $(logs | grep -E 'vmtest|initconvert-devices' | tail -3 | tr '\n' ' ')"
+ip link del vmtest0
 runs_as initconvert-fds uinitconverter-fdstore
 if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf; then
     runs_as initconvert-jou uinitconverter-relay

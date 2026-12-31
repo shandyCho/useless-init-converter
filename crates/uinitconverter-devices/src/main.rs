@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use uinitconverter_base::config::{Config, UINITCONVERTER_IFACE};
+use uinitconverter_base::util::{keep_capabilities, CapabilitySet};
 use uinitconverter_client as client;
 
 mod devices;
@@ -121,13 +122,17 @@ async fn run(cfg: Arc<Config>, ready_fd: Option<i32>) {
     };
     // UDEV_DIR= (empty): device-wanted units are off. Stay up for s6.
     let Some(udev_dir) = cfg.udev_dir.clone() else {
+        keep_capabilities(CapabilitySet::empty());
         ready();
         return std::future::pending().await;
     };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     // Listen before scanning, so nothing between the two is missed.
-    if cfg.udev_monitor {
-        match devices::open_monitor() {
+    let monitor = cfg.udev_monitor.then(devices::open_monitor);
+    // Only the socket's buffer needed one. Before the thread, which has its own.
+    keep_capabilities(CapabilitySet::empty());
+    if let Some(m) = monitor {
+        match m {
             Ok(fd) => {
                 let tx = tx.clone();
                 std::thread::spawn(move || devices::monitor_loop(fd, tx));

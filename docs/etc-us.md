@@ -281,7 +281,7 @@ The rest runs as root:
 | `initconvertd` | Starts and stops services, makes cgroups. |
 | `initconvert-runner run` | Becomes the service, or waits to: it sets up the cgroup and the sandbox and changes to `User=`. For `user@UID` it also closes the PAM session. |
 | `initconvert-runner notify-helper` | Writes the unit's state, which initconvertd trusts (the main process it signals, for one), ends a start that takes too long, and runs `ExecStartPost=`. |
-| `initconvert-timers`, `initconvert-devices` | They tell initconvertd to start units, which only root may. As other users they would need rights of their own in initconvertd, for programs that read nothing from users. `path-run` also watches directories that only root can read. |
+| `initconvert-timers`, `initconvert-devices` | They tell initconvertd to start units, which only root may. As other users they would need rights of their own in initconvertd, for programs that read nothing from users. Once started they give up every capability; `path-run` keeps `CAP_DAC_READ_SEARCH`, as it also watches closed directories. They are still root, so they can ask initconvertd for anything. |
 
 udevd, rsyslog, earlyoom and the translated services run as the users that Fedora's
 units give them.

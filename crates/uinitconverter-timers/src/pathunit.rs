@@ -19,7 +19,7 @@ use uinitconverter_base::owndir;
 use crate::config::Config;
 
 use crate::state::{self, keys};
-use crate::util;
+use crate::util::{self, CapabilitySet};
 pub use uinitconverter_base::pathspec::*;
 
 fn glob_any(pattern: &str) -> bool {
@@ -188,6 +188,8 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
     let st = state::for_unit(&cfg.run_dir, &unit.id);
     st.ensure();
     st.stamp(keys::ACTIVE_ENTER);
+    // The paths may lead through directories closed to root's own rights.
+    util::keep_capabilities(CapabilitySet::DAC_READ_SEARCH);
     unsafe {
         if libc::fcntl(3, libc::F_GETFD) >= 0 {
             libc::write(3, b"\n".as_ptr() as *const libc::c_void, 1);
