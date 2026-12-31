@@ -1466,6 +1466,58 @@ else
     echo "SKIP denied calls (running as root, which is always allowed)"
 fi
 $B call $MGR ListUnits >/dev/null && ok "read-only ListUnits allowed" || bad "ListUnits denied"
+# Any user may send these. A flag that isn't in the specification: the bus
+# passes it on, and the daemon must go on reading.
+r=$(timeout 20 python3 -c '
+import sys
+from gi.repository import Gio, GLib
+c = Gio.DBusConnection.new_for_address_sync(sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+def call(flags):
+    m = Gio.DBusMessage.new_method_call("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "GetUnit")
+    m.set_body(GLib.Variant("(s)", ("hello.service",)))
+    m.set_flags(Gio.DBusMessageFlags(flags))
+    r = c.send_message_with_reply_sync(m, Gio.DBusSendMessageFlags.NONE, 5000, None)[0]
+    return r.get_error_name() or "answers"
+print(call(0x80), call(0))' "unix:path=$R/bus" 2>&1)
+expect_eq "a message with an unknown flag, and the next one" "$r" "answers answers"
+kill -0 "$(cat "$W/daemon.pid")" 2>/dev/null && ok "the daemon still runs" || bad "the daemon has ended"
+# Property values take many times their message's size. They must not be kept
+# while polkit decides; this one never does.
+if [ $unpriv = yes ]; then
+    r=$(timeout 60 python3 -c '
+import sys, time
+from gi.repository import Gio, GLib
+def connect(): return Gio.DBusConnection.new_for_address_sync(sys.argv[1], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+def memory():
+    with open("/proc/%s/status" % sys.argv[2]) as f: return next(int(l.split()[1]) for l in f if l.startswith("VmRSS")) // 1024
+polkit, c = connect(), connect()
+asked = []
+def question(conn, m, incoming):
+    if not incoming or m.get_member() != "CheckAuthorization": return m
+    # initconvert-devices may ask for something, too.
+    if m.get_body().unpack()[2].get("verb") == "set-property": asked.append(m)
+polkit.add_filter(question)
+owned = polkit.call_sync("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "RequestName", GLib.Variant("(su)", ("org.freedesktop.PolicyKit1", 4)), None, 0, 5000, None).unpack()[0]
+deep = 30
+one = GLib.Variant("y", 1)
+for _ in range(deep): one = GLib.Variant.new_tuple(one)
+value = GLib.Variant.new_array(one.get_type(), [one] * 1900)
+props = GLib.Variant.new_array(None, [GLib.Variant.new_tuple(GLib.Variant("s", "CPUWeight"), GLib.Variant.new_variant(value))])
+body = GLib.Variant.new_tuple(GLib.Variant("s", "hello.service"), GLib.Variant("b", True), props)
+before = memory()
+for _ in range(8):
+    m = Gio.DBusMessage.new_method_call("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "SetUnitProperties")
+    m.set_body(body)
+    size = int.from_bytes(m.to_blob(Gio.DBusCapabilityFlags.NONE)[4:8], sys.byteorder)
+    c.send_message(m, Gio.DBusSendMessageFlags.NONE)
+end = time.time() + 20
+while len(asked) < 8 and time.time() < end: time.sleep(0.1)
+time.sleep(0.5)
+grown = memory() - before
+print("asked", len(asked), "small" if grown < 60 else "%d MiB more" % grown, "" if owned == 1 and 15000 < size <= 16384 else "name %d size %d" % (owned, size))' \
+        "unix:path=$R/bus" "$(cat "$W/daemon.pid")" 2>&1)
+    expect_eq "8 calls that wait for polkit" "$r" "asked 8 small "
+fi
 # systemd-sleep's exit code after a suspend depends on this error's name.
 for m in FreezeUnit ThawUnit; do
     dbus-send --bus="unix:path=$R/bus" --print-reply --dest=org.freedesktop.systemd1 /org/freedesktop/systemd1 \
