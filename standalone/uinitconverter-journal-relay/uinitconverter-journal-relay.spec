@@ -48,6 +48,8 @@ install -Dm0644 sysusers.conf %{buildroot}%{_prefix}/lib/sysusers.d/uinitconvert
 * Thu Dec 31 2026 uinitconverter developers - 0.4.0-1
 - Takes its sockets from who starts it (LISTEN_FDS), so that they can outlive it
 - Ends when one of its threads fails, instead of leaving a socket unread
+- Cuts a sender's name to 128 characters: with a very long one the message was
+  lost, and counted as lost for want of room; a name of blanks only is replaced
 
 * Wed Dec 30 2026 uinitconverter developers - 0.3.2-1
 - Asks for the senders' credentials before the socket is bound.

@@ -71,7 +71,7 @@ memfd; they drop that entry and go on. The limit is the sender's send buffer:
 about 200 KB by default, more with libsystemd, which raises it. The relay reads
 the first 256 KB of a datagram: a larger entry that was sent as one can be lost
 too, without an error for the sender. A forwarded message is cut to 16 KB in any
-case.
+case, and its sender's name to 128 characters.
 
 On an older kernel the relay logs that the kernel can't refuse them, and receives
 such entries. There any local user can stop the native socket, and with it the

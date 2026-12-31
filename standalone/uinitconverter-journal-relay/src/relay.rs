@@ -39,8 +39,12 @@ const LINE_MAX: u64 = 48 * 1024;
 /// Largest native datagram read; journald clients switch to a memfd above
 /// the socket's send buffer size, so this is rarely reached.
 const DGRAM_MAX: usize = 256 * 1024;
-/// Largest MESSAGE forwarded, and largest memfd read.
+/// Largest MESSAGE forwarded.
 const MSG_MAX: usize = 16 * 1024;
+/// Characters of the sender's name that are forwarded: with a longer one the
+/// message could be too large for syslog's socket, and be counted as lost.
+const IDENT_MAX: usize = 128;
+/// Largest memfd read.
 const MEMFD_MAX: u64 = 1024 * 1024;
 
 /// Stream connections served at once (journald's STDOUT_STREAMS_MAX), and
@@ -295,15 +299,18 @@ fn level_prefix(line: &[u8]) -> Option<(u8, &[u8])> {
 /// The datagram for /dev/log: `<PRI>IDENT[PID]: MESSAGE`. syslog adds the
 /// time when it receives it.
 pub fn format_syslog(e: &Entry) -> Vec<u8> {
-    let ident = e
-        .ident
-        .clone()
-        .or_else(|| e.pid.and_then(comm))
+    // One word, which also a name of blanks only isn't.
+    let word = |s: &str| {
+        let word: String = s
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control() && *c != ':')
+            .take(IDENT_MAX)
+            .collect();
+        (!word.is_empty()).then_some(word)
+    };
+    let ident = (e.ident.as_deref().and_then(word))
+        .or_else(|| word(&comm(e.pid?)?))
         .unwrap_or_else(|| "unknown".into());
-    let ident: String = ident
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control() && *c != ':')
-        .collect();
     let mut out = format!("<{}>{ident}", e.pri).into_bytes();
     if let Some(pid) = e.pid {
         out.extend_from_slice(format!("[{pid}]").as_bytes());
@@ -676,11 +683,14 @@ fn read_from_start(mut f: std::fs::File) -> Vec<u8> {
 }
 
 #[cfg(test)]
+mod random;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// A running relay's directory, and the syslog socket it forwards to.
-    fn started(name: &str, passrights: libc::c_int) -> (PathBuf, UnixDatagram) {
+    pub(super) fn started(name: &str, passrights: libc::c_int) -> (PathBuf, UnixDatagram) {
         let dir = std::env::temp_dir().join(format!(
             "uinitconverter-relay-{name}-{}",
             std::process::id()
