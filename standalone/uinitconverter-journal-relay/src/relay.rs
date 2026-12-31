@@ -356,6 +356,35 @@ fn unlink_socket(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The sockets passed as systemd does (LISTEN_FDS=2, LISTEN_PID): one
+/// datagram and one stream socket, told apart by their type.
+fn passed_sockets() -> Result<Option<(UnixDatagram, UnixListener)>, String> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u32>().ok());
+    if var("LISTEN_PID") != Some(std::process::id()) {
+        return Ok(None);
+    }
+    if var("LISTEN_FDS") != Some(2) {
+        return Err("LISTEN_FDS: expected 2 sockets".into());
+    }
+    let (mut dgram, mut stream) = (None, None);
+    for fd in [3, 4] {
+        // SAFETY: ours by the protocol, and nothing here has opened one yet.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
+        rustix::io::ioctl_fionbio(&fd, false).map_err(|e| format!("a passed socket: {e}"))?;
+        match sockopt::socket_type(&fd) {
+            Ok(rustix::net::SocketType::DGRAM) => dgram = Some(UnixDatagram::from(fd)),
+            Ok(rustix::net::SocketType::STREAM) => stream = Some(UnixListener::from(fd)),
+            _ => {}
+        }
+    }
+    dgram
+        .zip(stream)
+        .map(Some)
+        .ok_or_else(|| "LISTEN_FDS: expected a datagram and a stream socket".into())
+}
+
 /// Turn `option` (SO_PASSRIGHTS) off: the kernel then refuses a message with
 /// file descriptors in its sender's sendmsg() (EPERM), and none gets here.
 fn refuse_fds(sock: &UnixDatagram, option: libc::c_int) -> std::io::Result<()> {
@@ -438,9 +467,16 @@ impl Relay {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let sock_path = self.dir.join("socket");
         let stdout_path = self.dir.join("stdout");
-        unlink_socket(&sock_path)?;
-        unlink_socket(&stdout_path)?;
-        let dgram = UnixDatagram::unbound().map_err(|e| e.to_string())?;
+        let passed = passed_sockets()?;
+        if passed.is_none() {
+            unlink_socket(&sock_path)?;
+            unlink_socket(&stdout_path)?;
+        }
+        let bind = passed.is_none();
+        let (dgram, listener) = match passed {
+            Some((d, l)) => (d, Some(l)),
+            None => (UnixDatagram::unbound().map_err(|e| e.to_string())?, None),
+        };
         // Before the bind: nobody can have sent anything yet. An error is
         // ENOPROTOOPT before Linux 6.16. Any other one is treated the same:
         // without the relay no message at all would arrive, and programs that
@@ -454,11 +490,16 @@ impl Relay {
         }
         // Whose message it is: the kernel notes that when it is sent.
         let _ = sockopt::set_socket_passcred(&dgram, true);
-        rustix::net::SocketAddrUnix::new(&sock_path)
-            .and_then(|a| rustix::net::bind(&dgram, &a))
-            .map_err(|e| format!("{}: {e}", sock_path.display()))?;
-        let listener = UnixListener::bind(&stdout_path)
-            .map_err(|e| format!("{}: {e}", stdout_path.display()))?;
+        if bind {
+            rustix::net::SocketAddrUnix::new(&sock_path)
+                .and_then(|a| rustix::net::bind(&dgram, &a))
+                .map_err(|e| format!("{}: {e}", sock_path.display()))?;
+        }
+        let listener = match listener {
+            Some(l) => l,
+            None => UnixListener::bind(&stdout_path)
+                .map_err(|e| format!("{}: {e}", stdout_path.display()))?,
+        };
         for p in [&sock_path, &stdout_path] {
             std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o666))
                 .map_err(|e| format!("{}: {e}", p.display()))?;

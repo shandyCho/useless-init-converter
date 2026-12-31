@@ -15843,3 +15843,19 @@ The owner had three adversarial reviewers (subagents: an attacker's view, the pr
 3. The plan's 4 to 6; 7 is the owner's decision.
 4. The next release: the changelog with this part's fixes, the VM modes not run here.
 5. Part 341's 2 to 4.
+
+## 2026-12-31, part 348: the journal relay's sockets outlive its restart: plan reviewed, prototype works
+
+Three adversarial reviewers (subagents: security, performance, maintainability) assessed a plan to have the relay's two sockets held while it restarts (part 347's next step 2). All three chose the fd store that runs already over a second s6-fdholder-daemon: no process more (s6-fdholder about 0.7 MB), the mechanism of every activated unit's sockets, and options set before anybody can send. s6-fdholder was tried in a scratch directory and works too; rule 1 favours it, the owner may still decide so.
+
+**What they changed**, checked in the code: a held socket without a reader blocks who logs with a blocking socket after 11 messages (net.unix.max_dgram_qlen is 10; the receive buffer doesn't change that), where it is ECONNREFUSED today. So: never a held socket without a reader.
+1. The relay (0.4.0) takes its sockets as LISTEN_FDS=2, told apart by SO_TYPE, clears O_NONBLOCK, sets its options, then 0666. `panic = "abort"`: a dead thread must end the process.
+2. `initconvert svc journal-relay`: notification-fd stays 3 (a previous database is booted with the new program), the pipe is moved inside. Binds with 0600. One limit of 2 s for all calls to the store; if it doesn't answer, `owe_del()` and new sockets. Without the relay's program: DEL, then idle.
+3. journal-relay depends on uinitconverter-fdstore.
+4. `finish`: DEL when it is wanted down, or after 3 deaths in 10 s; then sockets of its own that aren't stored.
+5. `Conflicts: uinitconverter-journal-relay < 0.4.0`. A downgrade needs a reboot.
+6. Tests through svc and finish (the sandbox starts the relay's program directly today), a boot of the previous release's database, limits in numbers.
+
+**Prototype** (this branch: 1's sockets in the relay; the rest a Python stand-in only in the VM). VM, SELinux enforcing, `BUS=broker`, JOURNAL=no, rsyslog, core RPMs of part 347: 20 failing activations each before, after `s6-svc -r`, after kill -9 and after three more kills: all answered, the slowest in 6 ms, dbus-broker keeps its PID, no refused message of its launcher, its messages arrive in the log, 0 AVC. The reboot after that: accounts-daemon stopped in 0.15 s, about 1.3 s from the shutdown's start to its end. The control is part 347's VM with the released relay, not this one; its syslog was syslog-ng.
+
+Not solved by it: streams open on `stdout` break when the relay restarts (61 on the real machine).
