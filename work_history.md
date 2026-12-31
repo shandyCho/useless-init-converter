@@ -16011,3 +16011,42 @@ The owner asked for all that parts 350 and 351 had left, then for the plan to be
 2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
 3. The next release: the changelog with parts 347 to 352 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run.
 4. Part 348's kinstall test; part 341's 2 to 4.
+
+## 2026-12-31, part 353: a flaky unit test, aliases' drop-ins, StateDirectory=NAME:LINK
+
+The owner asked for part 348's flaky test and the rarer compatibility differences, with the plan reviewed by three adversarial agents (correctness against systemd 262, security, scope and tests), and for the two Claude Docs to be brought up to date.
+
+**The flaky test** (`kinstall::tests::the_newest_entry_becomes_the_default`): ETXTBSY. The child of another test's thread still had the descriptor with which the test had just written its script. Shown with the error printed: 8 of 500 runs, 10 at a time. The script is copied by `install` now, in `mountunit.rs`'s test too (3bf40c4). 0 of 600 runs fail. The product runs no program there that it has written itself.
+
+**Aliases** (c46e5f8, `loader.rs`): the drop-ins and `.wants/`, `.requires/`, `.upholds/` of every name of a unit count, whichever one is asked for. Named callers: `default.target.wants/`, which was never read, and Fedora's units with `WantedBy=default.target` (podman's); an admin's `display-manager.service.d/`.
+- One function gives the directories in systemd's order. The search path's directory now counts before the kind of name (`/etc/.../foo-.service.d` over `/usr/lib/.../foo-bar.service.d`), and `/dev/null` in a `.wants/` hides the vendor's link.
+- An alias is a symlink to a file of the search path, of the same type and kind (template or not). A link to a file elsewhere under another name keeps its own name; its unit was lost before.
+- `Unit::names` stays as it was, so `Names` on D-Bus shows only the id and the name asked for. All three reviewers found that the draft, which put every alias in it, made `is-enabled` say "disabled" for gdm and dbus-broker. A stop of dbus-broker would also have stopped NetworkManager.
+- Cost: 0.5 ms per new `Loader`, for reading the search path's links. The daemon makes one per unit whose properties are asked for; services start from the database and don't.
+
+**StateDirectory=NAME:LINK** (61997c3), also `CacheDirectory=` and `LogsDirectory=`. Named caller: Fedora's `malcontent-webd.service`, whose NSS module reads `/var/lib/malcontent-nss`. The unit is off by default. The link is relative, as systemd's; anything else in its place fails the start. The words are split at `:` before the specifiers are expanded, as an instance's name can have one. A word with `..` or an absolute path is left out and logged, as in systemd.
+- Not for `RuntimeDirectory=`: under Fedora's policy systemd can't make a link in /run either, so no unit can rely on it. It is logged.
+- Not for `systemd-run`: it sends a property of its own (`StateDirectorySymlink`), the D-Bus surface is frozen, and no program is known that asks for it. In the docs.
+
+**Looked at, nothing to do** (measured with systemd 262 in the VM, or tried here):
+- `RequiresMountsFor=` a masked mount starts under systemd too. The local note said otherwise and was wrong.
+- A service with 120 sockets gets them all; the note on 98 and more descriptors doesn't hold.
+- `Requires=`, `Requisite=`, `BindsTo=` a masked unit: systemd refuses, here the service starts. No unit is masked on the owner's machine, so it is only in the docs.
+- `EnvironmentFile=` wildcards: part 341's decision stands.
+
+**Tests**, 0 failed: cargo 297; sandbox 762, with `SANDBOX_JOURNAL=no` and dbus-broker 799; `confine-vm.sh` 159; VM `BUS=broker` `default` 187 (RPMs of 61997c3), no denials, malcontent-webd with its link. Not run: the other VM modes, `SANDBOX_JOURNAL=no` with dbus-daemon, the real machine.
+- With the owner's 709 unit names, the generated database and every `is-enabled` answer are the same as before.
+- 16 bugs put into a copy, one at a time: the new unit tests find all.
+
+**Claude Docs:** both updated to 0.6.3 (not published yet) and to what main has since.
+
+### Current state
+
+0.6.2 is published; 0.6.3 (094ce87) is built and tested, and since 21:16 today installed on the real machine with the new s6 packages, which hasn't been rebooted since. Parts 347 to 353 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: reboot into 0.6.3; push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
+2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
+3. The next release: the changelog with parts 347 to 353 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run.
+4. Part 341's 2 to 4; `systemd-run --path-property=` isn't supported (part 347).
