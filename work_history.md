@@ -15859,3 +15859,25 @@ Three adversarial reviewers (subagents: security, performance, maintainability) 
 **Prototype** (this branch: 1's sockets in the relay; the rest a Python stand-in only in the VM). VM, SELinux enforcing, `BUS=broker`, JOURNAL=no, rsyslog, core RPMs of part 347: 20 failing activations each before, after `s6-svc -r`, after kill -9 and after three more kills: all answered, the slowest in 6 ms, dbus-broker keeps its PID, no refused message of its launcher, its messages arrive in the log, 0 AVC. The reboot after that: accounts-daemon stopped in 0.15 s, about 1.3 s from the shutdown's start to its end. The control is part 347's VM with the released relay, not this one; its syslog was syslog-ng.
 
 Not solved by it: streams open on `stdout` break when the relay restarts (61 on the real machine).
+
+**The open points, tried before the owner decides** (VMs as above, the prototype's stand-in with each way; a boot of its own per row, except where said):
+
+- **Control in one VM**, only the relay's program changed: released relay restarted, rsyslog and syslog-ng: failing activations unanswered (6 s limit), accounts-daemon stops after 12.5 s, 2 refused messages of the launcher. Prototype, syslog-ng too: 80 of 80 answered, 0.2 to 0.3 s, 0 refused. So it is the held socket.
+- **The relay dies before it reads, again and again:**
+
+| After 3 deaths in 10 s | a program that logs | activation meanwhile | activation once the relay is back |
+|---|---|---|---|
+| nothing | hangs after 11 messages (a GLib program too) | unanswered, the launcher waits in its send | works |
+| drop the sockets (the plan's 4) | goes on, refused | unanswered | **unanswered until a reboot** |
+| read and discard (new) | goes on | answered, 5 ms | works |
+
+  The third in three boots. Calls to services that run (logind) were answered in every row. gnome-shell answered in each of the first series' rounds; whether it logs then wasn't looked at.
+- **The store doesn't answer** (SIGSTOP; both in one boot): new sockets after 2 s: the relay is ready after 2.7 s, but the old sockets go once the store is back, and from the next relay restart on activations are unanswered. Exit and try again: no relay while the store is stopped (over 6 s), then everything goes on.
+- **A busy ordinary user** (three processes, about 60,000 messages a second each, 6 s): every failing activation answered, 16 ms at most, with the released relay as with the prototype.
+- **Streams:** 58 open before a relay restart, 0 after it, as with the released relay.
+
+**So the plan changes**, if the owner agrees; the fd store stays:
+- 4: after 3 deaths in 10 s, and without the relay's program, `initconvert svc` itself reads `socket` and discards, as the relay's user; `stdout` is dropped, so that nobody writes to a stream without a reader (not tried). `finish` drops the key only when the service is wanted down.
+- 2: if the store doesn't answer and the path exists (it was bound in this boot), exit and let s6 try again; at boot, when nothing is bound yet, bind without the store. Each socket is taken or bound by itself.
+
+Corrects part 347: the bus isn't gone at once. Failing activations stay unanswered; in one VM dbus-broker had ended some minutes later.
