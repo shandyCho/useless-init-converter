@@ -24,6 +24,9 @@
 (filecon "/usr/libexec/execline/[^/]+" file (system_u object_r init_exec_t ((s0) (s0))))
 (filecon "/usr/libexec/s6/[^/]+" file (system_u object_r init_exec_t ((s0) (s0))))
 (filecon "/usr/libexec/s6-rc/[^/]+" file (system_u object_r init_exec_t ((s0) (s0))))
+; initconvert-timers and initconvert-devices too: of the policy's domains that
+; may start every unit and watch any path, init_t is the narrowest. crond_t and
+; udev_t are unconfined domains, which may read shadow_t and home directories.
 (filecon "/usr/libexec/uinitconverter/[^/]+" file (system_u object_r init_exec_t ((s0) (s0))))
 
 (filecon "/run/uinitconverter(/.*)?" any (system_u object_r init_var_run_t ((s0) (s0))))
