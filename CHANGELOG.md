@@ -5,6 +5,54 @@
 버전은 본체 패키지의 버전입니다. 독립 도구는 버전이 따로 있습니다.
 릴리스 노트: [packages/release-notes](packages/release-notes).
 
+## 0.7.0 (2027-01-01)
+
+0.6.3 이후의 변경: 보안 업데이트, 슬라이스의 자원 제한, 저널 릴레이의 소켓 유지, root 프로세스의 권한 축소입니다.
+자세한 내용은 `work_history.md` 346~355부에 있습니다.
+
+### 보안
+- **zbus 5.19.2**(RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741). 이전 버전에서는 어느 시스템 버스를 쓰든
+  로컬 사용자 누구나 initconvertd를 끝낼 수 있었습니다. s6가 다시 시작하지만 진행 중이던 작업은 사라지고, 되풀이할 수
+  있었습니다.
+- **polkit을 기다리는 일반 사용자의 호출**이 initconvertd의 메모리를 수백 MB까지 쓸 수 있었습니다. 이제 속성 값은
+  인가를 받은 뒤에 읽고, 한 사용자의 진행 중인 호출은 모두 합쳐 16 MiB까지입니다(호출 256개 제한과 별도).
+- **다른 사용자가 바꿀 수 있는 소켓 디렉터리**(`sssd-*.socket` 유닛, Fedora에서는 꺼져 있음): root가 옛 소켓을 지우고
+  바인딩하고 레이블을 붙이는 일을 심볼릭 링크로 다른 곳에 돌릴 수 있었습니다. 이제 러너가 디렉터리를 연 채로
+  작업합니다. 소켓, FIFO, 특수 파일, `Symlinks=`, 상태 디렉터리에 모두 해당하며, 샌드박스도 각 경로를 한 번만 찾습니다.
+- 타이머, path 유닛, `initconvert-devices`는 시작한 뒤 capability를 버립니다(path 유닛은 CAP_DAC_READ_SEARCH만
+  유지). `Type=notify` 서비스의 도우미는 CAP_KILL만 유지합니다.
+- 저널 릴레이가 보낸 쪽 이름의 길이를 제한하고, 빈 이름 대신 프로세스 이름을 씁니다.
+
+### 추가
+- **슬라이스의 자원 제한을 적용합니다.** 슬라이스의 유닛 파일과 드롭인에 적은 `MemoryMax=`, `MemoryHigh=`,
+  `CPUQuota=`, `CPUWeight=`, `IOWeight=`, `TasksMax=`입니다. Fedora에서는 모든 `user-UID.slice`가 `TasksMax=33%`를
+  받고, cockpit과 xfs_healer의 슬라이스도 자기 제한을 받습니다.
+- `StateDirectory=이름:링크`. `CacheDirectory=`와 `LogsDirectory=`도 같습니다. `malcontent-webd.service`가 시작됩니다.
+
+### 수정
+- **`JOURNAL=no`이고 dbus-broker를 쓸 때 `journal-relay`를 재시작하면, 실패하는 D-Bus 서비스 시작에 재부팅할 때까지 답이
+  오지 않았습니다.** 이제 릴레이가 재시작하는 동안 소켓을 fd 저장소에 보관합니다.
+- SELinux enforcing에서 `systemd-run`으로 만든 타이머가 서비스를 시작하지 못했습니다.
+- 시작이 거부된 타이머를 실행된 것으로 셌습니다. `systemctl list-timers`에 그렇게 나왔고, `Persistent=` 타이머의 놓친
+  실행을 다시 하지 않았습니다.
+- 유닛 별칭의 드롭인과 `.wants/`, `.requires/`, `.upholds/` 디렉터리를 무시했고(`default.target.wants/`,
+  `display-manager.service.d/`), 드롭인 디렉터리의 순서가 systemd와 다를 때가 있었습니다.
+- `ReadWritePaths=`에 `/`나, `ProtectSystem=` 또는 `ProtectHome=`이 보호하는 경로를 적으면 쓸 수 있게 됐습니다. 이제
+  systemd처럼 읽기 전용으로 남습니다.
+- `TasksMax=N%`를 systemd처럼 커널의 제한 중 가장 작은 값을 기준으로 계산하고, `TasksMax` 속성은 실제 적용된 값을
+  보여 줍니다.
+- 소켓 유닛의 FIFO에 SELinux 정책의 레이블을 붙입니다(`dm-event.socket`).
+- 버스 연결이 끊기면 initconvertd가 로그를 남깁니다.
+
+### 변경
+- 샌드박스에 Linux 5.12 이상이 필요합니다.
+- 다른 사용자의 디렉터리에 있는 심볼릭 링크가 유닛의 소켓이나 상태 디렉터리로 이어지면 시작이 실패합니다. 링크와 그
+  디렉터리가 모두 root의 것일 때만 따라갑니다.
+- `dist/rpm`의 skarnet 패키지: `s6-supervise`와 `s6-log`에 skalibs를 넣었습니다. 데스크톱의 서비스 수에서 메모리를 약
+  9 MiB 줄입니다.
+- 독립 도구: `uinitconverter-journal-relay` 0.4.0. `JOURNAL=no`이면 본체에 이 버전이 필요하며, 더 낮은 버전은 패키지
+  관리자가 거부합니다.
+
 ## 0.6.3 (2026-12-30)
 
 0.6.2 이후의 변경: 버그 수정과, 공격 표면 분석에서 나온 심각도 낮은 보안 문제들의 수정입니다. 자세한 내용은

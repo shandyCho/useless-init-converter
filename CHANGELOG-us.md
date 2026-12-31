@@ -5,6 +5,59 @@
 Versions apply to the core packages. The standalone tools have their own
 versions. Release notes: [packages/release-notes](packages/release-notes).
 
+## 0.7.0 (2027-01-01)
+
+Changes since 0.6.3: a security update, limits of slices, the journal relay's sockets, and
+fewer rights for root's processes. Details in `work_history.md`, parts 346-355.
+
+### Security
+- **zbus 5.19.2** (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741). With the version
+  before, any local user could end initconvertd, on either system bus. s6 starts it again,
+  but jobs in progress are lost, and it could be repeated.
+- **An ordinary user's calls that wait for polkit** could take hundreds of MB of initconvertd's
+  memory. Property values are read only after the authorization now, and one user's calls in
+  progress may have 16 MiB together (besides the limit of 256 calls).
+- **A socket's directory that another user can change** (the `sssd-*.socket` units, off in
+  Fedora): root's removal of the old socket, the bind and the label could be led elsewhere
+  with a symlink. The runner holds the directory open now, for sockets, FIFOs, special files
+  and `Symlinks=`; the same for state directories, and the sandbox looks each path up once.
+- Timers, path units and `initconvert-devices` drop their capabilities once started (a path
+  unit keeps CAP_DAC_READ_SEARCH), and the helper of a `Type=notify` service keeps CAP_KILL only.
+- The journal relay limits the sender's name, and uses the process's name for a blank one.
+
+### Added
+- **The limits of slices are applied**: `MemoryMax=`, `MemoryHigh=`, `CPUQuota=`, `CPUWeight=`,
+  `IOWeight=` and `TasksMax=` from a slice's unit file and drop-ins. Fedora's own: every
+  `user-UID.slice` has `TasksMax=33%`, cockpit's and xfs_healer's slices have theirs.
+- `StateDirectory=NAME:LINK`, also for `CacheDirectory=` and `LogsDirectory=`:
+  `malcontent-webd.service` starts.
+
+### Fixed
+- **With `JOURNAL=no` and dbus-broker, after a restart of `journal-relay`, starts of services
+  through D-Bus that fail were not answered until a reboot.** The relay's sockets are kept in
+  the fd store while it restarts.
+- With SELinux enforcing, a timer made by `systemd-run` never started its service.
+- A timer whose start was refused counted as run: `systemctl list-timers` showed it, and a
+  missed run of a `Persistent=` timer wasn't caught up.
+- The drop-ins and `.wants/`, `.requires/`, `.upholds/` directories of a unit's aliases were
+  ignored (`default.target.wants/`, `display-manager.service.d/`), and drop-in directories
+  weren't always in systemd's order.
+- `ReadWritePaths=` naming `/`, or a path that `ProtectSystem=` or `ProtectHome=` protects, made
+  it writable. It stays read-only, as with systemd.
+- `TasksMax=N%` counts from the smallest of the kernel's limits, as with systemd, and the
+  property `TasksMax` shows what holds.
+- The FIFOs of socket units get the SELinux policy's label (`dm-event.socket`).
+- initconvertd says so when its connection to the bus ends.
+
+### Changed
+- The sandbox needs Linux 5.12.
+- A start fails if a symlink in a directory of another user's leads to a unit's socket or its
+  state directory. Such a symlink is followed only where it and its directory are root's.
+- The skarnet packages in `dist/rpm`: `s6-supervise` and `s6-log` have skalibs inside, which
+  saves about 9 MiB of memory with the services of a desktop.
+- Standalone tools: `uinitconverter-journal-relay` 0.4.0. The core needs it with
+  `JOURNAL=no`; an older one is refused by the package manager.
+
 ## 0.6.3 (2026-12-30)
 
 Changes since 0.6.2: bug fixes, and fixes for low-severity security findings of an attack

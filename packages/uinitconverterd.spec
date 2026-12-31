@@ -68,6 +68,9 @@ install -Dm0755 target/release/initconvertd %{buildroot}%{_libexecdir}/uinitconv
 %{_libexecdir}/uinitconverter/initconvertd
 
 %changelog
+* Fri Jan 01 2027 uinitconverter developers
+- 0.7.0, see CHANGELOG-us.md
+
 * Wed Dec 30 2026 uinitconverter developers
 - 0.6.3, see CHANGELOG-us.md
 
