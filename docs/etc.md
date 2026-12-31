@@ -136,7 +136,7 @@ systemd를 닮은 큰 두 부분은 지금 하는 일에서 동결합니다(2026
   시작될 것을 없앱니다. 그래도 충돌하면 대부분 다시 시도해 복구하고(새 서비스의 로거 파이프 포함) 코어 파일이 남으며,
   최악의 경우 모든 서비스가 멈춥니다. `JOURNAL=no`일 때
   `/var/log/uinitconverter`의 서비스 로그는 root와 `wheel` 그룹이 읽을 수 있습니다.
-- **유지 보수 부담:** Rust 코드가 약 49,000줄이고(테스트 포함) 그중 상당 부분이 root로 실행되며, skarnet
+- **유지 보수 부담:** Rust 코드가 약 51,500줄이고(테스트 포함) 그중 상당 부분이 root로 실행되며, skarnet
   패키지는 직접 빌드해야 합니다.
 
 ### 벤치마크
@@ -449,7 +449,7 @@ skarnet RPM을 빌드하세요. [README](../README.md#설치) 참고). root로 �
 ```sh
 cargo build                           # 본체. 독립 도구는 sandbox.sh가 빌드합니다
 tests/sandbox.sh ~/sdc-sandbox        # 별도의 s6-svscan, s6-rc, D-Bus 버스
-tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 740개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
+tests/check.sh ~/sdc-sandbox          # 시나리오 검사 약 760개, 마지막은 비특권 호출자 단계 (샌드박스마다 한 번)
 tests/systemctl.sh status hello.service   # 네임스페이스 안에서 실제 systemctl 실행
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop

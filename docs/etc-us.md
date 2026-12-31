@@ -147,7 +147,7 @@ plain systemd is the better choice. The numbers below are release 0.6.0's, from
   If it crashes all the same, the reload retries and recovers in most cases (the new services'
   logger pipes included), and a core file is left; at worst every service stops. With `JOURNAL=no`, the service logs under `/var/log/uinitconverter`
   are readable by root and the `wheel` group.
-- **More to maintain:** about 49,000 lines of Rust (tests included), much of it running as
+- **More to maintain:** about 51,500 lines of Rust (tests included), much of it running as
   root, plus the skarnet packages you have to build yourself.
 
 ### Benchmark
@@ -509,7 +509,7 @@ host's init system is never touched.
 ```sh
 cargo build                           # the core; sandbox.sh builds the standalone tools
 tests/sandbox.sh ~/sdc-sandbox        # private s6-svscan, s6-rc and D-Bus bus
-tests/check.sh ~/sdc-sandbox          # about 740 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
+tests/check.sh ~/sdc-sandbox          # about 760 scenario checks, ending with an unprivileged-caller phase (once per sandbox)
 tests/systemctl.sh status hello.service   # the real systemctl, in a namespace
 tests/systemctl.sh list-units --all
 tests/sandbox.sh ~/sdc-sandbox stop

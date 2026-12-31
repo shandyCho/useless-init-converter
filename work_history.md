@@ -16108,6 +16108,8 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 
 **Decided by the owner:** the user session's bus stays Fedora's dbus-broker, and `BUS=` chooses the system bus only. The session's services are the real `systemd --user`'s, and its link `/etc/systemd/user/dbus.service` counts for the stock systemd boot too. Not to be taken up again; the owner asked to be refused if they bring it up.
 
+**Documents** (asked by the owner, 2027-01-01): a handover document for another maintainer, in Korean, as a Claude Doc: https://claude.ai/artifact/V4feZdps35HbgE89NXa4f2 (first week, assets that aren't in git, rules and decisions, where to change what, tests, release, upkeep, failures, open work). It says that the unfixed security notes are handed over privately, and doesn't describe them. The planning and architecture documents were brought to 0.7.0, which they call not yet published. In the repository only two counts were old (sandbox checks, lines of Rust; TESTING and docs/etc pairs).
+
 ### Current state
 
 0.6.3 is published. 0.7.0 (2aae38c) runs on the real machine, with dbus-daemon; not pushed, not published.
@@ -16115,4 +16117,5 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 ### Next steps
 
 1. Owner: push main and publish v0.7.0 on 2aae38c in one sitting, with ~/uinitconverter-release. Until then main isn't pushed.
-2. After the release: the conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+2. After the release: the three Claude Docs say "published" instead of "about to be".
+3. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
