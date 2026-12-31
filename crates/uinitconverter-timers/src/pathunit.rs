@@ -123,7 +123,7 @@ impl Target {
         })
     }
 
-    async fn active(&self) -> bool {
+    async fn active(&self) -> Result<bool, String> {
         let r = self
             .conn
             .call_method(
@@ -133,18 +133,35 @@ impl Target {
                 "Get",
                 &("org.freedesktop.systemd1.Unit", "ActiveState"),
             )
-            .await;
-        let Ok(r) = r else { return false };
-        let Ok((v,)) = r.body().deserialize::<(zbus::zvariant::OwnedValue,)>() else {
-            return false;
-        };
+            .await
+            .map_err(|e| e.to_string())?;
+        let (v,) = r
+            .body()
+            .deserialize::<(zbus::zvariant::OwnedValue,)>()
+            .map_err(|e| e.to_string())?;
         let s: String = <&str>::try_from(&*v)
             .map(|s| s.to_string())
             .unwrap_or_default();
-        matches!(
+        Ok(matches!(
             s.as_str(),
             "active" | "activating" | "reloading" | "deactivating"
-        )
+        ))
+    }
+}
+
+/// What went wrong last: said once, not at every try.
+#[derive(Default)]
+struct Trouble(String);
+
+impl Trouble {
+    fn say(&mut self, unit: &str, what: String) {
+        if self.0 != what {
+            eprintln!("uinitconverter[{unit}]: {what} (will retry)");
+            self.0 = what;
+        }
+    }
+    fn over(&mut self) {
+        self.0.clear();
     }
 }
 
@@ -223,6 +240,7 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             return 1;
         };
         let mut wds: Vec<i32> = Vec::new();
+        let mut trouble = Trouble::default();
         loop {
             // Watched paths may have appeared, vanished or been re-created:
             // watch what is there now (adding an existing watch returns its
@@ -240,7 +258,10 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             }
             wds = now;
             if at.is_none() {
-                at = Target::connect(&cfg, &target).await.ok();
+                match Target::connect(&cfg, &target).await {
+                    Ok(t) => at = Some(t),
+                    Err(e) => trouble.say(&name, format!("asking the daemon for {target}: {e}")),
+                }
             }
             let Some(t) = at.as_mut() else {
                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -251,7 +272,20 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
             // queue (64), and then no reply arrives on this connection either.
             while let Some(Some(_)) = t.changes.next().now_or_never() {}
             let level = specs.iter().any(|(k, p)| level_holds(k, p));
-            let mut fire = level && !t.active().await;
+            let mut fire = false;
+            if level {
+                match t.active().await {
+                    Ok(active) => fire = !active,
+                    // Not known isn't "not running": it would be started
+                    // again and again.
+                    Err(e) => {
+                        trouble.say(&name, format!("the state of {target}: {e}"));
+                        at = None;
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
+                }
+            }
             if !fire {
                 let events = tokio::select! {
                     r = ino.readable() => {
@@ -298,6 +332,7 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
                 .await
                 {
                     Ok(_) => {
+                        trouble.over();
                         st.set(
                             crate::timer::LAST_TRIGGER,
                             &util::now_realtime_usec().to_string(),
@@ -306,8 +341,8 @@ pub fn cmd_path_run(cfg: Config, name: &str) -> i32 {
                         tokio::time::sleep(Duration::from_millis(300)).await;
                     }
                     Err(e) => {
-                        eprintln!("uinitconverter[{name}]: starting {target}: {e}");
-                        if !e.contains("org.freedesktop") {
+                        trouble.say(&name, format!("starting {target}: {e}"));
+                        if !crate::client::answered(&e) {
                             at = None;
                         }
                         tokio::time::sleep(Duration::from_secs(1)).await;

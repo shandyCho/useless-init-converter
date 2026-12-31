@@ -126,9 +126,34 @@ where
     .map_err(|e| e.to_string())
 }
 
+/// Whether an error of manager_call() is the daemon's answer (no such unit,
+/// masked, access denied), not that it couldn't be reached.
+pub fn answered(e: &str) -> bool {
+    const GONE: [&str; 5] = [
+        "ServiceUnknown",
+        "NameHasNoOwner",
+        "NoReply",
+        "Disconnected",
+        "Timeout",
+    ];
+    e.contains("org.freedesktop")
+        && !GONE
+            .iter()
+            .any(|n| e.contains(&format!("org.freedesktop.DBus.Error.{n}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_and_a_daemon_that_is_away() {
+        assert!(answered("org.freedesktop.systemd1.NoSuchUnit: x"));
+        assert!(answered("org.freedesktop.DBus.Error.AccessDenied: x"));
+        assert!(!answered("org.freedesktop.DBus.Error.ServiceUnknown: x"));
+        assert!(!answered("org.freedesktop.DBus.Error.NoReply: x"));
+        assert!(!answered("I/O error: Broken pipe"));
+    }
     use std::io::{Read, Write};
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixListener};

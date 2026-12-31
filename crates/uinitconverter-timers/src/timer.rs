@@ -28,7 +28,9 @@ fn read_stamp(cfg: &Config, timer: &str) -> Option<u64> {
 
 fn write_stamp(cfg: &Config, timer: &str, usec: u64) {
     let path = persistent_stamp(cfg, timer);
-    let _ = util::write_atomic(&path, usec.to_string().as_bytes());
+    if let Err(e) = util::write_atomic(&path, usec.to_string().as_bytes()) {
+        eprintln!("uinitconverter[{timer}]: {}: {e}", path.display());
+    }
 }
 
 struct Runner {
@@ -43,6 +45,9 @@ struct Runner {
     fired_once: Vec<(&'static str, u64)>,
     /// Random delay chosen for the current elapse (target, delay usec).
     delay: Option<(u64, u64)>,
+    /// When the daemon last refused a start (realtime, monotonic usec): that
+    /// elapse is over, but the unit wasn't triggered.
+    refused: (u64, u64),
 }
 
 impl Runner {
@@ -50,7 +55,7 @@ impl Runner {
     fn next(&self) -> (u64, u64) {
         // Relative to the last trigger (or timer start), not "now": after
         // waking up exactly at an elapse, "now" would already be past it.
-        let last = self.st.get_u64(LAST_TRIGGER);
+        let last = self.st.get_u64(LAST_TRIGGER).max(self.refused.0);
         let base = (self.started_rt.max(last) / 1_000_000) as i64;
         let rt = calendars(&self.timer)
             .iter()
@@ -63,7 +68,7 @@ impl Runner {
         // timer's last trigger, whichever is later. Without the trigger, a
         // unit still running (or skipped by a condition) after the trigger
         // would leave the elapse in the past and re-trigger at once.
-        let last_trigger = self.st.get_u64(LAST_TRIGGER_MONO);
+        let last_trigger = self.st.get_u64(LAST_TRIGGER_MONO).max(self.refused.1);
         let unit_active = self
             .target_st
             .get_u64("inactive-exit-mono")
@@ -134,7 +139,9 @@ impl Runner {
     }
 
     /// Ask the daemon to start the unit. Returns false if the daemon could
-    /// not be reached (the elapse is then retried).
+    /// not be reached (the elapse is then retried). A refused start is not
+    /// recorded as a trigger: `systemctl list-timers` would show a run that
+    /// never was, and Persistent= wouldn't catch up on it.
     async fn trigger(&mut self, conn: &mut Option<zbus::Connection>) -> bool {
         if conn.is_none() {
             match crate::client::connect(&self.cfg).await {
@@ -152,12 +159,13 @@ impl Runner {
         match crate::client::manager_call(c, "StartUnit", &(self.target.as_str(), "replace")).await
         {
             Ok(_) => {}
-            Err(e) if e.contains("org.freedesktop") => {
-                // The daemon answered with an error (unit missing, masked, ...).
+            Err(e) if crate::client::answered(&e) => {
                 eprintln!(
                     "uinitconverter[{}]: starting {} failed: {e}",
                     self.timer.id, self.target
                 );
+                self.refused = (util::now_realtime_usec(), util::now_monotonic_usec());
+                return true;
             }
             Err(e) => {
                 eprintln!(
@@ -224,6 +232,7 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
         target_st,
         fired_once: Vec::new(),
         delay: None,
+        refused: (0, 0),
     };
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()

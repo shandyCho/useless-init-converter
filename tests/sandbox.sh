@@ -577,6 +577,18 @@ Persistent=true
 [Install]
 WantedBy=multi-user.target
 EOF
+# The daemon refuses their unit: there is none.
+cat > "$U/refused.timer" <<EOF
+[Timer]
+OnCalendar=*:*:0/2
+Persistent=true
+Unit=no-such-unit.service
+EOF
+cat > "$U/refused.path" <<EOF
+[Path]
+PathExists=/
+Unit=no-such-unit.service
+EOF
 cat > "$U/later.timer" <<EOF
 [Unit]
 Description=Far-future timer
@@ -1428,6 +1440,7 @@ EOF
 
 mkdir -p "$W/state/timers"
 echo 1000000000000000 > "$W/state/timers/persist.timer"
+echo 1000000000000000 > "$W/state/timers/refused.timer"
 
 cat > "$W/presets/90-test.preset" <<EOF
 enable notifier.service
