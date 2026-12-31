@@ -16146,3 +16146,68 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 2. After the release: the Claude Docs (planning, architecture, handover) say "published" instead of "about to be".
 3. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
 4. The code review's 20 findings, in a release after 0.7.0 (proposed, not decided): 1 to 6 and 9 first.
+
+## 2027-01-01, part 356: a plan for the code review's 20 bugs, reviewed (no code change)
+
+Asked by the owner: a plan for part 355's 20 findings, reviewed by six adversarial reviewers in three groups of two, each pair agreeing on the better direction. All three groups agreed; two reviewers then checked the merged plan, and their corrections are in it. The papers and the prototype of item 3 are in the local, git-ignored notes (plan-20270101). **The owner hasn't approved the implementation yet.**
+
+What the review changed in the draft:
+- Two releases instead of one: what changes no service directory and no time limit first.
+- 4: rsyslog's package update asks for `try-restart`; that has to restart the process, not send it SIGHUP.
+- 13: removing the cgroup would lose uresourced's values; the kernel's defaults are written instead.
+- 14: the draft's rule missed changes (tried with inotify).
+- 2: leftovers keep their 2 s; TimeoutStopSec= for them would have made logouts and shutdowns slower, and services in old directories restart. No Fedora unit needs more.
+- 3: the runner stays as s6's process, instead of a second run. libvirt-guests' ExecStop= runs then, but whether guests survive a shutdown isn't shown.
+- 6: mdmon@ and its like must not be stopped early.
+- 19: a mount that is mounted already never reaches the runner; the daemon has to clear the state too.
+- Two new bugs, both reproduced in a sandbox. A: with timeout-down = timeout-kill, a service that ignores SIGTERM gets SIGKILL only after about 2 x TimeoutStopSec=, and s6-rc keeps it as up. B: a start during a service's finish is answered "done" and lost, as exit 125 undoes it.
+- Corrections to part 355's list: 3's systemd-bsod and 16's units are excluded here; 2's man-db-cache-update and nfs-server are oneshots, to which timeout-finish doesn't apply.
+
+The plan (T = TimeoutStopSec=, S = TimeoutStartSec=; numbers are part 355's):
+
+**0.7.0: publish 2aae38c as built**
+Only the notes' text changes: known issues get (a) JOURNAL=no, the default: after a logrotate rsyslog writes to the rotated file until the next boot; by hand after a rotation: `sudo s6-svc -h /run/service/syslog`; (b) `_netdev` lines of fstab aren't mounted and nothing says so, use a .mount unit; (c) RemainAfterExit=: ExecStop= doesn't run either; (d) a Persistent= timer that has never fired isn't caught up: a machine that is always off at that time never runs logrotate or fstrim. All four are in 0.6.3 too.
+
+**0.7.1: no service directory and no time limit changes**
+| # | Item | What |
+|---|---|---|
+| 1 | 4 logrotate/rsyslog | jobs.rs: for an excluded unit mapped to `syslog`: `reload` = s6-svc -h; `try-restart` (rsyslog's %postun marks it) = s6-svc -wr -T 10000 -r, only for the daemon SYSLOG= names and if it is up; all else refused as today; ActiveState unchanged |
+| 2 | 8 Persistent= | timer.rs: write a stamp at the first start if there is none. After 4. vm-s6-boot.sh:370 adapted |
+| 3 | 17 initramfs | build.rs: fail on "ERROR" in dracut-install's stderr, a bad status or no module at all; depmod and copies fatal (crypttab: not EACCES as a user). The entry then keeps Fedora's initramfs |
+| 4 | 5 `_netdev` | mounts.rs, init/checks.rs: a warning per line that names the .mount unit; docs/etc with an example. No mounting (no named caller) |
+| 5 | 12 reload-or-restart | status_with(.., jobs=false) decides; not active and can reload -> start; can't reload -> restart as today; `reload-or-try-restart` of an inactive unit does nothing, as today. Check too: a healthy service keeps its MainPID |
+| 6 | 1 lost start | execute_job(): canceled before it ran: touch nothing; a start that ran and wasn't canceled records; anything else that ran removes the record; during a shutdown a start answers "canceled" |
+| 7 | 19 mounts | clear DEPENDENCY_FAILED, START_FAILED, PARKED in cmd_up's mount branch and in do_start_inner before "done" |
+| 8 | 7 disable | targets = names given, their ids, Also=; enable(): a template's Alias= takes the instance that was asked for (+4 lines) |
+| 9 | 10+11 kill | main without the kind check, an error if only a waiting runner is there; "" = all; `control` = an error; unknown = InvalidArgs |
+| 10 | 13 removed limits | enter(): write the kernel's default for memory.max, memory.high, cpu.max, pids.max where unset; weights untouched |
+| 11 | 15 OnBootSec=0 | max(1) |
+| 12 | 18 TimeoutSec= of .mount/.swap | out of MOUNT_KEYS/SWAP_KEYS: the conversion report names it |
+Tests: cargo, sandbox (both buses, JOURNAL=no), confine-vm.sh (13), VM `default` (4: logrotate -f, a line in the new file), `upgrade` from 0.7.0.
+
+**0.7.2: time limits and the life of a service**
+| # | Item | What |
+|---|---|---|
+| 1 | 2+20 | one function in Timings: finish = RestartSec + T + 15 s; kill = T; down: longrun 2T + 15 s, stop atom T + 10 s, oneshot 2T + 20 s; up of a oneshot = S + 2T + 20 s; infinite = 0; clamp to u32. A list of commands ends at its timeout, also with `-`. cleanup() sets and clears its own deadline. ExecStop= of a oneshot and connection.rs:353 through run_stop_list(). stop_beside(), after_other_stop(), end_start() use the function; wait_ready() after a restart starts its clock when finish has ended. Leftovers: 2 s stays. Includes new bug A: timeout-down = timeout-kill makes s6-rc keep a unit up that needed SIGKILL |
+| 2 | new bug B | finish.rs: 0 instead of 125 if START_REQUESTED is set (a start during finish was lost) |
+| 3 | 9 | dyn_remove(): limit from the function; exit 99 = still up: "timeout", the instance and a transient unit's file stay; the callers look at the result; a start waits for the dying process; at a shutdown one deadline of 110 s, 10 s for the second pass |
+| 4 | 6 | on-demand longruns with an ExecStop= are stopped at a shutdown as today; those without one now too, except with DefaultDependencies=no and no Conflicts=shutdown.target (mdmon@). Two checks: one writes at its end, one like mdmon@ still runs after StopInstances |
+| 5 | 3 | RemainAfterExit= for simple/exec/idle/forking: the runner stays and waits after a clean exit; active/exited, no $MAINPID. KillSignal= is forwarded and ends the wait, whatever signal it is (run_guarded() and run_forking() forward six only). With 16's four lines in run_guarded() |
+| 6 | default timeouts: not one of the bugs, the owner's choice (recommended) | 45 s as Fedora's system.conf, instead of 90 s, a commit of its own after row 1; also socket.rs:113 (device wait) and the values in props*. Notes: DefaultTimeout*Sec= in system.conf isn't read; a longer limit goes into the unit. Not for .mount and .swap, which share start_timeout_usec(): their timeout-up would fall from 105 to 60 s, a hard failure |
+Tests: the same, confine-vm.sh after row 3, every VM mode, `rollback` to 0.7.1. Notes: `daemon-reload` after a downgrade; a unit in active/exited needs a stop or a reboot then, or the old runner runs its ExecStart= again. Row 2 never ships without row 1 or the other way round.
+
+**Documented only**
+14 (no caller; if a unit needs it: group 2's rule, 9 of 9 cases, not the draft's), 16 (its units are excluded). libvirt guests at a shutdown: only "its ExecStop= runs" is said; the 180 s stay.
+
+**Not shown by anyone**
+A real shutdown with the new limits; 13 on real cgroup files; rsyslog's try-restart; 6 and 9 (no prototype); 12, 19, 20 as now written; 3 with KillSignal=SIGINT, on demand with a slow ExecStop=; guests; NFS v4 lines before the network.
+
+### Current state
+
+As in part 355: 0.7.0 (2aae38c) runs on the real machine; not pushed, not published. No code changed.
+
+### Next steps
+
+1. Owner: decide on this plan (0.7.1 first). Before 0.7.0 is published, its notes get the four known issues above; the tag stays on 2aae38c.
+2. Owner: push main and publish v0.7.0 in one sitting, with ~/uinitconverter-release; then the Claude Docs say "published".
+3. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
