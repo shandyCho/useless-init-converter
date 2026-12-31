@@ -64,7 +64,7 @@ pub(super) fn make_private_tmp(
 
 /// Open the directory LINK names, and whether it is to be mounted read-only
 /// (make_private_tmp()'s empty one).
-pub(super) fn open_private_tmp(link: &Path) -> Result<(fs::File, bool), String> {
+pub(super) fn open_private_tmp(link: &Path) -> Result<(std::os::fd::OwnedFd, bool), String> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     // LINK is the directory itself when it is the empty one, and in a unit
     // that an older version started.
@@ -81,7 +81,7 @@ pub(super) fn open_private_tmp(link: &Path) -> Result<(fs::File, bool), String> 
         .open(&dir)
         .map_err(fail)?;
     let ro = f.metadata().map_err(fail)?.mode() & 0o002 == 0;
-    Ok((f, ro))
+    Ok((f.into(), ro))
 }
 
 /// Forget the PrivateTmp= directories that BASE ("private" in the unit state
@@ -163,7 +163,7 @@ pub(super) fn private_dev(staging: &str) -> Result<(), String> {
     mount(staging, "/dev", None, libc::MS_MOVE, None)?;
     // As systemd: read-only, but not recursively, or /dev/null, /dev/shm and
     // /dev/pts would be too.
-    set_mount_attr("/dev", true, 0, libc::MS_NOSUID | libc::MS_NOEXEC)
+    set_readonly_at(&open_place("/dev".as_ref())?, true, false)
 }
 
 /// The top mounts below /sys in a /proc/self/mountinfo.

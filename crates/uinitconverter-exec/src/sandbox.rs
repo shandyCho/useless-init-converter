@@ -186,17 +186,15 @@ impl Sandbox {
     /// read-only file over anything else (not /dev/null: that would read as
     /// an empty file and take writes).
     fn make_inaccessible(&self, p: &str) -> Result<(), String> {
-        if Path::new(p).is_dir() {
-            return mount(
-                "tmpfs",
-                p,
-                Some("tmpfs"),
-                libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-                Some("mode=0000"),
-            );
-        }
-        bind(&self.inaccessible_file.display().to_string(), p)?;
-        set_readonly(p, true)
+        let at = open_place(p.as_ref())?;
+        let hide = || -> Result<(), String> {
+            let st = rustix::fs::fstat(&at).map_err(|e| e.to_string())?;
+            if rustix::fs::FileType::from_raw_mode(st.st_mode).is_dir() {
+                return attach_mounts(&empty_dir().map_err(|e| format!("tmpfs: {e}"))?, &at);
+            }
+            cover(&open_place(&self.inaccessible_file)?, &at, true).map(drop)
+        };
+        hide().map_err(|e| format!("{p}: {e}"))
     }
 
     /// Prepare persistent per-unit directories (PrivateTmp is shared by all
@@ -278,6 +276,7 @@ impl Sandbox {
         // Before anything is made read-only here.
         let host = HostFlags::now();
         let mut rw: BTreeSet<String> = BTreeSet::new();
+        let mut system = Vec::new();
         match self.protect_system.as_str() {
             "" => {}
             "yes" | "full" => {
@@ -287,7 +286,7 @@ impl Sandbox {
                 }
                 for d in dirs {
                     if Path::new(d).is_dir() {
-                        bind_ro(d)?;
+                        system.push(bind_ro(d)?);
                     }
                 }
             }
@@ -358,11 +357,12 @@ impl Sandbox {
         }
         // Sorted: a path comes before the ones below it.
         for p in &rw {
-            bind_rw(p)?;
-            host.restore(p);
+            bind_rw(p, &system, &host)?;
             // /run is writable under ProtectSystem=strict, /run/user is not.
+            // Nor is /home by ReadWritePaths=/home, as systemd (but it is by a
+            // symlink's path there, and /run/user by /var/run).
             for d in &read_only_home {
-                if d != p && Path::new(d).starts_with(p) {
+                if Path::new(d).starts_with(p) {
                     set_readonly(d, true)?;
                 }
             }
@@ -376,15 +376,13 @@ impl Sandbox {
         // Writable even under ProtectSystem=strict, which made the file
         // systems the private dirs live on read-only: a bind keeps that flag.
         if let Some((tmp, vtmp)) = &self.private_tmp {
-            use std::os::fd::AsRawFd;
             // Both opened first: the bind on /tmp covers the paths below it.
             let mut dirs = vec![("/tmp", open_private_tmp(tmp)?)];
             if Path::new("/var/tmp").is_dir() {
                 dirs.push(("/var/tmp", open_private_tmp(vtmp)?));
             }
             for (at, (dir, ro)) in &dirs {
-                bind(&format!("/proc/self/fd/{}", dir.as_raw_fd()), at)?;
-                set_readonly(at, *ro)?;
+                cover(dir, &open_place(at.as_ref())?, *ro).map_err(|e| format!("{at}: {e}"))?;
             }
         }
 

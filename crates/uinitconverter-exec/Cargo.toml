@@ -7,3 +7,4 @@ description = "How a service process is set up: sandboxing, seccomp, BPF, cgroup
 [dependencies]
 uinitconverter-base.workspace = true
 libc.workspace = true
+rustix.workspace = true

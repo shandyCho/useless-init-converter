@@ -703,6 +703,7 @@ name = "uinitconverter-exec"
 version = "0.6.3"
 dependencies = [
  "libc",
+ "rustix",
  "uinitconverter-base",
 ]
 
