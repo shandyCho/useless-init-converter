@@ -407,8 +407,11 @@ mod tests {
             "#!/bin/sh\ncd {} && mv others/m others/was && ln -s ../etc others/m\nexec mount \"$@\"\n",
             d.display()
         );
-        fs::write(&swaps, text).unwrap();
-        fs::set_permissions(&swaps, fs::Permissions::from_mode(0o755)).unwrap();
+        // A copy by another process, as in kinstall.rs's test (ETXTBSY).
+        let script = d.join("script");
+        fs::write(&script, text).unwrap();
+        let mut install = std::process::Command::new("install");
+        assert!(install.arg(&script).arg(&swaps).status().unwrap().success());
         let own_ns =
             fs::read_link("/proc/self/ns/user").ok() != fs::read_link("/proc/1/ns/user").ok();
         let etc = d.join("etc");

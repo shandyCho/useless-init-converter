@@ -288,7 +288,6 @@ mod tests {
     /// The kernel of the default s6 entry is removed: the newest one left.
     #[test]
     fn the_newest_entry_becomes_the_default() {
-        use std::os::unix::fs::PermissionsExt;
         let t = std::env::temp_dir().join(format!("uinitconverter-newest-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
@@ -302,8 +301,12 @@ mod tests {
             "#!/bin/sh\n[ \"$2\" = list ] && echo saved_entry=m-6.11.0~uinitconverter || echo \"$3\" >{}\n",
             set.display()
         );
-        fs::write(&env, script).unwrap();
-        fs::set_permissions(&env, fs::Permissions::from_mode(0o755)).unwrap();
+        // A copy by another process: a child of another test that has this
+        // one's descriptor yet would make running it fail (ETXTBSY).
+        let text = t.join("script");
+        fs::write(&text, script).unwrap();
+        let mut install = std::process::Command::new("install");
+        assert!(install.arg(&text).arg(&env).status().unwrap().success());
         let p = Paths {
             entries: t.clone(),
             opts: t.join("opts"),
