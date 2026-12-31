@@ -38,6 +38,8 @@ const DEATHS: usize = 3;
 const DEATHS_USEC: u64 = 10_000_000;
 /// How long to discard messages before the relay is tried again.
 const DISCARD_SECS: u32 = 60;
+/// Linux 6.16; not in the libc crate. The same number on x86_64 and aarch64.
+const SO_PASSRIGHTS: libc::c_int = 83;
 
 fn say(msg: &str) {
     super::say("journal-relay", msg);
@@ -96,7 +98,9 @@ fn remove_stale(path: &Path) -> Result<(), String> {
 }
 
 /// Bind a socket for root only: the relay opens it to everyone once it has
-/// set its options, before which nobody else may send.
+/// set its options, before which nobody else may send. The native one refuses
+/// file descriptors from the start, as closing one can stop whoever reads (a
+/// file on the sender's own FUSE mount); older kernels can't.
 fn bind(path: &Path, name: &str) -> Result<OwnedFd, String> {
     remove_stale(path)?;
     // SAFETY: umask only swaps a number; nothing else runs in this process.
@@ -107,7 +111,21 @@ fn bind(path: &Path, name: &str) -> Result<OwnedFd, String> {
         UnixListener::bind(path).map(OwnedFd::from)
     };
     unsafe { libc::umask(old) };
-    sock.map_err(|e| format!("{}: {e}", path.display()))
+    let sock = sock.map_err(|e| format!("{}: {e}", path.display()))?;
+    if name == NATIVE {
+        let off: libc::c_int = 0;
+        // SAFETY: a number of ours and its size.
+        unsafe {
+            libc::setsockopt(
+                sock.as_raw_fd(),
+                libc::SOL_SOCKET,
+                SO_PASSRIGHTS,
+                (&raw const off).cast(),
+                size_of::<libc::c_int>() as libc::socklen_t,
+            );
+        }
+    }
+    Ok(sock)
 }
 
 /// What the store holds, and whether it answers. If it doesn't, this waits for
@@ -273,4 +291,57 @@ pub fn finish(args: &[String]) -> ! {
         fdstore::del_until(&Setup::new(args).store, KEY, None, until);
     }
     exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In a process of its own: bind() sets the umask, which the other tests'
+    /// threads share.
+    #[test]
+    fn sockets_start_closed_and_refuse_descriptors() {
+        let me = std::env::current_exe().unwrap();
+        let test = "svc::journal_relay::tests::binds";
+        let out = std::process::Command::new(me)
+            .args(["--ignored", "--exact", test])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
+    #[test]
+    #[ignore = "run by the test above"]
+    fn binds() {
+        let d = std::env::temp_dir().join(format!("uinitconverter-jr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        for name in [NATIVE, STREAMS] {
+            let path = d.join(name);
+            let first = bind(&path, name).unwrap();
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+            assert!(bind(&path, name).unwrap_err().contains("in use"), "{name}");
+            if name == NATIVE {
+                let (mut on, mut len): (libc::c_int, libc::socklen_t) = (0, 4);
+                // SAFETY: a number of ours and its size.
+                let r = unsafe {
+                    libc::getsockopt(
+                        first.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        SO_PASSRIGHTS,
+                        (&raw mut on).cast(),
+                        &mut len,
+                    )
+                };
+                // An older kernel doesn't know it.
+                assert!(r != 0 || on == 0);
+            }
+            drop(first);
+            // What a relay left behind is replaced.
+            bind(&path, name).unwrap();
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

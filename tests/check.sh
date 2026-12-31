@@ -1589,15 +1589,16 @@ s.bind(sys.argv[1]); s.listen(64); sys.stdin.read()' "$W/jmute" <"$W/jmute.in" &
     wait_file "$W/jrelay.log" "waiting for the store" && ok "a store that doesn't answer is waited for" || bad "jrelay.log: $(jlog)"
     expect_eq "the relay isn't ready meanwhile" "$(s6-svstat -o up,ready "$sv")" "true false"
     jsends 1 unread sent "the client sends while no relay runs"
+    # The mute one stays until then: a store that ends has lost what it held.
     ln -sfn "$R/run/fdstore" "$W/jrelay-store"
+    s6-svwait -U -t 8000 "$sv"
     exec 8>&-
     wait $jmute
-    s6-svwait -U -t 5000 "$sv"
     jarrives unread "its message arrives once the store answers"
 
     # A relay that can't run: nobody who logs may wait for it.
     relaybin=$(readlink "$W/jrelay-bin")
-    ln -sfn "$(command -v false)" "$W/jrelay-bin"
+    ln -sfn /bin/false "$W/jrelay-bin"
     s6-svc -k "$sv"
     wait_file "$W/jrelay.log" "ended 3 times" && s6-svwait -U -t 5000 "$sv" && ok "a reader takes the place of a relay that can't run" || bad "no reader: $(jlog)"
     jsends 100 discarded sent "100 messages don't wait"

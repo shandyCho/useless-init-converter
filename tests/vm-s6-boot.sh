@@ -432,6 +432,7 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
     runs_as initconvert uinitconverter-relay
     homed "$bus" "without the relay"
     mv /usr/libexec/uinitconverter/relay.vmtest /usr/libexec/uinitconverter/initconvert-journal-relay
+    sleep 10 # three ends within 10 s, these on purpose too, keep the reader for a minute
     s6-svc -wR -T 10000 -r /run/service/journal-relay
     relayed "with the relay back"
     x=$(find /var/log/uinitconverter -mindepth 1 -path '*/*.service*' ! -user uinitconverter-log | head -3 | xargs)
