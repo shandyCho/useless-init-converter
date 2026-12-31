@@ -16053,3 +16053,21 @@ The owner asked for part 348's flaky test and the rarer compatibility difference
 1. The next release: the changelog with parts 347 to 353 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run, cargo-deny for known vulnerabilities (the security plan's 6). The plan's 7 is the owner's decision.
 2. Part 341's 2 to 4; `systemd-run --path-property=` isn't supported (part 347).
 3. Until that release: no restart of `journal-relay` on the real machine without a reboot (part 348).
+
+## 2026-12-31, part 354: the dependencies checked for known vulnerabilities; a plan (no code change)
+
+The owner asked for the security plan's 6 (part 347) now, and for a plan for what is left, reviewed by six adversarial agents in three pairs, each pair to agree on a common position.
+
+- cargo-deny 0.22.3 was unpacked from Fedora's package into a scratch directory, not installed. Licences weren't checked. It says nothing about skarnet's packages; these are at their latest versions.
+- The results, the three pairs' papers, prototype patches and the plan are in the owner's local notes (git-ignored). The pairs agreed, and one of each of pairs 1 and 3 accepted the merged plan. The review from an attacker's view was stopped by the model's safeguards; one of coverage and recovery took its place.
+- **Proposed, not decided:** one release from main, 0.7.0, with main not pushed before it.
+- Found on the way: the reviewers' builds filled `/tmp` (6.7 GB, tmpfs) on the running machine for some minutes. Build clones belong on the disk.
+
+### Current state
+
+0.6.3 (094ce87) is published and runs on the real machine. No code changed since part 353. Local, not pushed: f57d8f0 and this part.
+
+### Next steps
+
+1. Owner: the plan in the local notes, and its three questions.
+2. As in part 353: the next release, part 341's 2 to 4, no restart of `journal-relay` on the real machine until that release.
