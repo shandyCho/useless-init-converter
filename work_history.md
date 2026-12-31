@@ -16104,13 +16104,13 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 
 **The release:** 2aae38c, not pushed. `packages/github-release.sh`, exit 0: ~/uinitconverter-release/assets has 8 RPMs (core 0.7.0-1.20261231235150.g2aae38c.fc45, fdstore 0.3.1, journal-relay 0.4.0) and SHA256SUMS, all sums right; a copy is in ~/uinitconverter-vm/rpmbuild/core-0.7.0. VM with these RPMs, 0 failed: `default` 209, `upgrade` from 0.6.3 with `BUS=broker` 120.
 
+**On the real machine** (installed by the owner, who also changed the system bus from dbus-broker to dbus-daemon with `init`; booted 00:21 on 2027-01-01, looked at read-only at 00:29): `running`, no failed unit (system and user), all 8 RPMs are the release's, no AVC denial in this boot (`ausearch`, by the owner), no core dump, network up. dbus-daemon runs the system bus. `user-1000.slice` has pids.max 35791, 33% of threads-max, and uresourced's values beside it (weights 500, `memory.min` 262144000). Timers and devices run without capabilities, the path unit with CAP_DAC_READ_SEARCH only; logrotate's and plocate's timers fired. Not looked at: the catch-all log (root only), a suspend, 0.7.0 with dbus-broker on this machine.
+
 ### Current state
 
-0.6.3 is published and runs on the real machine. 0.7.0 (2aae38c) is built and tested, not installed on the real machine, not pushed, not published. Not tried: the real machine, SYSLOG=syslog-ng on this commit.
+0.6.3 is published. 0.7.0 (2aae38c) runs on the real machine, with dbus-daemon; not pushed, not published.
 
 ### Next steps
 
-1. Owner: install 0.7.0 on the real machine, `sudo initconvert init --yes`, reboot, use it. Until the reboot no restart of `journal-relay` (part 348).
-2. Then push and publish v0.7.0 on 2aae38c in one sitting. Until then main isn't pushed. If 0.7.0 fails and isn't fixed within a day: 0.6.4 from the branch `security`.
-3. After the release: the conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
-
+1. Owner: push main and publish v0.7.0 on 2aae38c in one sitting, with ~/uinitconverter-release. Until then main isn't pushed.
+2. After the release: the conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
