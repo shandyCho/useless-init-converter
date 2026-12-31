@@ -122,7 +122,8 @@ s6-ftrigrd 버그이고, uinitconverter가 복구한 뒤 다시 시도하므로 
 `SANDBOX_JOURNAL=no tests/sandbox.sh ~/sdc`로 실행하세요. 그러면 `check.sh`는 서비스 출력을
 journal 스트림 대신 `~/sdc/logs/` 아래에서 확인하고, `initconvert-journal-relay`로 native 메시지와
 스트림 메시지를 보내 봅니다(소켓은 `$XDG_RUNTIME_DIR/sdc-test/jrelay`, 받은 내용은 대체용 `/dev/log`가
-같은 곳의 `devlog.out`에 씁니다).
+같은 곳의 `devlog.out`에 씁니다). 여기서는 릴레이를 강제로 끝내고, 실행할 수 없는 릴레이로 바꾸고, 응답하지
+않는 fd 저장소를 주는 경우도 검사합니다.
 
 uinitconverter의 SELinux 모듈이 설치된 머신에서는 `/usr/bin/s6-rc-update`를 직접 실행해도
 `init_t`로 실행됩니다(`sudo s6 live install`이 동작하는 이유입니다). `init_t`는 샌드박스의 파일을 열

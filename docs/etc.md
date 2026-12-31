@@ -234,7 +234,7 @@ uinitconverter는 역할별로 나뉘어 있습니다. **본체**는 Cargo 작�
 | 프로젝트 | 역할 | 없으면 |
 |---|---|---|
 | `initconvert-fdstore` | `FDSTORE=` fd와 리스닝 소켓을 별도 프로세스에서 보관합니다. 설정 파일과 유닛 파일을 읽지 않습니다. | `initconvert init`이 진행하지 않습니다. [fd 저장소 규약](fdstore-protocol.md)을 지키는 다른 서버로 바꿀 수 있습니다. |
-| `initconvert-journal-relay` | `JOURNAL=no`일 때 journald의 클라이언트 소켓(`/run/systemd/journal/socket`과 `stdout`)을 열고 받은 내용을 rsyslog로 전달합니다. `systemd --user`의 세션 버스인 dbus-broker는 이 소켓이 없으면 시작하지 않습니다. | `JOURNAL=no`(기본값)에는 꼭 필요합니다. `JOURNAL=yes`에서는 영향이 없습니다. |
+| `initconvert-journal-relay` | `JOURNAL=no`일 때 journald의 클라이언트 소켓(`/run/systemd/journal/socket`과 `stdout`)을 열고 받은 내용을 rsyslog로 전달합니다. `systemd --user`의 세션 버스인 dbus-broker는 이 소켓이 없으면 시작하지 않습니다. `journal-relay` 서비스가 소켓을 바인드하고 복사본을 fd 저장소에 두므로, 릴레이가 재시작해도 `socket`에 연결한 프로그램은 연결을 유지합니다. `stdout`에 열려 있던 스트림은 여전히 끊깁니다. 릴레이를 실행할 수 없는 동안(10초 안에 3번 종료했거나 설치되어 있지 않을 때)에는 로그를 보내는 프로그램이 멈추지 않도록 서비스가 `socket`을 읽어서 버립니다. | `JOURNAL=no`(기본값)에는 꼭 필요합니다. `JOURNAL=yes`에서는 영향이 없습니다. |
 
 각각의 빌드·설치·실행 방법: [standalone/uinitconverter-fdstore](../standalone/uinitconverter-fdstore/README.md),
 [standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README.md).
@@ -247,7 +247,7 @@ root가 필요 없는 프로세스는 각자의 전용 사용자로, 권한(capa
 | 프로세스 | 사용자 | |
 |---|---|---|
 | `s6-log`: 서비스마다 하나와 s6의 통합 로거 | `uinitconverter-log`(`LOG_USER`) | 서비스가 출력하는 모든 내용을 읽습니다. `LOG_DIR` 아래의 디렉터리들을 소유하며, `LOG_DIR` 자체는 소유하지 않습니다. |
-| `initconvert-journal-relay` | `uinitconverter-relay` | 모든 로컬 사용자가 보내는 내용을 읽습니다. root로 시작해서 소켓을 바인드한 뒤 사용자를 바꿉니다. |
+| `initconvert-journal-relay` | `uinitconverter-relay` | 모든 로컬 사용자가 보내는 내용을 읽습니다. root로 시작해서 소켓을 설정한 뒤 사용자를 바꿉니다. 릴레이를 대신해 읽는 프로세스도 같은 사용자로 실행됩니다. |
 | `initconvert-fdstore` | `uinitconverter-fdstore` | 위와 같습니다. 소켓은 root만 쓸 수 있습니다. |
 
 사용자가 없으면 그 프로세스는 root로 실행되고 로그에 그 사실을 남깁니다. 로거가 없으면 그 서비스도 시작하지

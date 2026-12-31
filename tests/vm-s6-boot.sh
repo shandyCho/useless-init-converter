@@ -401,9 +401,39 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
         until_ok '[ "$(grep -cE "$tag.*(native|stream)" /var/log/messages)" = 2 ]' 10 && ok "journald's sockets reach syslog ($1)" || bad "journald's sockets ($1): $(grep "$tag" /var/log/messages | tr '\n' ' ')"
     }
     relayed "as the boot started it"
-    # Bound again as root, over the sockets it left.
+    # The fd store keeps its sockets meanwhile.
     s6-svc -wR -T 10000 -r /run/service/journal-relay && ok "journal-relay restarts" || bad "journal-relay doesn't restart"
     relayed "after a restart"
+    # The bus launcher logs a failed activation before it answers, on the
+    # connection it made at boot: with a dead socket the answer never comes.
+    homed() { # BUS-PIDS LABEL: 20 activations of a unit that can't start here
+        local i x t0 bus
+        bus=$(pgrep -u dbus -x 'dbus-broker|dbus-daemon' | xargs)
+        t0=$(date +%s%N)
+        for i in $(seq 20); do
+            x=$(busctl --system --timeout=5 call org.freedesktop.home1 /org/freedesktop/home1 org.freedesktop.home1.Manager ListHomes 2>&1)
+            case $x in *"timed out"* | *"imeout"*) break ;; esac
+        done
+        t0=$((($(date +%s%N) - t0) / 1000000))
+        [ "$i" = 20 ] && [ $t0 -lt 2000 ] && [ "$bus" = "$1" ] && ok "failing activations are answered $2 (20 in $t0 ms)" || bad "failing activations $2: $i in $t0 ms, bus PID $1 then $bus: $x"
+    }
+    bus=$(pgrep -u dbus -x 'dbus-broker|dbus-daemon' | xargs)
+    homed "$bus" "after the relay's restart"
+    s6-svc -k /run/service/journal-relay
+    sleep 1
+    s6-svwait -U -t 5000 /run/service/journal-relay && ok "a killed relay comes back" || bad "the relay is not back"
+    relayed "after it was killed"
+    homed "$bus" "after the relay was killed"
+    # The reader that discards, in its place.
+    mv /usr/libexec/uinitconverter/initconvert-journal-relay /usr/libexec/uinitconverter/relay.vmtest
+    s6-svc -k /run/service/journal-relay
+    sleep 1
+    s6-svwait -U -t 5000 /run/service/journal-relay && ok "without the relay a reader is ready" || bad "no reader without the relay"
+    runs_as initconvert uinitconverter-relay
+    homed "$bus" "without the relay"
+    mv /usr/libexec/uinitconverter/relay.vmtest /usr/libexec/uinitconverter/initconvert-journal-relay
+    s6-svc -wR -T 10000 -r /run/service/journal-relay
+    relayed "with the relay back"
     x=$(find /var/log/uinitconverter -mindepth 1 -path '*/*.service*' ! -user uinitconverter-log | head -3 | xargs)
     # An older version's logger, of a unit that hasn't started since, leaves root's.
     [ -z "$x" ] && ok "the services' logs are the loggers' user's" || echo "   not the loggers' user's: $x"

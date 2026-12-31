@@ -111,6 +111,21 @@ pub fn svstatus_unpack(b: &[u8]) -> SvStatus {
     }
 }
 
+/// s6-svstat on the current directory (finish runs in the service dir):
+/// false once the service was told to stay down (s6-svc -d).
+pub fn wanted_up() -> bool {
+    match svstatus(std::path::Path::new(".")) {
+        SvRead::Status(s) => return s.wanted_up,
+        SvRead::NotSupervised => return true,
+        SvRead::Unknown => {}
+    }
+    std::process::Command::new(crate::tools::path("s6-svstat"))
+        .args(["-o", "wantedup", "."])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() != "false")
+        .unwrap_or(true)
+}
+
 /// How many times the service died in the `interval_usec` before its latest
 /// death, that one included: s6-supervise's death tally of the current
 /// directory, as `s6-svdt` prints it (finish runs in the service dir, after

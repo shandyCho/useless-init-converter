@@ -38,7 +38,8 @@ fd 저장소는 systemd의 PID 1처럼 서비스의 파일 디스크립터를 �
 클라이언트는 `OK`, `ERR no fd`, 그 밖의 오류만 구별하고, 이유는 로그에 남깁니다.
 `initconvert-fdstore`는 `ERR fd store full`, `ERR fd store busy`, `ERR bad request`를 씁니다.
 
-키는 유닛 이름(`foo.service`), `<유닛>#sockets`, `<유닛>#stdio` 중 하나입니다. 아래의 `#` 규칙 두
+키는 유닛 이름(`foo.service`), `<유닛>#sockets`, `<유닛>#stdio` 중 하나입니다.
+`journal-relay#sockets`는 유닛이 아니라 s6 서비스 `journal-relay`의 키입니다. 아래의 `#` 규칙 두
 가지를 빼면 그냥 글자로 다루면 됩니다.
 
 **PUT**은 디스크립터를 그 키의 맨 뒤에 저장합니다.

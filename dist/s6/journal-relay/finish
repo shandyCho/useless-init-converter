@@ -1,0 +1,4 @@
+#!/usr/bin/execlineb -S0
+# Stopped for good, it leaves no sockets in the fd store
+# (crates/uinitconverter/src/svc/journal_relay.rs).
+/usr/libexec/uinitconverter/initconvert svc journal-relay-finish

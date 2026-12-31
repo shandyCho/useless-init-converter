@@ -455,8 +455,8 @@ impl Relay {
         }
     }
 
-    /// Bind both sockets (mode 0666, like journald's), then serve them in
-    /// threads.
+    /// Bind both sockets, unless they were passed (mode 0666, like
+    /// journald's), then serve them in threads.
     pub fn start(self) -> Result<(), String> {
         self.start_with(SO_PASSRIGHTS)
     }
@@ -467,15 +467,16 @@ impl Relay {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let sock_path = self.dir.join("socket");
         let stdout_path = self.dir.join("stdout");
+        // Bound by who started the relay, and bound already in its last run.
         let passed = passed_sockets()?;
-        if passed.is_none() {
-            unlink_socket(&sock_path)?;
-            unlink_socket(&stdout_path)?;
-        }
-        let bind = passed.is_none();
-        let (dgram, listener) = match passed {
+        let ours = passed.is_none();
+        let (dgram, passed_listener) = match passed {
             Some((d, l)) => (d, Some(l)),
-            None => (UnixDatagram::unbound().map_err(|e| e.to_string())?, None),
+            None => {
+                unlink_socket(&sock_path)?;
+                unlink_socket(&stdout_path)?;
+                (UnixDatagram::unbound().map_err(|e| e.to_string())?, None)
+            }
         };
         // Before the bind: nobody can have sent anything yet. An error is
         // ENOPROTOOPT before Linux 6.16. Any other one is treated the same:
@@ -490,12 +491,12 @@ impl Relay {
         }
         // Whose message it is: the kernel notes that when it is sent.
         let _ = sockopt::set_socket_passcred(&dgram, true);
-        if bind {
+        if ours {
             rustix::net::SocketAddrUnix::new(&sock_path)
                 .and_then(|a| rustix::net::bind(&dgram, &a))
                 .map_err(|e| format!("{}: {e}", sock_path.display()))?;
         }
-        let listener = match listener {
+        let listener = match passed_listener {
             Some(l) => l,
             None => UnixListener::bind(&stdout_path)
                 .map_err(|e| format!("{}: {e}", stdout_path.display()))?,

@@ -1,6 +1,6 @@
 [package]
 name = "uinitconverter-journal-relay"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 description = "journald's client sockets without journald: forwards log messages to syslog"
 
@@ -16,6 +16,8 @@ rustix = { version = "1.1", default-features = false, features = ["std", "net", 
 [profile.release]
 lto = true
 codegen-units = 1
+# A socket whose thread is gone would only fill up: the relay ends, and is started again.
+panic = "abort"
 
 # Its own project, not a member of the uinitconverter workspace above it.
 [workspace]

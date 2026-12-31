@@ -44,6 +44,11 @@ initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N] [--user NAM
   기본값은 RPM이 만드는(`sysusers.conf`) `uinitconverter-relay`이고, 그 사용자가 없으면 그렇다고
   알리고 root로 계속 실행합니다.
 
+`LISTEN_FDS=2`와 자신의 PID가 든 `LISTEN_PID`로 시작하면(systemd가 소켓을 넘기는 방식) 직접 바인드하지
+않고 fd 3과 4의 데이터그램 소켓과 스트림 소켓을 씁니다. 시작하는 쪽이 복사본을 가지고 있으면, 릴레이를 다시
+시작해도 native 소켓에 연결한 프로그램은 연결을 유지합니다. 소켓은 0600으로 바인드하세요. 릴레이가 옵션을 설정한 뒤
+모두에게 엽니다(0666).
+
 journald가 실행 중인 시스템에서는 실행하지 마세요(같은 소켓을 씁니다). uinitconverter를
 `JOURNAL=no`로 설치하면 `journal-relay` s6 서비스가 이것을 실행하며, 이때는 꼭
 설치되어 있어야 합니다(`initconvert init --journal=no`가 확인합니다).

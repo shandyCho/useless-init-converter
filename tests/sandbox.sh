@@ -1543,9 +1543,21 @@ with open(sys.argv[2], "ab", buffering=0) as f:
         f.write(s.recv(65536) + b"\n")
 ' "$R/devlog" "$R/devlog.out" >/dev/null 2>&1 &
     echo $! >> "$W/pids"
-    "$RELAY" --dir "$R/jrelay" --syslog "$R/devlog" >"$W/jrelay.log" 2>&1 &
+    # Its run and finish with the paths of here. The relay and the store are
+    # links, which check.sh points elsewhere.
+    mkdir -p "$W/jrelay-sv"
+    ln -s "$RELAY" "$W/jrelay-bin"
+    ln -s "$R/run/fdstore" "$W/jrelay-store"
+    echo 3 > "$W/jrelay-sv/notification-fd"
+    for a in run:journal-relay finish:journal-relay-finish; do
+        printf '#!/bin/sh\nexec "%s" svc %s "%s" "%s" "%s" --dir "%s" --syslog "%s"\n' "$BIN/initconvert" "${a#*:}" \
+            "$W/jrelay-store" "$R/jrelay" "$W/jrelay-bin" "$R/jrelay" "$R/devlog" >"$W/jrelay-sv/${a%%:*}"
+        chmod +x "$W/jrelay-sv/${a%%:*}"
+    done
+    s6-supervise "$W/jrelay-sv" >"$W/jrelay.log" 2>&1 &
     echo $! >> "$W/pids"
     sleep 0.3
+    s6-svwait -U -t 5000 "$W/jrelay-sv"
 fi
 
 s6-svscan "$W/scan" >"$W/svscan.log" 2>&1 &

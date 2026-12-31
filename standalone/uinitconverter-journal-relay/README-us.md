@@ -46,6 +46,12 @@ initconvert-journal-relay [--dir DIR] [--syslog PATH] [--ready-fd N] [--user NAM
   (`root`: stay root). The default is `uinitconverter-relay`, which the RPM creates
   (`sysusers.conf`); if that user doesn't exist, the relay says so and stays root.
 
+Started with `LISTEN_FDS=2` and its own PID in `LISTEN_PID` (as systemd passes
+sockets), it serves the datagram and the stream socket on fds 3 and 4 instead of
+binding its own. Who starts it can keep a copy, and programs stay connected
+to the native socket when the relay is started again. Bind them with mode 0600: the relay sets its
+options and then opens them to everyone (0666).
+
 Don't run it where journald runs (they use the same sockets). With uinitconverter
 installed as `JOURNAL=no`, the `journal-relay` s6 service runs it, and then it
 must be installed (`initconvert init --journal=no` checks).

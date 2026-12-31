@@ -14,6 +14,8 @@ use crate::early::{has, restorecon};
 use uinitconverter_base::config::{Config, DEFAULT_CONFIG as CONF, DEFAULT_RUN_DIR, LIBEXEC};
 use uinitconverter_base::util::recent_deaths;
 
+mod journal_relay;
+
 fn say(name: &str, msg: &str) {
     eprintln!("{name}: {msg}");
 }
@@ -336,23 +338,6 @@ fn notify_ready() {
     }
 }
 
-/// Without journald (JOURNAL=no): journald's client sockets in
-/// /run/systemd/journal, forwarded to the syslog. dbus-broker-launch, the
-/// session bus of systemd --user, refuses to start without them.
-/// uinitconverter-journal-relay is a separate project, required by init for
-/// JOURNAL=no; if it is missing anyway, ready and idle so the boot goes on.
-fn journal_relay() -> ! {
-    let bin = format!("{LIBEXEC}/initconvert-journal-relay");
-    if !Path::new(&bin).exists() {
-        ready_and_pause(
-            "journal-relay",
-            "initconvert-journal-relay is not installed: no journald sockets",
-            true,
-        );
-    }
-    exec(&bin, &["--ready-fd", "3"])
-}
-
 /// FDSTORE= fds and listening sockets held apart from initconvertd, so they
 /// survive its restarts: initconvert-fdstore, or another server at its path
 /// (docs/fdstore-protocol.md). init doesn't go on without one; if it was
@@ -388,7 +373,9 @@ pub fn main(args: &[String]) -> ! {
         "udevd" => udevd(),
         "coredump" => coredump(),
         "earlyoom" => earlyoom(),
-        "journal-relay" => journal_relay(),
+        "journal-relay" => journal_relay::run(&args[1..]),
+        "journal-relay-finish" => journal_relay::finish(&args[1..]),
+        "journal-discard" => journal_relay::discard_main(&args[1..]),
         "fdstore" => fdstore(),
         // Removed after 0.6.1. A boot from a database of before
         // (uinitconverter.db=previous) still has the service: idle.

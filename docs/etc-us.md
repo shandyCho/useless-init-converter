@@ -253,7 +253,7 @@ and are not packaged. The packages and how to build them:
 | Project | Role | Without it |
 |---|---|---|
 | `initconvert-fdstore` | Holds `FDSTORE=` fds and listening sockets in a process of its own. Reads no configuration or unit files. | `initconvert init` doesn't go on. Another server can take its place: [the fd store protocol](fdstore-protocol-us.md). |
-| `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. | `JOURNAL=no` (the default) needs it; with `JOURNAL=yes` nothing is missing. |
+| `initconvert-journal-relay` | With `JOURNAL=no`: listens on journald's client sockets (`/run/systemd/journal/socket` and `stdout`) and forwards to rsyslog. dbus-broker, the session bus of `systemd --user`, refuses to start without them. The `journal-relay` service binds them and keeps a copy in the fd store, so programs stay connected to `socket` when the relay restarts; streams open on `stdout` still end then. While the relay can't run (3 deaths in 10 s, or not installed), the service reads `socket` and discards, so that nobody who logs waits. | `JOURNAL=no` (the default) needs it; with `JOURNAL=yes` nothing is missing. |
 
 How each one is built, installed and run: [standalone/uinitconverter-fdstore](../standalone/uinitconverter-fdstore/README-us.md),
 [standalone/uinitconverter-journal-relay](../standalone/uinitconverter-journal-relay/README-us.md).
@@ -266,7 +266,7 @@ create the users (`/usr/lib/sysusers.d/uinitconverter*.conf`):
 | Process | User | |
 |---|---|---|
 | `s6-log`: one per service, and s6's catch-all logger | `uinitconverter-log` (`LOG_USER`) | Reads whatever services print. It owns the directories below `LOG_DIR`, not `LOG_DIR` itself. |
-| `initconvert-journal-relay` | `uinitconverter-relay` | Reads what any local user sends. Started as root, it changes its user once its sockets are bound. |
+| `initconvert-journal-relay` | `uinitconverter-relay` | Reads what any local user sends. Started as root, it changes its user once its sockets are set up. The reader that stands in for it runs as the same user. |
 | `initconvert-fdstore` | `uinitconverter-fdstore` | The same. Only root may use its socket. |
 
 If a user doesn't exist, its process runs as root and says so in the log: a missing

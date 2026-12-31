@@ -44,6 +44,7 @@ for the log. `initconvert-fdstore` says `ERR fd store full`, `ERR fd store busy`
 and `ERR bad request`.
 
 A key is a unit's name (`foo.service`), `<unit>#sockets` or `<unit>#stdio`.
+`journal-relay#sockets` is the s6 service `journal-relay`, which isn't a unit.
 Treat it as text, except for the two rules on `#` below.
 
 **PUT** stores the descriptor under the key, after those stored before.

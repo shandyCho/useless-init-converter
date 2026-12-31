@@ -119,6 +119,11 @@ report_damage() {
         bad "damage before \"$1\": $line"
     done < "$W/damage.now"
 }
+wait_file() {
+    tries=50
+    while [ $tries -gt 0 ] && ! grep -q "$2" "$1" 2>/dev/null; do tries=$((tries - 1)); sleep 0.2; done
+    grep -q "$2" "$1" 2>/dev/null
+}
 section() {
     report_damage "$1"
     echo "== $1"
@@ -1518,6 +1523,106 @@ time.sleep(0.3)
     grep -q '^<11>nat\[[0-9]*\]: two$' "$R/devlog.out" && ok "native entry forwarded" || bad "native entry not in $R/devlog.out"
     grep -q '^<14>strm\[[0-9]*\]: plain line$' "$R/devlog.out" && ok "stream line forwarded" || bad "stream line not in $R/devlog.out"
     grep -q '^<12>strm\[[0-9]*\]: warned$' "$R/devlog.out" && ok "stream level prefix" || bad "stream <4> line not in $R/devlog.out"
+
+    # Its sockets outlive it: journald's clients connect once, dbus-broker's
+    # launcher for one. A supervisor of its own runs the service's run and
+    # finish, and all signals go through s6-svc to it.
+    sv=$W/jrelay-sv
+    jlog() { tail -3 "$W/jrelay.log" | tr '\n' ' '; }
+    jkeeps() { # what the fd store holds for it
+        python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+s.settimeout(5); s.connect(sys.argv[1]); s.send(b"GET\0journal-relay#sockets")
+n = []
+while (d := s.recv(4096)).startswith(b"FD\0"): n.append(d[3:].decode())
+print(" ".join(sorted(n)))' "$R/run/fdstore"
+    }
+    # One client for all of it: a line "N TEXT" makes it send TEXT N times.
+    mkfifo "$W/jclient.in"
+    python3 -uc '
+import socket, sys
+d = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+d.connect(sys.argv[1] + "/socket"); d.settimeout(3)
+for l in sys.stdin:
+    n, text = l.split()
+    try:
+        for i in range(int(n)): d.send(b"SYSLOG_IDENTIFIER=held\nMESSAGE=" + text.encode() + b"\n")
+        print(text, "sent")
+    except OSError as e: print(text, type(e).__name__)
+' "$R/jrelay" <"$W/jclient.in" >"$W/jclient.out" 2>&1 &
+    jclient=$!
+    exec 9>"$W/jclient.in"
+    jsends() { # N TEXT RESULT LABEL
+        echo "$1 $2" >&9
+        wait_file "$W/jclient.out" "^$2 "
+        expect_eq "$4" "$(grep "^$2 " "$W/jclient.out")" "$2 $3"
+    }
+    jarrives() { wait_file "$R/devlog.out" "held.*: $1\$" && ok "$2" || bad "$2: $1 isn't in $R/devlog.out; $(jlog)"; }
+    jstream() { python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try: s.connect(sys.argv[1] + "/stdout"); print("open")
+except OSError as e: print(type(e).__name__)' "$R/jrelay"; }
+    expect_eq "the fd store holds journald's sockets" "$(jkeeps)" "socket stdout"
+    expect_eq "they are open to everyone" "$(stat -c %a "$R/jrelay/socket" "$R/jrelay/stdout" | xargs)" "666 666"
+    jsends 1 first sent "a client sends"
+    jarrives first "its message arrives"
+    s6-svc -p "$sv"
+    jsends 5 between sent "it sends while the relay stands still"
+    s6-svc -k "$sv"
+    jarrives between "the next relay gets what the killed one hadn't read"
+
+    # A store that doesn't answer is waited for: with new sockets instead, the
+    # held ones would lose their reader for good.
+    mkfifo "$W/jmute.in"
+    python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+s.bind(sys.argv[1]); s.listen(64); sys.stdin.read()' "$W/jmute" <"$W/jmute.in" &
+    jmute=$!
+    exec 8>"$W/jmute.in"
+    tries=25
+    while [ $tries -gt 0 ] && [ ! -S "$W/jmute" ]; do tries=$((tries - 1)); sleep 0.2; done
+    ln -sfn "$W/jmute" "$W/jrelay-store"
+    s6-svc -k "$sv"
+    wait_file "$W/jrelay.log" "waiting for the store" && ok "a store that doesn't answer is waited for" || bad "jrelay.log: $(jlog)"
+    expect_eq "the relay isn't ready meanwhile" "$(s6-svstat -o up,ready "$sv")" "true false"
+    jsends 1 unread sent "the client sends while no relay runs"
+    ln -sfn "$R/run/fdstore" "$W/jrelay-store"
+    exec 8>&-
+    wait $jmute
+    s6-svwait -U -t 5000 "$sv"
+    jarrives unread "its message arrives once the store answers"
+
+    # A relay that can't run: nobody who logs may wait for it.
+    relaybin=$(readlink "$W/jrelay-bin")
+    ln -sfn "$(command -v false)" "$W/jrelay-bin"
+    s6-svc -k "$sv"
+    wait_file "$W/jrelay.log" "ended 3 times" && s6-svwait -U -t 5000 "$sv" && ok "a reader takes the place of a relay that can't run" || bad "no reader: $(jlog)"
+    jsends 100 discarded sent "100 messages don't wait"
+    expect_eq "a stream that nobody would read isn't taken" "$(jstream)" "ConnectionRefusedError"
+    ln -sfn "$W/none" "$W/jrelay-bin"
+    s6-svc -wR -T 5000 -r "$sv"
+    wait_file "$W/jrelay.log" "relay is not installed" && ok "nor is one that isn't installed" || bad "jrelay.log: $(jlog)"
+    jsends 100 uninstalled sent "100 messages don't wait then either"
+    # Older deaths than 10 s don't count.
+    sleep 10
+    ln -sfn "$relaybin" "$W/jrelay-bin"
+    s6-svc -wR -T 5000 -r "$sv"
+    jsends 1 back sent "the same client goes on with the relay back"
+    jarrives back "its message arrives again"
+    expect_eq "streams are taken again" "$(jstream)" "open"
+    expect_eq "both sockets are held again" "$(jkeeps)" "socket stdout"
+    grep -qE "held.*: (discarded|uninstalled)$" "$R/devlog.out" && bad "a discarded message arrived" || ok "what was discarded stays lost"
+
+    # Stopped, it leaves no socket without a reader.
+    s6-svc -wD -T 8000 -d "$sv"
+    expect_eq "a stopped relay's sockets aren't held" "$(jkeeps)" ""
+    jsends 1 stopped ConnectionRefusedError "who sends then is refused"
+    exec 9>&-
+    wait $jclient
+    s6-svc -wU -T 5000 -u "$sv" && ok "the relay starts again" || bad "the relay doesn't start: $(jlog)"
 fi
 
 section "shutdown stops on-demand oneshots"
@@ -2119,11 +2224,6 @@ s = socket.socket(socket.AF_UNIX)
 s.connect(sys.argv[1])
 s.sendall((sys.argv[2] + "\n").encode())
 print(s.makefile().readline().strip())' "$1" "$2" 2>&1
-}
-wait_file() {
-    tries=50
-    while [ $tries -gt 0 ] && ! grep -q "$2" "$1" 2>/dev/null; do tries=$((tries - 1)); sleep 0.2; done
-    grep -q "$2" "$1" 2>/dev/null
 }
 me=$(id -u)
 expect_state echo.socket active/listening

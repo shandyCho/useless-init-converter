@@ -5,21 +5,7 @@
 use crate::config::Config;
 use crate::tools;
 
-/// s6-svstat on the current directory (finish runs in the service dir):
-/// false once the service was told to stay down (s6-svc -d).
-pub fn wanted_up() -> bool {
-    use uinitconverter_base::util::{svstatus, SvRead};
-    match svstatus(std::path::Path::new(".")) {
-        SvRead::Status(s) => return s.wanted_up,
-        SvRead::NotSupervised => return true,
-        SvRead::Unknown => {}
-    }
-    std::process::Command::new(tools::path("s6-svstat"))
-        .args(["-o", "wantedup", "."])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() != "false")
-        .unwrap_or(true)
-}
+pub use uinitconverter_base::util::wanted_up;
 
 /// Whether service ID is up (None: down or unknown) and, if so, the PID
 /// s6-supervise runs for it (None when it gives none).

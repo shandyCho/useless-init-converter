@@ -128,7 +128,8 @@ the sandbox with `SANDBOX_JOURNAL=no tests/sandbox.sh ~/sdc`. `check.sh` then
 looks for service output under `~/sdc/logs/` instead of the journal stream, and
 sends native and stream messages through `initconvert-journal-relay` (sockets in
 `$XDG_RUNTIME_DIR/sdc-test/jrelay`, forwarded to a stand-in `/dev/log` that
-writes `devlog.out` next to them).
+writes `devlog.out` next to them). There it also kills the relay, replaces it with one
+that can't run, and gives it an fd store that doesn't answer.
 
 To run it with another fd store server ([the protocol](docs/fdstore-protocol-us.md))
 than `initconvert-fdstore`, put `SANDBOX_FDSTORE_BIN=PROGRAM` in front of

@@ -54,6 +54,8 @@ Recommends:     uinitconverter-fdstore
 # without them. uinitconverter-journal-relay is needed for JOURNAL=no
 # (initconvert init --journal=no).
 Suggests:       uinitconverter-journal-relay
+# An older relay unlinks the sockets that it is passed.
+Conflicts:      uinitconverter-journal-relay < 0.4.0
 # Removed in 0.6.0: systemd-notify does the same.
 Obsoletes:      uinitconverter-notify < 0.3
 # Removed after 0.6.1: the hangs it ended don't happen any more.
