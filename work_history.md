@@ -16106,6 +16106,8 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 
 **On the real machine** (installed by the owner, who also changed the system bus from dbus-broker to dbus-daemon with `init`; booted 00:21 on 2027-01-01, looked at read-only at 00:29): `running`, no failed unit (system and user), all 8 RPMs are the release's, no AVC denial in this boot (`ausearch`, by the owner), no core dump, network up. dbus-daemon runs the system bus. `user-1000.slice` has pids.max 35791, 33% of threads-max, and uresourced's values beside it (weights 500, `memory.min` 262144000). Timers and devices run without capabilities, the path unit with CAP_DAC_READ_SEARCH only; logrotate's and plocate's timers fired. Not looked at: the catch-all log (root only), a suspend, 0.7.0 with dbus-broker on this machine.
 
+**Decided by the owner:** the user session's bus stays Fedora's dbus-broker, and `BUS=` chooses the system bus only. The session's services are the real `systemd --user`'s, and its link `/etc/systemd/user/dbus.service` counts for the stock systemd boot too. Not to be taken up again; the owner asked to be refused if they bring it up.
+
 ### Current state
 
 0.6.3 is published. 0.7.0 (2aae38c) runs on the real machine, with dbus-daemon; not pushed, not published.
