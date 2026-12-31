@@ -15881,3 +15881,25 @@ Not solved by it: streams open on `stdout` break when the relay restarts (61 on 
 - 2: if the store doesn't answer and the path exists (it was bound in this boot), exit and let s6 try again; at boot, when nothing is bound yet, bind without the store. Each socket is taken or bound by itself.
 
 Corrects part 347: the bus isn't gone at once. Failing activations stay unanswered; in one VM dbus-broker had ended some minutes later.
+
+**Implemented** as changed, the owner agreed (873ce36, 0f02179): `crates/uinitconverter/src/svc/journal_relay.rs` (run, the reader that discards, finish), relay 0.4.0, dist/s6/journal-relay (finish, the dependency on the store), `Conflicts:`. Named caller: dbus-broker-launch. What differs from the plan:
+- A store that doesn't answer is waited for inside the process, not by an exit: s6's death tally would take the exits for a relay that can't run.
+- The reader is `initconvert svc journal-discard`, as uinitconverter-relay. After 3 deaths in 10 s it reads for 60 s, then the relay is tried again; without the relay's program until the service restarts. Restarts on purpose count as deaths too, so three within 10 s cost a minute of these logs (in the docs).
+- The native socket refuses file descriptors from the bind on, not only once a relay ran: the reader could have been stopped with one.
+- `wanted_up()` moved from the runner to uinitconverter-base.
+
+**Tests**, 0 failed, final code (0f02179): cargo 286, the relay's 14; sandbox 760, 759 (broker), 798 (`SANDBOX_JOURNAL=no`); VM `BUS=broker SYSLOG=syslog-ng` `default` 175, `BUS=broker` `upgrade` from 0.6.3 102. With 873ce36, before the last small change: `default` 175, `rollback` 190 (a previous database booted), `lifecycle` 75, `SANDBOX_JOURNAL=no` with dbus-broker 797. The shutdown with the broker and syslog-ng took 5, 4 and 6 s in three runs (part 347: 28 s in 8 of 10). Not run: `update`, `old-config`, `stuck`, `session`, `confined`, the real machine; memory wasn't measured.
+- New checks: the sandbox runs the service's own run and finish under an s6-supervise of its own (relay killed, one that can't run, one not installed, a mute store, stopped); the VM asks for 20 failing activations after a restart, a kill and without the relay.
+- The first runs' failures were the checks' own: `command -v false` gives a builtin's name; the mute store ended in the middle of a request; the VM ended the relay four times within 10 s. The new unit test sets the umask, which threads share, so it runs in a process of its own.
+- Seen, older than this part (1 of 76 runs on main): the unit test `kinstall::tests::the_newest_entry_becomes_the_default` fails now and then with the others beside it. Probably another test's child still holds the script it has just written; not looked into.
+
+### Current state
+
+0.6.2 is published. 0.6.3 (094ce87) is built and tested; the real machine runs 5d49ed4 and the old s6 packages, so it still has the relay's problem (`BUS=broker`, `JOURNAL=no`): no restart of journal-relay there without a reboot. Parts 347 and 348 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: part 347's 1.
+2. The security plan's 4 to 6 (tests with random input for the notify and relay parsers, one review of the runner's file operations as root, cargo-deny at releases); 7 is the owner's decision.
+3. The next release: the changelog with parts 347 and 348, relay 0.4.0, the VM modes not run here.
+4. The kinstall test above; part 341's 2 to 4.
