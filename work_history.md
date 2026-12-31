@@ -16042,13 +16042,14 @@ The owner asked for part 348's flaky test and the rarer compatibility difference
 
 **The real machine on 0.6.3** (094ce87, the new s6 packages), rebooted by the owner at 22:10, looked at two minutes later: `running`, no failed unit, every core tool 094ce87, GNOME and its user manager without a failure, no new core dump listed. uresourced's settings are on the owner's session (weights 500, `memory.min` 262144000). Its first request for the greeter's `user@60578.service` came before that ran ("it has no cgroup"); the one 0.5 s later was applied. RssAnon + swap: 311 s6-supervise 30.5 MiB (38 before, but 2 h 41 min after boot and with the old packages), 60 s6-log 5.8 (61: 7.1). Not looked at: the audit log (needs root), a suspend.
 
+**v0.6.3 published** by the owner on 2026-12-31, 22:13 KST: the tag is on 094ce87, the 8 RPMs and SHA256SUMS are the local ones (digests compared), the notes too. main is pushed up to 4548f9a.
+
 ### Current state
 
-0.6.2 is published; 0.6.3 (094ce87) is built, tested and runs on the real machine with the new s6 packages. Parts 347 to 353 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+0.6.3 (094ce87) is published and runs on the real machine with the new s6 packages. Parts 347 to 353 are for the version after it.
 
 ### Next steps
 
-1. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
-2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
-3. The next release: the changelog with parts 347 to 353 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run.
-4. Part 341's 2 to 4; `systemd-run --path-property=` isn't supported (part 347).
+1. The next release: the changelog with parts 347 to 353 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run, cargo-deny for known vulnerabilities (the security plan's 6). The plan's 7 is the owner's decision.
+2. Part 341's 2 to 4; `systemd-run --path-property=` isn't supported (part 347).
+3. Until that release: no restart of `journal-relay` on the real machine without a reboot (part 348).
