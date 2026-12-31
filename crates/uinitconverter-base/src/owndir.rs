@@ -12,8 +12,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
-    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statat, statx, AtFlags,
-    FileType, Mode, OFlags, ResolveFlags, StatxFlags, CWD,
+    chmod, fstat, fstatfs, mkdirat, open, openat, openat2, readlinkat, statx, AtFlags, FileType,
+    Mode, OFlags, ResolveFlags, StatxFlags, CWD,
 };
 use rustix::io::Errno;
 
@@ -93,35 +93,14 @@ pub fn make(base: &Path, rel: &Path) -> Result<(OwnedFd, bool), String> {
             Err(Errno::EXIST) => false,
             Err(e) => return Err(fail(&path, e)),
         };
-        let next = match enter(&dir, name) {
-            Err(Errno::LOOP | Errno::NOTDIR) => {
-                return Err(format!(
-                "{}: not a directory, or a symlink that isn't root's, or in a directory that isn't",
-                path.display()
-            ))
-            }
-            r => r,
-        };
-        dir = next.map_err(|e| fail(&path, e))?;
+        dir = enter(&dir, name).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok((dir, made))
 }
 
-/// The directory `name` in `dir`; through a symlink only where only root or
-/// this process's user could have put it. The symlink's own owner counts too:
-/// `dir` may have been a user's before.
-fn enter(dir: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
-    match openat(dir, name, DIR | OFlags::NOFOLLOW, Mode::empty()) {
-        // O_DIRECTORY with O_NOFOLLOW: ENOTDIR for a symlink.
-        Err(Errno::LOOP | Errno::NOTDIR)
-            if only_ours(dir)
-                && statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
-                    .is_ok_and(|st| our_uid(st.st_uid)) =>
-        {
-            openat(dir, name, DIR, Mode::empty())
-        }
-        r => r,
-    }
+/// The directory `name` in `dir`; symlinks are followed as open_file() does.
+fn enter(dir: &OwnedFd, name: &OsStr) -> io::Result<OwnedFd> {
+    open_from(dir.try_clone()?, name.as_bytes().to_vec(), DIR)
 }
 
 /// The directory that `path` is in, and its name there, if someone other than
@@ -286,19 +265,19 @@ pub fn make_canonical(path: &Path, mode: Option<Mode>) -> io::Result<OwnedFd> {
 /// has it.
 pub fn open_file(path: &Path, flags: i32) -> io::Result<OwnedFd> {
     let flags = OFlags::from_bits_retain(flags as u32) | OFlags::CLOEXEC;
+    let rest = path.as_os_str().as_bytes().to_vec();
+    let from = if rest.starts_with(b"/") { "/" } else { "." };
+    open_from(open(from, WALK, Mode::empty())?, rest, flags)
+}
+
+/// open_file() of `rest`, what is left of a path, from `dir`.
+fn open_from(mut dir: OwnedFd, mut rest: Vec<u8>, flags: OFlags) -> io::Result<OwnedFd> {
     let mode = Mode::from_raw_mode(if flags.contains(OFlags::CREATE) {
         0o644
     } else {
         0
     });
-    // What is left of the path, from `dir`.
-    let mut rest = path.as_os_str().as_bytes().to_vec();
     let root = || open("/", WALK, Mode::empty());
-    let mut dir = if rest.starts_with(b"/") {
-        root()?
-    } else {
-        open(".", WALK, Mode::empty())?
-    };
     // At most 40 symlinks, as the kernel.
     for _ in 0..=40 {
         match openat2(&dir, &rest[..], flags, mode, ResolveFlags::NO_SYMLINKS) {
@@ -424,7 +403,12 @@ mod tests {
         fs::set_permissions(base.join("svc"), fs::Permissions::from_mode(0o777)).unwrap();
         assert!(make(&base, Path::new("svc/data")).is_err());
         assert!(make(&base, Path::new("svc/data/x")).is_err());
+        // Nor does our own symlink lead through theirs.
+        symlink("svc/data", base.join("chain")).unwrap();
+        symlink("moved", base.join("again")).unwrap();
+        assert!(make(&base, Path::new("chain/x")).is_err());
         assert!(!d.join("target/x").exists());
+        assert_eq!(ino(&make(&base, Path::new("again")).unwrap().0), target);
 
         assert!(make(&base, Path::new("../target")).is_err());
 
@@ -460,6 +444,7 @@ mod tests {
         // remove() takes the same way, and only what it was asked to.
         fs::create_dir_all(d.join("target/in/deep")).unwrap();
         assert!(remove(&base, Path::new("svc/data/in")).is_err());
+        assert!(remove(&base, Path::new("chain/in")).is_err());
         assert!(remove(&base, Path::new("../target/in")).is_err());
         assert!(remove(&base, Path::new("")).is_err());
         assert!(d.join("target/in/deep").exists());
