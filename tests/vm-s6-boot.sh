@@ -135,10 +135,11 @@ fi
 # A unit that a device asks for (udev's SYSTEMD_WANTS): initconvert-devices.
 printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "echo wanted >>/run/vmtest-dev"\n' >/etc/systemd/system/vmtest-dev.service
 echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="vmtest0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vmtest-dev.service"' >/etc/udev/rules.d/99-vmtest.rules
-# A path unit that watches a user's closed directory. (systemd-run can't make
-# one here: the Paths property isn't supported.)
-printf '[Path]\nPathExists=%s/vmtest-private/go\n' ~tester >/etc/systemd/system/vmtest-path.path
-printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "rm -f %s/vmtest-private/go; echo fired >/run/vmtest-path"\n' ~tester >/etc/systemd/system/vmtest-path.service
+# A path unit that watches a user's closed directory. Not in the home, where
+# the policy denies init_t the watch on the file itself. (systemd-run can't
+# make one here: the Paths property isn't supported.)
+printf '[Path]\nPathExists=/var/lib/vmtest-private/go\n' >/etc/systemd/system/vmtest-path.path
+printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "rm -f /var/lib/vmtest-private/go; echo fired >/run/vmtest-path"\n' >/etc/systemd/system/vmtest-path.service
 # A mount point that its user could change: mounted where it was checked.
 runuser -u tester -- mkdir -p ~tester/vm-mnt
 echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
@@ -378,15 +379,15 @@ root_with "a notify helper, after ExecStartPost=" '^initconvert-runner notify-he
 systemctl stop vmtest-post
 systemd-run -q --unit=vmtest-timer --on-active=1 sh -c 'echo fired >/run/vmtest-timer'
 until_ok '[ -s /run/vmtest-timer ]' 20 && ok "a timer starts its unit" || bad "vmtest-timer.timer didn't start its unit: $(logs | grep vmtest-timer | tail -3 | tr '\n' ' ')"
-d=~tester/vmtest-private
-as mkdir -p -m 0700 "$d"
+d=/var/lib/vmtest-private
+install -d -m 0700 -o tester -g tester "$d"
 systemctl start vmtest-path.path
 sleep 1
 as touch "$d/go"
 # Sooner than path-run's own look (every 2 s and more seldom) isn't asked.
 until_ok '[ -s /run/vmtest-path ]' 20 && ok "a path unit sees into a user's closed directory" || bad "vmtest-path.path didn't start its unit: $(logs | grep vmtest-path | tail -3 | tr '\n' ' ')"
 systemctl stop vmtest-timer.timer vmtest-path.path 2>/dev/null
-as rm -rf "$d"
+rm -rf "$d"
 ip link add vmtest0 type dummy
 until_ok '[ -s /run/vmtest-dev ]' 20 && ok "a new device starts the unit it wants" || bad "vmtest-dev.service didn't start: $(logs | grep -E 'vmtest|initconvert-devices' | tail -3 | tr '\n' ' ')"
 ip link del vmtest0
@@ -912,7 +913,12 @@ for f in "$con" "$ker"; do
 done
 # The files are written last, once every process is gone.
 s=$(($(stat -c %Y "$ker" 2>/dev/null || echo 0) - $1))
-[ "$s" -ge 0 ] && [ "$s" -lt 25 ] && ok "the shutdown took $s s" || bad "the shutdown took $s s (25 s or more is too long)"
+[ "$s" -ge 0 ] && [ "$s" -lt 25 ] && ok "the shutdown took $s s" || {
+    bad "the shutdown took $s s (25 s or more is too long)"
+    echo "   where the console log stood still:"
+    awk '{ split($2, t, ":"); n = t[1] * 3600 + t[2] * 60 + t[3] }
+        /^[0-9]+-/ { if (p && n - p >= 2) print "   " n - p " s:\n   " l "\n   " $0; p = n; l = $0 }' "$con" | cut -c1-260
+}
 grep -q 'uinitconverter: shutdown starts' "$ker" 2>/dev/null && ok "the kernel log begins at the shutdown" || bad "no 'shutdown starts' in $ker"
 x=$(grep -hE 'unable to rename|Failed to activate service .* timed out|initconvertd: stopping .* took|still not down|instances failed|s6-rc change exited' "$con" "$ker" 2>/dev/null)
 [ -z "$x" ] && ok "every service stopped in time" || bad "in the logs: $(echo "$x" | head -5 | cut -c1-240 | tr '\n' ' ')"
