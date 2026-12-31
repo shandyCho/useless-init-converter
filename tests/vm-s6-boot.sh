@@ -395,15 +395,16 @@ as touch "$d/go"
 until_ok '[ -s /run/vmtest-path ]' 20 && ok "a path unit sees into a user's closed directory" || bad "vmtest-path.path didn't start its unit: $(logs | grep vmtest-path | tail -3 | tr '\n' ' ')"
 systemctl stop vmtest-timer.timer vmtest-path.path 2>/dev/null
 rm -rf "$d"
-# The sockets of the socket units have the policy's label, not the directory's.
-n=0 x=
-for p in $(sed -nE 's/^Listen(Stream|Datagram|SequentialPacket)=(\/[^ %]*)$/\2/p' /usr/lib/systemd/system/*.socket | sort -u); do
-    [ -S "$p" ] || continue
+# The sockets and FIFOs of the socket units have the policy's label, not the directory's.
+n=0 x= fifos=0
+for p in $(sed -nE 's/^Listen(Stream|Datagram|SequentialPacket|FIFO)=(\/[^ %]*)$/\2/p' /usr/lib/systemd/system/*.socket | sort -u); do
+    if [ -S "$p" ]; then k=socket; elif [ -p "$p" ]; then k=pipe fifos=$((fifos + 1)); else continue; fi
     l=$(stat -c %C "$p" | cut -d: -f3)
     [ "$l" = "$(stat -c %C "${p%/*}" | cut -d: -f3)" ] || n=$((n + 1))
-    [ "$l" = "$(matchpathcon -n -m socket "$p" | cut -d: -f3)" ] || x="$x $p=$l"
+    [ "$l" = "$(matchpathcon -n -m $k "$p" | cut -d: -f3)" ] || x="$x $p=$l"
 done
-[ -z "$x" ] && [ "$n" -ge 1 ] && ok "the sockets have their labels ($n not their directory's)" || bad "sockets' labels ($n not their directory's):$x"
+systemctl -q is-active dm-event.socket && [ "$fifos" -lt 1 ] && x=" no FIFO of dm-event.socket"
+[ -z "$x" ] && [ "$n" -ge 1 ] && ok "the sockets have their labels ($n not their directory's, $fifos FIFOs)" || bad "sockets' labels ($n not their directory's):$x"
 # A socket in its user's directories; then the user swaps one for a symlink.
 d=/run/vmtest-nest o=/run/vmtest-other
 nest() { stat -c '%F %U %a' "$d/pipes/s" 2>&1; }

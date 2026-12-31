@@ -217,25 +217,46 @@ impl Held {
         }
     }
 
-    /// Whether it is the socket `fd` that is there. Only told to a process
-    /// with CAP_NET_ADMIN; true without.
-    fn has(&self, fd: i32) -> bool {
-        // linux/un.h; the libc crate hasn't got it.
-        const SIOCUNIXFILE: libc::Ioctl = 0x89e0;
-        let file = unsafe { libc::ioctl(fd, SIOCUNIXFILE) };
-        if file < 0 {
-            return true;
-        }
-        let bound = unsafe { fs::File::from_raw_fd(file) }.metadata();
+    /// Whether `file` is what is there.
+    fn is(&self, file: &fs::File) -> bool {
         let id = |m: io::Result<fs::Metadata>| m.ok().map(|m| (m.dev(), m.ino()));
-        let bound = id(bound);
-        bound.is_some() && bound == id(fs::symlink_metadata(&self.at))
+        let file = id(file.metadata());
+        file.is_some() && file == id(fs::symlink_metadata(&self.at))
+    }
+}
+
+/// The file (O_PATH) that the socket `fd` was bound to. Only told to a
+/// process with CAP_NET_ADMIN.
+fn bound_file(fd: i32) -> Option<fs::File> {
+    // linux/un.h; the libc crate hasn't got it.
+    const SIOCUNIXFILE: libc::Ioctl = 0x89e0;
+    let file = unsafe { libc::ioctl(fd, SIOCUNIXFILE) };
+    (file >= 0).then(|| unsafe { fs::File::from_raw_fd(file) })
+}
+
+/// Remove `file`, a socket just made, wherever that is.
+fn remove_bound(file: &fs::File) {
+    let path = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    let held = path.map(|p| Held::open(&p.to_string_lossy()));
+    if let Ok(Ok(held)) = held {
+        if held.is(file) {
+            held.remove();
+        }
     }
 }
 
 pub fn bind_unix(path: &str, ty: i32, unit: &Unit) -> Result<i32, String> {
     let held = (!path.starts_with('@')).then(|| make_place(path, unit));
     bind_at(path, held.transpose()?.as_ref(), ty, unit)
+}
+
+/// Make the directory `dir`, with the policy's label. The label (and what the
+/// caller sets) goes on the open directory, not on its path: the one above it
+/// may belong to the service's user, who could put a symlink there.
+fn make_parent(dir: &Path) -> Result<OwnedFd, String> {
+    let (fd, _) = owndir::make(Path::new("/"), dir)?;
+    crate::selinux::restorecon_dir(fd.as_fd(), &dir.display().to_string());
+    Ok(fd)
 }
 
 /// Make the directory of the socket `path` if it is missing, and remove a
@@ -246,11 +267,7 @@ fn make_place(path: &str, unit: &Unit) -> Result<Held, String> {
             .get("Socket", "DirectoryMode")
             .and_then(|m| u32::from_str_radix(&m, 8).ok())
             .unwrap_or(0o755);
-        // Label and mode on the open directory, not on its path: the one
-        // above it may belong to the service's user, who could put a symlink
-        // there.
-        let (dir, _) = owndir::make(Path::new("/"), parent)?;
-        crate::selinux::restorecon_dir(dir.as_fd(), &parent.display().to_string());
+        let dir = make_parent(parent)?;
         let _ = fs::File::from(dir).set_permissions(fs::Permissions::from_mode(mode));
     }
     let held = Held::open(path).map_err(|e| format!("bind {path}: {e}"))?;
@@ -285,7 +302,8 @@ fn bind_at(path: &str, held: Option<&Held>, ty: i32, unit: &Unit) -> Result<i32,
         return Err(format!("bind {path}: {}", errno()));
     }
     if let Some(held) = held {
-        if !held.has(fd) {
+        if let Some(file) = bound_file(fd).filter(|f| !held.is(f)) {
+            remove_bound(&file);
             unsafe { libc::close(fd) };
             return Err(format!("bind {path}: its directory was replaced meanwhile"));
         }
@@ -522,12 +540,15 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
         }
     }
     for spec in sock.get_all("Socket", "ListenFIFO") {
-        let c = CString::new(spec.as_str()).map_err(|e| e.to_string())?;
+        let held = Held::open(&spec).map_err(|e| format!("open fifo {spec}: {e}"))?;
+        let c = CString::new(held.at.as_str()).map_err(|e| e.to_string())?;
         let mode = sock
             .get("Socket", "SocketMode")
             .and_then(|m| u32::from_str_radix(&m, 8).ok())
             .unwrap_or(0o666);
-        unsafe { libc::mkfifo(c.as_ptr(), mode) };
+        if unsafe { libc::mkfifo(c.as_ptr(), mode) } == 0 {
+            crate::selinux::label_as(&[(held.at.clone(), spec.clone())]);
+        }
         let fd = unsafe {
             libc::open(
                 c.as_ptr(),
@@ -550,7 +571,8 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
     }
     // Character devices and files, e.g. /dev/rfkill for systemd-rfkill.
     for spec in sock.get_all("Socket", "ListenSpecial") {
-        let c = CString::new(spec.as_str()).map_err(|e| e.to_string())?;
+        let held = Held::open(&spec).map_err(|e| format!("open {spec}: {e}"))?;
+        let c = CString::new(held.at.as_str()).map_err(|e| e.to_string())?;
         let rw = if sock.get_bool("Socket", "Writable", false) {
             libc::O_RDWR
         } else {
@@ -571,18 +593,7 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
     let first_path = out.iter().find_map(|b| b.path.clone());
     if let Some(target) = first_path {
         for link in sock.get_words("Socket", "Symlinks") {
-            // Left alone when already right, as systemd's symlink_idempotent:
-            // init_t may create /run/varlink/registry links but not unlink them.
-            if fs::read_link(&link).is_ok_and(|t| t == target) {
-                continue;
-            }
-            let _ = fs::remove_file(&link);
-            // Its directory too, as systemd's mkdir_parents_label (a user
-            // manager's $XDG_RUNTIME_DIR/varlink/registry is not there yet).
-            if let Some(dir) = Path::new(&link).parent() {
-                let _ = fs::create_dir_all(dir);
-            }
-            if let Err(e) = std::os::unix::fs::symlink(&target, &link) {
+            if let Err(e) = make_link(&target, &link) {
                 eprintln!("uinitconverter: {}: symlink {link}: {e}", sock.id);
             }
         }
@@ -596,6 +607,24 @@ pub fn bind_all(sock: &Unit) -> Result<Vec<BoundSocket>, String> {
         }
     }
     Ok(out)
+}
+
+/// One of Symlinks=.
+fn make_link(target: &str, link: &str) -> io::Result<()> {
+    // Its directory too, as systemd's mkdir_parents_label (a user manager's
+    // $XDG_RUNTIME_DIR/varlink/registry is not there yet).
+    let missing = |d: &&Path| d.is_absolute() && !d.exists();
+    if let Some(dir) = Path::new(link).parent().filter(missing) {
+        make_parent(dir).map_err(io::Error::other)?;
+    }
+    let held = Held::open(link)?;
+    // Left alone when already right, as systemd's symlink_idempotent:
+    // init_t may create /run/varlink/registry links but not unlink them.
+    if fs::read_link(&held.at).is_ok_and(|t| t.as_os_str() == target) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&held.at);
+    std::os::unix::fs::symlink(target, &held.at)
 }
 
 /// Sockets started on their own (udev's SYSTEMD_WANTS, `systemctl start
@@ -786,7 +815,6 @@ mod tests {
         let fd = bind_unix(&path, libc::SOCK_STREAM, &unit).unwrap();
         let held = Held::open(&path).unwrap();
         swap();
-        assert!(held.has(fd));
         socket_access(&held.at, 0o640, None, None).unwrap();
         assert_eq!((mode("svc/b/s"), mode("target/s")), (0o640, before));
         held.remove();
@@ -801,7 +829,58 @@ mod tests {
         swap();
         fs::remove_file(d.join("target/s")).unwrap();
         assert!(bind_at(&path, Some(&held), libc::SOCK_STREAM, &unit).is_err());
-        assert_ne!(mode("target/s"), 0o600);
+        // Gone again, where the process may find out where it is.
+        if d.join("target/s").exists() {
+            assert_ne!(mode("target/s"), 0o600);
+            fs::remove_file(d.join("target/s")).unwrap();
+        }
+
+        // A FIFO, a device or file, and Symlinks= behind that symlink.
+        fs::write(d.join("target/f"), "").unwrap();
+        for key in ["ListenFIFO", "ListenSpecial"] {
+            for name in ["s", "f"] {
+                let text = format!("[Socket]\n{key}={}/svc/a/{name}\n", d.display());
+                assert!(bind_all(&crate::test_unit(&text)).is_err(), "{text}");
+            }
+        }
+        let link = |p: &str| make_link("to", &d.join(p).to_string_lossy());
+        assert!(link("svc/a/f").is_err() && link("svc/a/new/l").is_err());
+        assert_eq!(fs::read(d.join("target/f")).unwrap(), b"");
+        assert_eq!(fs::read_dir(d.join("target")).unwrap().count(), 1);
+        // Where they belong.
+        std::os::unix::fs::symlink("old", d.join("svc/b/old")).unwrap();
+        for p in ["target/f", "svc/b/new/l", "svc/b/old"] {
+            link(p).unwrap();
+            assert_eq!(fs::read_link(d.join(p)).unwrap(), Path::new("to"));
+            // Already right: not made again (init_t may not unlink it).
+            let inode = || fs::symlink_metadata(d.join(p)).unwrap().ino();
+            let before = inode();
+            link(p).unwrap();
+            assert_eq!(inode(), before);
+        }
+        assert_eq!(fs::read_dir(d.join("svc/b/new")).unwrap().count(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Only the file itself is removed, not one that has the name the kernel
+    /// gives for it.
+    #[test]
+    fn a_stray_socket_is_removed_and_no_other() {
+        let d = others_dir("stray");
+        let open = |n: &str| {
+            let mut o = fs::OpenOptions::new();
+            o.read(true).custom_flags(libc::O_PATH);
+            o.open(d.join(n)).unwrap()
+        };
+        let _socket = listen(&d.join("s"));
+        remove_bound(&open("s"));
+        assert!(!d.join("s").exists());
+        let _socket = listen(&d.join("s"));
+        let file = open("s");
+        fs::remove_file(d.join("s")).unwrap();
+        let _other = listen(&d.join("s (deleted)"));
+        remove_bound(&file);
+        assert!(d.join("s (deleted)").exists());
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -821,6 +900,14 @@ mod tests {
         assert!(e.contains("replaced"), "{e}");
         let theirs = fs::metadata(d.join("svc/b/s")).unwrap();
         assert_ne!(theirs.permissions().mode() & 0o777, 0o600);
+        // The one bound behind the symlink is gone again.
+        assert!(!d.join("target/s").exists());
+        assert!(bind_unix(
+            &d.join("svc/b/s").to_string_lossy(),
+            libc::SOCK_STREAM,
+            &unit
+        )
+        .is_ok());
         fs::remove_dir_all(&d).unwrap();
     }
 
