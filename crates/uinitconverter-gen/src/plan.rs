@@ -145,19 +145,13 @@ fn private_tmp(unit: &Unit) -> bool {
     unit.utype() == "service" && unit.private_tmp()
 }
 
-/// What the service's slice limits: nothing here applies a slice's settings.
+/// What the service's slice limits and cgroup::make_slice() doesn't apply.
 fn slice_warning(ld: &Loader, unit: &Unit) -> Option<String> {
-    const LIMITS: [&str; 10] = [
-        "CPUQuota",
+    const LIMITS: [&str; 4] = [
         "DeviceAllow",
         "DevicePolicy",
-        "IOWeight",
         "IPAddressDeny",
-        "MemoryHigh",
-        "MemoryLimit",
-        "MemoryMax",
         "MemorySwapMax",
-        "TasksMax",
     ];
     let id = unit.get("Service", "Slice")?;
     let slice = ld.load(&id);
@@ -401,6 +395,11 @@ pub fn plan(cfg: &Config) -> Plan {
         raw.insert(unit.id.clone(), (requires, wants, after, before));
         loaded.insert(unit.id.clone(), unit);
     }
+
+    // For cgroup::make_slice().
+    let slices = ld.slices().into_iter().map(|n| ld.load(&n));
+    let slices = slices.filter(Unit::is_loaded);
+    plan.loaded.extend(slices.map(|u| (u.id.clone(), u)));
 
     let resolve = |n: &str, plan: &Plan| -> Option<String> {
         if let Some(m) = cfg.mapped_dep(n) {

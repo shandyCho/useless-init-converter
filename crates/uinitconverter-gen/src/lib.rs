@@ -368,7 +368,8 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
-    /// The limits of a service's slice aren't applied, and the report says so.
+    /// The limits of slices are in the database, for the runner; the report
+    /// names those that it doesn't apply.
     #[test]
     fn limits_of_a_slice_are_reported() {
         let tmp =
@@ -378,9 +379,11 @@ mod tests {
         let write = |n: &str, s: &str| fs::write(tmp.join(n), s).unwrap();
         write(
             "lim.slice",
-            "[Slice]\nMemoryMax=1G\nCPUAccounting=yes\nTasksMax=5\n",
+            "[Slice]\nMemoryMax=1G\nIPAddressDeny=any\nCPUAccounting=yes\nMemorySwapMax=0\n",
         );
         write("free.slice", "[Unit]\nDescription=x\n");
+        fs::create_dir(tmp.join("user-.slice.d")).unwrap();
+        write("user-.slice.d/10.conf", "[Slice]\nTasksMax=33%\n");
         write(
             "multi-user.target",
             "[Unit]\nWants=a.service b.service c.service\n",
@@ -396,9 +399,14 @@ mod tests {
         cfg.unit_path = vec![tmp.clone()];
         let p = plan(&cfg);
         let warnings = |n: &str| p.units[n].warnings.join("; ");
-        let w = "Slice=lim.slice: its MemoryMax=, TasksMax= not applied";
+        let w = "Slice=lim.slice: its IPAddressDeny=, MemorySwapMax= not applied";
         assert_eq!(warnings("a.service"), w);
         assert_eq!(warnings("b.service") + &warnings("c.service"), "");
+        let slices = p.loaded.keys().filter(|n| n.ends_with(".slice"));
+        assert_eq!(
+            slices.collect::<Vec<_>>(),
+            ["free.slice", "lim.slice", "user-.slice"]
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 

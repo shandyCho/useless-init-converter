@@ -69,7 +69,8 @@ pub fn accept_main(cfg: &Config, name: &str) -> i32 {
             }
         }
     }
-    match cgroup::enter(&sock, std::process::id(), None) {
+    let slice = |s: &str| crate::snapshot::Units::look(cfg, |u| u.get(s)).unit;
+    match cgroup::enter(&sock, std::process::id(), None, &slice) {
         Ok(dir) => st.set(keys::CGROUP, &dir.display().to_string()),
         Err(e) => {
             if unsafe { libc::geteuid() } == 0 {

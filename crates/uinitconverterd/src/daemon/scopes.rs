@@ -382,6 +382,8 @@ impl Daemon {
         if kind == "scope" && named && pids.is_empty() {
             return Err(err(E_PID_UNKNOWN, "The scope's processes are gone."));
         }
+        let made = if kind == "slice" { &name } else { &slice };
+        crate::cgroup::make_slice(made, &|s| self.load_unit(s).1).map_err(|e| err(E_FAILED, e))?;
         let dir = if kind == "slice" {
             crate::cgroup::slice_dir(&name)
         } else {

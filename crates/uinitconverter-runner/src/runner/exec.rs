@@ -646,7 +646,8 @@ impl Runner {
             .user
             .as_ref()
             .map(|u| (u.uid, self.gid.unwrap_or(u.gid)));
-        match cgroup::enter(&self.unit, pid, owner) {
+        let slice = |s: &str| crate::snapshot::Units::look(&self.cfg, |u| u.get(s)).unit;
+        match cgroup::enter(&self.unit, pid, owner, &slice) {
             Ok(dir) => {
                 self.st.set(keys::CGROUP, &dir.display().to_string());
                 // Before anything else runs in the cgroup, ExecStartPre= included.

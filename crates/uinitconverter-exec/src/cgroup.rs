@@ -127,61 +127,121 @@ fn chown_delegated(dir: &Path, uid: u32, gid: u32) {
     }
 }
 
-/// Create the unit's cgroup, apply resource settings and move `pid` into it.
-/// With Delegate=, the cgroup (and DelegateSubgroup=, which receives the
-/// process) is handed to `owner`.
-pub fn enter(unit: &Unit, pid: u32, owner: Option<(u32, u32)>) -> Result<PathBuf, String> {
-    if !available() {
-        return Err("cgroup2 not mounted".into());
+/// TasksMax= as pids.max takes it. A percentage is of what systemd takes it
+/// of: the smallest of the kernel's limits and a container's own.
+fn parse_tasks(v: &str) -> Option<String> {
+    let v = v.trim();
+    if v == "infinity" {
+        return Some("max".into());
     }
-    let dir = unit_cgroup_dir(&unit.id, &slice_of(unit));
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    enable_controllers(&dir);
+    let Some(pct) = v.strip_suffix('%') else {
+        return v.parse::<u64>().ok().map(|n| n.to_string());
+    };
+    let pct: f64 = pct.parse().ok()?;
+    let most = [
+        "/proc/sys/kernel/pid_max",
+        "/proc/sys/kernel/threads-max",
+        "/sys/fs/cgroup/pids.max",
+    ]
+    .iter()
+    .filter_map(|f| fs::read_to_string(f).ok()?.trim().parse::<u64>().ok())
+    .min()?;
+    Some(((most as f64 * pct / 100.0) as u64).to_string())
+}
 
+/// The unit's TasksMax= as a number, u64::MAX for none.
+pub fn tasks_max(unit: &Unit) -> u64 {
+    unit.get(&unit.type_section(), "TasksMax")
+        .and_then(|v| parse_tasks(&v)?.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+
+/// The unit's resource settings: a cgroup's file and what to write to it.
+fn settings(unit: &Unit) -> Vec<(&'static str, String)> {
     let sec = unit.type_section();
-    let set = |file: &str, val: String| {
+    let get = |k: &str| unit.get(&sec, k);
+    let quota = |v: String| {
+        let pct = v.trim_end_matches('%').parse::<f64>().ok()?;
+        Some(format!("{} 100000", (pct * 1000.0) as u64))
+    };
+    [
+        (
+            "memory.max",
+            get("MemoryMax")
+                .or_else(|| get("MemoryLimit"))
+                .and_then(|v| parse_bytes(&v)),
+        ),
+        (
+            "memory.high",
+            get("MemoryHigh").and_then(|v| parse_bytes(&v)),
+        ),
+        ("cpu.max", get("CPUQuota").and_then(quota)),
+        (
+            "cpu.weight",
+            get("CPUWeight").map(|v| v.replace("idle", "1")),
+        ),
+        ("io.weight", get("IOWeight").map(|v| format!("default {v}"))),
+        ("pids.max", get("TasksMax").and_then(|v| parse_tasks(&v))),
+    ]
+    .into_iter()
+    .filter_map(|(file, v)| Some((file, v?)))
+    .collect()
+}
+
+fn write_settings(unit: &Unit, dir: &Path) {
+    for (file, val) in settings(unit) {
         if let Err(e) = fs::write(dir.join(file), &val) {
             eprintln!("uinitconverter: {}: cannot set {file}={val}: {e}", unit.id);
         }
-    };
-    if let Some(v) = unit
-        .get(&sec, "MemoryMax")
-        .or_else(|| unit.get(&sec, "MemoryLimit"))
-    {
-        if let Some(b) = parse_bytes(&v) {
-            set("memory.max", b);
-        }
     }
-    if let Some(b) = unit.get(&sec, "MemoryHigh").and_then(|v| parse_bytes(&v)) {
-        set("memory.high", b);
-    }
-    if let Some(v) = unit.get(&sec, "CPUQuota") {
-        if let Ok(pct) = v.trim_end_matches('%').parse::<f64>() {
-            set("cpu.max", format!("{} 100000", (pct * 1000.0) as u64));
-        }
-    }
-    if let Some(v) = unit.get(&sec, "CPUWeight") {
-        set("cpu.weight", v.replace("idle", "1"));
-    }
-    if let Some(v) = unit.get(&sec, "IOWeight") {
-        set("io.weight", format!("default {v}"));
-    }
-    if let Some(v) = unit.get(&sec, "TasksMax") {
-        let val = if v == "infinity" {
-            "max".to_string()
-        } else if let Some(p) = v.strip_suffix('%') {
-            let max: u64 = fs::read_to_string("/proc/sys/kernel/pid_max")
-                .ok()
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(4194304);
-            let pct: f64 = p.parse().unwrap_or(100.0);
-            ((max as f64 * pct / 100.0) as u64).to_string()
-        } else {
-            v
-        };
-        set("pids.max", val);
-    }
+}
 
+/// The slice's cgroup, made with those of its parents where they are missing.
+/// Each new one gets the limits of its unit, which `load` gives; one that is
+/// there keeps what it has, as uresourced may have changed it since
+/// (live_setting()).
+pub fn make_slice(slice: &str, load: &dyn Fn(&str) -> Unit) -> Result<PathBuf, String> {
+    make_slice_in(&base(), slice, load)
+}
+
+fn make_slice_in(root: &Path, slice: &str, load: &dyn Fn(&str) -> Unit) -> Result<PathBuf, String> {
+    let mut dir = root.to_path_buf();
+    for name in &slice_path(slice) {
+        dir.push(name);
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                enable_controllers(&dir);
+                write_settings(&load(&name.to_string_lossy()), &dir);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    Ok(dir)
+}
+
+/// Create the unit's cgroup, apply resource settings and move `pid` into it.
+/// `load` gives the units of the slices it is in.
+/// With Delegate=, the cgroup (and DelegateSubgroup=, which receives the
+/// process) is handed to `owner`.
+pub fn enter(
+    unit: &Unit,
+    pid: u32,
+    owner: Option<(u32, u32)>,
+    load: &dyn Fn(&str) -> Unit,
+) -> Result<PathBuf, String> {
+    if !available() {
+        return Err("cgroup2 not mounted".into());
+    }
+    let slice = slice_of(unit);
+    make_slice(&slice, load)?;
+    let dir = unit_cgroup_dir(&unit.id, &slice);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    enable_controllers(&dir);
+
+    write_settings(unit, &dir);
+
+    let sec = unit.type_section();
     let delegate = unit
         .get(&sec, "Delegate")
         .map(|v| crate::unit::parse_bool(&v) != Some(false))
@@ -422,6 +482,73 @@ mod tests {
         assert_eq!(
             slice_path("system-getty.slice"),
             PathBuf::from("system.slice/system-getty.slice")
+        );
+    }
+
+    fn unit(id: &str, text: &str) -> Unit {
+        let mut file = crate::unit::UnitFile::default();
+        file.parse_str(text);
+        Unit {
+            id: id.into(),
+            names: vec![id.into()],
+            fragment: None,
+            dropins: Vec::new(),
+            load_state: crate::loader::LoadState::Loaded,
+            load_error: None,
+            file,
+        }
+    }
+
+    #[test]
+    fn new_slices_get_their_limits() {
+        let root = std::env::temp_dir().join(format!("uinitconverter-mks-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let load = |n: &str| {
+            asked.borrow_mut().push(n.to_string());
+            match n {
+                "a.slice" => unit(n, "[Slice]\nMemoryMax=1M\nCPUQuota=200%\n"),
+                _ => unit(
+                    n,
+                    "[Slice]\nTasksMax=7\nIOWeight=50\n[Service]\nTasksMax=9\n",
+                ),
+            }
+        };
+        let make = |n: &str| make_slice_in(&root, n, &load).unwrap();
+        let has = |f: &str| fs::read_to_string(root.join(f)).unwrap();
+        assert_eq!(make("a-b.slice"), root.join("a.slice/a-b.slice"));
+        assert_eq!(*asked.borrow(), ["a.slice", "a-b.slice"]);
+        assert_eq!(has("a.slice/memory.max"), "1048576");
+        assert_eq!(has("a.slice/cpu.max"), "200000 100000");
+        assert_eq!(has("a.slice/a-b.slice/pids.max"), "7");
+        assert_eq!(has("a.slice/a-b.slice/io.weight"), "default 50");
+        // What was changed since stays.
+        fs::write(root.join("a.slice/memory.max"), "5").unwrap();
+        make("a-b.slice");
+        make("a-c.slice");
+        assert_eq!(has("a.slice/memory.max"), "5");
+        assert_eq!(asked.borrow().len(), 3);
+        assert_eq!(make("-.slice"), root);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tasks() {
+        let n = |v: &str| parse_tasks(v);
+        assert_eq!(n("infinity").as_deref(), Some("max"));
+        assert_eq!(n("200").as_deref(), Some("200"));
+        assert_eq!(n("many"), None);
+        let all: u64 = n("100%").unwrap().parse().unwrap();
+        for f in ["pid_max", "threads-max"] {
+            let v = fs::read_to_string(format!("/proc/sys/kernel/{f}")).unwrap();
+            assert!(all <= v.trim().parse().unwrap());
+        }
+        let third: u64 = n("33%").unwrap().parse().unwrap();
+        assert!(third > 0 && third.abs_diff(all * 33 / 100) <= 1);
+        let u = unit("a.slice", "[Slice]\nTasksMax=12\n");
+        assert_eq!(
+            (tasks_max(&u), tasks_max(&unit("b.slice", ""))),
+            (12, u64::MAX)
         );
     }
 

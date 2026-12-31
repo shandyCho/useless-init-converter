@@ -283,6 +283,12 @@ impl<'a> Loader<'a> {
         let lookup = find_fragment(self.cfg, &unit.id)
             .or_else(|| find_fragment(self.cfg, &template_of(&unit.id)?));
         let Some((path, masked)) = lookup else {
+            // A slice needs no file, as in systemd: user-1000.slice has only
+            // the drop-ins of user-.slice.d.
+            if unit.utype() == "slice" {
+                self.add_dropins(&mut unit);
+                unit.load_state = LoadState::Loaded;
+            }
             return unit;
         };
         if masked {
@@ -298,6 +304,13 @@ impl<'a> Loader<'a> {
             unit.load_error = Some(format!("{}: {e}", real.display()));
             return unit;
         }
+        self.add_dropins(&mut unit);
+        unit.file.imply_dynamic_user();
+        unit.load_state = LoadState::Loaded;
+        unit
+    }
+
+    fn add_dropins(&self, unit: &mut Unit) {
         unit.dropins = self
             .entries(&unit.id, "d", |n| n.ends_with(".conf"))
             .into_values()
@@ -307,9 +320,18 @@ impl<'a> Loader<'a> {
                 eprintln!("uinitconverter: {}: {e}", d.display());
             }
         }
-        unit.file.imply_dynamic_user();
-        unit.load_state = LoadState::Loaded;
-        unit
+    }
+
+    /// The slices with a file or drop-ins of their own; `user-.slice` stands
+    /// for every slice of that prefix.
+    pub fn slices(&self) -> BTreeSet<String> {
+        let entries = self.cfg.unit_path.iter().flat_map(fs::read_dir).flatten();
+        entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .map(|n| n.strip_suffix(".d").unwrap_or(&n).to_string())
+            .filter(|n| n.ends_with(".slice") && parse_name(n).is_some())
+            .collect()
     }
 
     /// What the directories NAME.KIND/ of the unit `id` hold, by file name.

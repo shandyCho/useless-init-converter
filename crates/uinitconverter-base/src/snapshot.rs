@@ -421,9 +421,18 @@ fn find_in(cfg: &Config, holder: &Path, id: &str) -> Option<Snapshot> {
     }
     // An instance of a template the database carries (an Accept=yes
     // connection's echo@N-PID-UID.service): the template's unit under the
-    // instance's name, as the loader would make it.
-    let t = crate::loader::template_of(id)?;
-    let mut s = find_file(cfg, holder, &t).filter(|s| s.unit.is_loaded())?;
+    // instance's name, as the loader would make it. So for a slice without a
+    // file of its own: user-1000.slice is what user-.slice has.
+    let like = match id.strip_suffix(".slice") {
+        Some(stem) => stem
+            .rmatch_indices('-')
+            .map(|(i, _)| format!("{}-.slice", &stem[..i]))
+            .collect(),
+        None => vec![crate::loader::template_of(id)?],
+    };
+    let mut s = like
+        .iter()
+        .find_map(|t| find_file(cfg, holder, t).filter(|s| s.unit.is_loaded()))?;
     s.unit.id = id.to_string();
     s.unit.names = vec![id.to_string()];
     Some(s)
@@ -594,7 +603,13 @@ mod tests {
         cfg.run_dir = d.join("run");
         cfg.state_dir = d.join("state");
         cfg.repo_dir = d.join("repo");
+        for dir in ["user-.slice.d", "user-7.slice.d"] {
+            fs::create_dir(units.join(dir)).unwrap();
+            fs::write(units.join(dir).join("9.conf"), "[Slice]\nTasksMax=9\n").unwrap();
+        }
         let ld = Loader::new(&cfg);
+        let slices: Vec<_> = ld.slices().into_iter().collect();
+        assert_eq!(slices, ["user-.slice", "user-7.slice"]);
         let snap = |n: &str| Snapshot::take(&ld, ld.load(n)).render();
         let sd = cfg.live_dir.join("servicedirs");
         fs::create_dir_all(sd.join("a.service/data")).unwrap();
@@ -603,6 +618,7 @@ mod tests {
         fs::create_dir_all(h.join(HOLDER_UNITS)).unwrap();
         fs::write(h.join(holder_file("b.target")), snap("b.target")).unwrap();
         fs::write(h.join(holder_file("t@.service")), snap("t@.service")).unwrap();
+        fs::write(h.join(holder_file("user-.slice")), snap("user-.slice")).unwrap();
         fs::write(
             h.join(HOLDER_INDEX),
             "unit\ta.service\tlongrun\t-\nalias\tal.service\ta.service\n",
@@ -628,6 +644,13 @@ mod tests {
         assert!(i.is_loaded());
         assert_eq!(i.id, "t@x.service");
         assert_eq!(i.get("Unit", "Description").as_deref(), Some("t@.service"));
+        // A slice without a file is what its prefix's drop-ins say.
+        let s = u.get("user-1000.slice").unit;
+        assert_eq!(s, ld.load("user-1000.slice"));
+        assert_eq!(s.get("Slice", "TasksMax").as_deref(), Some("9"));
+        assert!(u.get("user-1-2.slice").unit.is_loaded());
+        assert!(!u.get("other.slice").unit.is_loaded());
+        assert!(ld.load("other.slice").is_loaded() && !ld.load("other.scope").is_loaded());
         let gone = u.get("disk.service").unit;
         assert_eq!(gone.load_state, LoadState::NotFound);
         assert!(gone.load_error.unwrap().contains("daemon-reload"));

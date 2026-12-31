@@ -51,7 +51,7 @@ add() {
     done
 }
 # The system's own programs, not a wrapper that comes first in the caller's PATH.
-for p in bash sh cat sed grep awk cut seq readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod chown cp ln \
+for p in bash sh cat sed grep awk cut seq sort head readlink mkdir ls stat kill sleep mount umount mv test rm tr id true chmod chown cp ln \
     tail logger mountpoint rsyslogd earlyoom udevadm s6-svscan s6-supervise s6-svstat s6-svc \
     s6-notifyoncheck s6-svdt execlineb redirfd if echo; do
     add "$(PATH=/usr/bin:/usr/sbin:$PATH type -P "$p")"
@@ -171,6 +171,13 @@ ExecStopPost=/bin/sh -c 'cat /proc/self/cgroup >/run/ctl.post'
 TasksMax=50
 TimeoutStopSec=20
 UNIT
+# Slices with limits: a file's, and the drop-in for every user-UID.slice.
+printf '[Slice]\nTasksMax=200\nMemoryHigh=75%%\nCPUQuota=200%%\n' >"$R/usr/lib/systemd/system/lim.slice"
+mkdir -p "$R/usr/lib/systemd/system/user-.slice.d"
+printf '[Slice]\nTasksMax=33%%\n' >"$R/usr/lib/systemd/system/user-.slice.d/10-defaults.conf"
+for s in lim-in user-7; do
+    printf '[Service]\nExecStart=/bin/sleep 1000\nSlice=%s.slice\n' "$s" >"$R/usr/lib/systemd/system/in-$s.service"
+done
 # A delegated cgroup, whose processes are in a subgroup.
 cat >"$R/usr/lib/systemd/system/ctl-sub.service" <<'UNIT'
 [Service]
@@ -551,6 +558,32 @@ wait_for '[ "$(cat /proc/$m/comm)" = sleep ]'
 SECONDS=0
 $RUN stop-exec --mainpid $m -- ctl-hang.service >>/run/ctl-hang.log 2>&1
 [ $SECONDS -lt 10 ] && grep -q 'stop timeout' /run/ctl-hang.log && ok "TimeoutStopSec= holds for ExecStop=" || bad "ExecStop= hung for $SECONDS s: $(cat /run/ctl-hang.log)"
+kill $m
+
+echo '--- limits of slices'
+C=/sys/fs/cgroup
+in_slice() {
+    $RUN run -- "in-$1.service" >"/run/in-$1.log" 2>&1 &
+    m=$!
+    wait_for '[ "$(cat /proc/$m/comm)" = sleep ]'
+}
+in_slice lim-in
+is "Slice=: the service's cgroup" "$(cat /proc/$m/cgroup)" "0::/lim.slice/lim-in.slice/in-lim-in.service"
+is "a slice's TasksMax=" "$(cat $C/lim.slice/pids.max)" 200
+is "a slice's CPUQuota=" "$(cat $C/lim.slice/cpu.max)" "200000 100000"
+total=$(awk '/^MemTotal/ { print $2 * 1024 }' /proc/meminfo)
+high=$(cat $C/lim.slice/memory.high)
+[ "$high" != max ] && [ $((total * 3 / 4 - high)) -lt 8192 ] && ok "a slice's MemoryHigh=" || bad "a slice's MemoryHigh=: $high of $total"
+is "a slice without limits" "$(cat $C/lim.slice/lim-in.slice/pids.max)" max
+kill $m
+# What was set since (uresourced) stays.
+echo 150 >$C/lim.slice/pids.max
+in_slice lim-in
+is "a slice that is there keeps its settings" "$(cat $C/lim.slice/pids.max)" 150
+kill $m
+in_slice user-7
+most=$(cat /proc/sys/kernel/pid_max /proc/sys/kernel/threads-max | sort -n | head -n 1)
+is "TasksMax=33% of user-.slice.d" "$(cat $C/user.slice/user-7.slice/pids.max)" $((most * 33 / 100))
 kill $m
 
 echo VM-DONE

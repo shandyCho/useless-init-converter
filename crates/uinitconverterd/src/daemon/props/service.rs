@@ -57,9 +57,10 @@ impl Daemon {
                 u64::MAX
             }),
         );
-        let tasks_max = match unit.get("Service", "TasksMax").as_deref() {
-            Some("infinity") | None => u64::MAX,
-            Some(v) => v.parse().unwrap_or(u64::MAX),
+        let tasks_max = if exists {
+            rd("pids.max")
+        } else {
+            cgroup::tasks_max(unit)
         };
         p.insert("TasksMax".into(), Value::from(tasks_max));
         p.insert("IPIngressBytes".into(), Value::from(u64::MAX));
