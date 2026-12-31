@@ -15978,3 +15978,36 @@ Seen, older than this part, not changed: the two FIFOs of `dm-event.socket` are 
 2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
 3. The next release: the changelog with parts 347 to 351, relay 0.4.0, the VM modes not run.
 4. The label of `dm-event.socket`'s FIFOs; part 348's kinstall test; part 341's 2 to 4.
+
+## 2026-12-31, part 352: the rest of the paths, each looked up once
+
+The owner asked for all that parts 350 and 351 had left, then for the plan to be reviewed by three adversarial agents (security, compatibility, scope) before going on. The first draft was already written; the reviews changed it.
+
+**The changes:**
+- `owndir::make()` and `remove()` check every symlink on the way, as `open_file()` does. A start that worked with a root's symlink leading through a symlink in another user's directory fails now.
+- `ListenFIFO=`, `ListenSpecial=` and `Symlinks=` go through the open directory (part 351's `Held`). A FIFO gets the policy's label: `dm-event.socket`'s two were `init_var_run_t`. A socket that bind() made elsewhere is removed again when the start fails.
+- The sandbox opens each path once (`open_tree`), sets the flags on a detached copy and attaches it there (`move_mount`). rustix's calls, `mount_setattr` raw. It needs Linux 5.12; the remount for older kernels is gone. `mounts.rs` without its tests: 214 lines before, 269 now.
+- `ReadWritePaths=` naming `/`, or a path that `ProtectSystem=` or `ProtectHome=` protects, no longer opens it. Measured on the VM's systemd 262 with 36 combinations; ours now give the same but for `/run` under `strict`, which stays writable (parts 55 and 56). No installed unit has such a line.
+
+**What the reviews found in the draft:**
+- `InaccessiblePaths=/proc` before a directory failed the start (all three). The type comes from `fstat`, the empty directory from `fsmount`.
+- The remount isn't only for old kernels: in a user namespace that came with a read-only mount, 56 of 90 units failed. Clearing the flag is tried again for the mount alone. That works in a case where main failed too.
+- O_PATH doesn't trigger an automount as mount(2) does; `open_tree` without CLONE does. Not tried, autofs needs root.
+- `hardencompare.sh` looks at 18 fixed paths and can't see such a change. The mount tables were compared instead.
+- Not taken: refusing a user's symlink in `ReadWritePaths=`. systemd follows it (measured, also `/var/run`, which leaves `/run/user` writable).
+
+**Tests**, 0 failed: cargo 294; sandbox 760, with `SANDBOX_JOURNAL=no` and dbus-broker 797; `confine-vm.sh` 155; VM `BUS=broker` `default` 185, no denials. Not run: the other VM modes, `SANDBOX_JOURNAL=no` with dbus-daemon, the real machine.
+- Mount tables: the sandbox settings of the 444 installed service files (67 distinct sets) give the same as main, line for line, in a user namespace. In the VM, 30 running services with the RPMs before and after: the same mounts at every place but one; `/sys/fs/fuse/connections` differs in 6 services, by all signs because the host mounts it at boot before or after they start.
+- Do the tests find it? Of the bugs put in one at a time, those that only a race shows go unnoticed (a FIFO by its path after the walk, for one). All others are found. The old RPMs fail the VM's label check.
+- With the old RPMs, `stopping user-runtime-dir@1000.service took 1.6 s` once, as seen before; cause unknown.
+
+### Current state
+
+0.6.2 is published; 0.6.3 (094ce87) is built and tested. The real machine runs 5d49ed4 and the old s6 packages. Parts 347 to 352 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: part 347's 1.
+2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
+3. The next release: the changelog with parts 347 to 352 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run.
+4. Part 348's kinstall test; part 341's 2 to 4.
