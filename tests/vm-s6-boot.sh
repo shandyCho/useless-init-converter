@@ -135,6 +135,10 @@ fi
 # A unit that a device asks for (udev's SYSTEMD_WANTS): initconvert-devices.
 printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "echo wanted >>/run/vmtest-dev"\n' >/etc/systemd/system/vmtest-dev.service
 echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="vmtest0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vmtest-dev.service"' >/etc/udev/rules.d/99-vmtest.rules
+# A path unit that watches a user's closed directory. (systemd-run can't make
+# one here: the Paths property isn't supported.)
+printf '[Path]\nPathExists=%s/vmtest-private/go\n' ~tester >/etc/systemd/system/vmtest-path.path
+printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "rm -f %s/vmtest-private/go; echo fired >/run/vmtest-path"\n' ~tester >/etc/systemd/system/vmtest-path.service
 # A mount point that its user could change: mounted where it was checked.
 runuser -u tester -- mkdir -p ~tester/vm-mnt
 echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
@@ -376,7 +380,7 @@ systemd-run -q --unit=vmtest-timer --on-active=1 sh -c 'echo fired >/run/vmtest-
 until_ok '[ -s /run/vmtest-timer ]' 20 && ok "a timer starts its unit" || bad "vmtest-timer.timer didn't start its unit: $(logs | grep vmtest-timer | tail -3 | tr '\n' ' ')"
 d=~tester/vmtest-private
 as mkdir -p -m 0700 "$d"
-systemd-run -q --unit=vmtest-path --path-property=PathExists="$d/go" sh -c "rm -f $d/go; echo fired >/run/vmtest-path"
+systemctl start vmtest-path.path
 sleep 1
 as touch "$d/go"
 # Sooner than path-run's own look (every 2 s and more seldom) isn't asked.
