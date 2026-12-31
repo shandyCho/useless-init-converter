@@ -140,6 +140,12 @@ echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="vmtest0", TAG+="systemd", ENV{SY
 # make one here: the Paths property isn't supported.)
 printf '[Path]\nPathExists=/var/lib/vmtest-private/go\n' >/etc/systemd/system/vmtest-path.path
 printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "rm -f /var/lib/vmtest-private/go; echo fired >/run/vmtest-path"\n' >/etc/systemd/system/vmtest-path.service
+# Its socket's directory and the one above it are its user's, as sssd's.
+d=/var/lib/vmtest-nest
+install -d -o tester -g tester "$d" "$d/pipes"
+printf '[Socket]\nListenStream=%s\nSocketMode=0600\nSocketUser=tester\nRemoveOnStop=yes\n[Install]\nWantedBy=sockets.target\n' "$d/pipes/s" >/etc/systemd/system/vmtest-nest.socket
+printf '[Service]\nUser=tester\nExecStart=/bin/sleep infinity\n' >/etc/systemd/system/vmtest-nest.service
+systemctl enable --no-reload vmtest-nest.socket
 # A mount point that its user could change: mounted where it was checked.
 runuser -u tester -- mkdir -p ~tester/vm-mnt
 echo "none $(echo ~tester)/vm-mnt tmpfs size=1m,mode=0755 0 0" >>/etc/fstab
@@ -388,6 +394,36 @@ as touch "$d/go"
 until_ok '[ -s /run/vmtest-path ]' 20 && ok "a path unit sees into a user's closed directory" || bad "vmtest-path.path didn't start its unit: $(logs | grep vmtest-path | tail -3 | tr '\n' ' ')"
 systemctl stop vmtest-timer.timer vmtest-path.path 2>/dev/null
 rm -rf "$d"
+# The sockets of the socket units have the policy's label, not the directory's.
+n=0 x=
+for p in $(sed -nE 's/^Listen(Stream|Datagram|SequentialPacket)=(\/[^ %]*)$/\2/p' /usr/lib/systemd/system/*.socket | sort -u); do
+    [ -S "$p" ] || continue
+    l=$(stat -c %C "$p" | cut -d: -f3)
+    [ "$l" = "$(stat -c %C "${p%/*}" | cut -d: -f3)" ] || n=$((n + 1))
+    [ "$l" = "$(matchpathcon -n -m socket "$p" | cut -d: -f3)" ] || x="$x $p=$l"
+done
+[ -z "$x" ] && [ "$n" -ge 1 ] && ok "the sockets have their labels ($n not their directory's)" || bad "sockets' labels ($n not their directory's):$x"
+# A socket in its user's directories; then the user swaps one for a symlink.
+d=/var/lib/vmtest-nest o=/var/lib/vmtest-other
+nest() { stat -c '%F %U %a' "$d/pipes/s" 2>&1; }
+until_ok '[ -S "$d/pipes/s" ]' 10
+[ "$(nest)" = "socket tester 600" ] && ok "a socket below its user's directories" || bad "$d/pipes/s: $(nest)"
+install -d -m 0755 "$o"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$o/s"
+i=$(stat -c '%i %U %a %C' "$o/s")
+as sh -c "mv $d/pipes $d/kept && ln -s $o $d/pipes"
+systemctl stop vmtest-nest.socket vmtest-nest.service
+[ "$(stat -c '%i %U %a %C' "$o/s" 2>&1)" = "$i" ] && ok "a stop removes no socket behind a user's symlink" || bad "$o/s after the stop: $(stat -c '%i %U %a %C' "$o/s" 2>&1), was $i"
+timeout 60 systemctl start vmtest-nest.socket vmtest-nest.service >/dev/null 2>&1
+sleep 1
+x=$(systemctl is-active vmtest-nest.service)
+[ "$x" != active ] && [ "$(stat -c '%i %U %a %C' "$o/s" 2>&1)" = "$i" ] && logs | grep -q "vmtest-nest.*symlink" \
+    && ok "nor does a start bind there" || bad "start behind a user's symlink: $x, $(stat -c '%i %U %a %C' "$o/s" 2>&1), was $i, $(logs | grep vmtest-nest | tail -3 | tr '\n' ' ')"
+as sh -c "rm $d/pipes && mv $d/kept $d/pipes"
+rm -r "$o"
+systemctl reset-failed vmtest-nest.service 2>/dev/null
+timeout 60 systemctl start vmtest-nest.service
+[ "$(systemctl is-active vmtest-nest.service) $(nest)" = "active socket tester 600" ] && ok "with its directory back it starts" || bad "vmtest-nest.service: $(systemctl is-active vmtest-nest.service), $(nest)"
 ip link add vmtest0 type dummy
 until_ok '[ -s /run/vmtest-dev ]' 20 && ok "a new device starts the unit it wants" || bad "vmtest-dev.service didn't start: $(logs | grep -E 'vmtest|initconvert-devices' | tail -3 | tr '\n' ' ')"
 ip link del vmtest0
