@@ -16040,13 +16040,15 @@ The owner asked for part 348's flaky test and the rarer compatibility difference
 
 **Claude Docs:** both updated to 0.6.3 (not published yet) and to what main has since.
 
+**The real machine on 0.6.3** (094ce87, the new s6 packages), rebooted by the owner at 22:10, looked at two minutes later: `running`, no failed unit, every core tool 094ce87, GNOME and its user manager without a failure, no new core dump listed. uresourced's settings are on the owner's session (weights 500, `memory.min` 262144000). Its first request for the greeter's `user@60578.service` came before that ran ("it has no cgroup"); the one 0.5 s later was applied. RssAnon + swap: 311 s6-supervise 30.5 MiB (38 before, but 2 h 41 min after boot and with the old packages), 60 s6-log 5.8 (61: 7.1). Not looked at: the audit log (needs root), a suspend.
+
 ### Current state
 
-0.6.2 is published; 0.6.3 (094ce87) is built and tested, and since 21:16 today installed on the real machine with the new s6 packages, which hasn't been rebooted since. Parts 347 to 353 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+0.6.2 is published; 0.6.3 (094ce87) is built, tested and runs on the real machine with the new s6 packages. Parts 347 to 353 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
 
 ### Next steps
 
-1. Owner: reboot into 0.6.3; push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
+1. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
 2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
 3. The next release: the changelog with parts 347 to 353 (352: the refused symlinks, `ReadWritePaths=`, Linux 5.12), relay 0.4.0, the VM modes not run.
 4. Part 341's 2 to 4; `systemd-run --path-property=` isn't supported (part 347).
