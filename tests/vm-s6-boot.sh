@@ -140,9 +140,10 @@ echo 'ACTION=="add", SUBSYSTEM=="net", KERNEL=="vmtest0", TAG+="systemd", ENV{SY
 # make one here: the Paths property isn't supported.)
 printf '[Path]\nPathExists=/var/lib/vmtest-private/go\n' >/etc/systemd/system/vmtest-path.path
 printf '[Service]\nType=oneshot\nExecStart=/bin/sh -c "rm -f /var/lib/vmtest-private/go; echo fired >/run/vmtest-path"\n' >/etc/systemd/system/vmtest-path.service
-# Its socket's directory and the one above it are its user's, as sssd's.
-d=/var/lib/vmtest-nest
-install -d -o tester -g tester "$d" "$d/pipes"
+# Its socket's directory and the one above it are its user's, as sssd's. In
+# /run: the policy lets init_t make no socket in a var_lib_t directory.
+d=/run/vmtest-nest
+printf 'd %s 0755 tester tester\nd %s 0755 tester tester\n' "$d" "$d/pipes" >/etc/tmpfiles.d/vmtest-nest.conf
 printf '[Socket]\nListenStream=%s\nSocketMode=0600\nSocketUser=tester\nRemoveOnStop=yes\n[Install]\nWantedBy=sockets.target\n' "$d/pipes/s" >/etc/systemd/system/vmtest-nest.socket
 printf '[Service]\nUser=tester\nExecStart=/bin/sleep infinity\n' >/etc/systemd/system/vmtest-nest.service
 systemctl enable --no-reload vmtest-nest.socket
@@ -404,7 +405,7 @@ for p in $(sed -nE 's/^Listen(Stream|Datagram|SequentialPacket)=(\/[^ %]*)$/\2/p
 done
 [ -z "$x" ] && [ "$n" -ge 1 ] && ok "the sockets have their labels ($n not their directory's)" || bad "sockets' labels ($n not their directory's):$x"
 # A socket in its user's directories; then the user swaps one for a symlink.
-d=/var/lib/vmtest-nest o=/var/lib/vmtest-other
+d=/run/vmtest-nest o=/run/vmtest-other
 nest() { stat -c '%F %U %a' "$d/pipes/s" 2>&1; }
 until_ok '[ -S "$d/pipes/s" ]' 10
 [ "$(nest)" = "socket tester 600" ] && ok "a socket below its user's directories" || bad "$d/pipes/s: $(nest)"
