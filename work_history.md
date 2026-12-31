@@ -15786,3 +15786,26 @@ The owner asked whether 0.6.3 could be published with these fixes. v0.6.3 was ne
 2. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release (assets and NOTES.md).
 3. After 0.6.3: skalibs inside or a shared musl for s6-supervise and s6-log.
 4. Part 341's 2 to 4.
+
+## 2026-12-31, part 346: s6-supervise and s6-log with skalibs inside
+
+**Decided by the owner:** skalibs inside these two programs, glibc shared (part 345's question). Not musl: with a shared musl the saving would be about 32 MiB instead of 9, but at the cost of a second libc and skalibs built for both. Moving the core to musl isn't possible: it loads Fedora's libselinux, libpam and libseccomp at run time, which are built for glibc, and without libselinux the labelling and the access checks are skipped without an error.
+
+The branch is merged (36d91cc): specs in dist/rpm and the docs pairs only, no patch to skarnet's sources. It is after 094ce87, so not in v0.6.3.
+
+**Tests**, 0 failed, besides part 345's three VM modes: a VM on the s6 boot with the old s6 packages (`default` 137), SELinux enforcing, `dnf upgrade` to the new ones while it runs, exit 0. No service stopped by it (malcontent-timerd was gone and packagekit had come, both start on demand); restarts of chronyd, cups and NetworkManager, a stop and start of cups and a daemon-reload work, with old and new supervisors side by side. After the reboot no supervisor or logger has libskarnet.so mapped, no AVC denial, mcelog the only failed unit, as before it. RssAnon + swap + page tables: 337 processes 56.7 MB before, 333 processes 48.0 MB after, 24 kB less each. One run.
+
+The new packages are in ~/rpmbuild-skarnet-static/rpms. ~/rpmbuild-skarnet, the tests' default, still has the old ones: give `SKARNET_RPMS=` or build there again.
+
+The owner also asked why the docs call the security no better than systemd's, and for a plan. Proposed, not decided: take the capabilities from the timers', path units' and devices' processes; look at uresourced's writable /run; SELinux domains of our own; a split notify helper; fuzzing of what reads input; then fewer rights for initconvertd.
+
+### Current state
+
+0.6.2 is published. 0.6.3 (094ce87) is built and tested, not installed on the real machine, which runs 5d49ed4 and the old s6 packages. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: install 0.6.3 (part 345's 1) and, with it or later, the new s6 packages; reboot.
+2. Owner: push, and publish v0.6.3 on 094ce87 with ~/uinitconverter-release.
+3. The owner's word on the security plan.
+4. Part 341's 2 to 4.
