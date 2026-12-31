@@ -15930,3 +15930,21 @@ As in part 348; this part is for the version after 0.6.3 too. Local, not pushed:
 2. The security plan's 5 (one review of the runner's file operations as root on paths that a service's user can change) and 6 (cargo-deny at releases); 7 is the owner's decision.
 3. The next release: the changelog with parts 347 to 349, relay 0.4.0, the VM modes not run.
 4. Part 348's kinstall test; part 341's 2 to 4.
+
+## 2026-12-31, part 350: the runner's file operations as root, reviewed
+
+The security plan's 5 (part 347): one reading of what `uinitconverter-runner` and `uinitconverter-exec` do as root on paths that a service's ordinary user can change. No code changed; the results are in the owner's local notes, and what to fix is the owner's decision.
+
+- Read: the service directories, `EnvironmentFile=`, `PIDFile=`, `Standard*=file:`, ttys, `WorkingDirectory=`/`RootDirectory=`, PrivateTmp, the sandbox's mounts, the cgroup, the notify socket, the socket units' paths, the labels. Not read again: the mount units (part 324, F104, F102, F201) and what the other crates do as root.
+- The paths of the 545 units and drop-in sets installed on the owner's machine (326 paths) were compared with who owns the directories above them. Units of packages that aren't installed there weren't looked at.
+- Only tried as an ordinary user, in a copy outside the repository. No test suite was run, as nothing changed.
+
+### Current state
+
+As in part 349. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: part 347's 1, and what of this review is to be fixed.
+2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
+3. Part 349's 3 and 4.
