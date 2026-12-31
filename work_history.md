@@ -15948,3 +15948,33 @@ As in part 349. Local, not pushed: 5d49ed4 to this part.
 1. Owner: part 347's 1, and what of this review is to be fixed.
 2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
 3. Part 349's 3 and 4.
+
+## 2026-12-31, part 351: a socket's directory is held open
+
+Part 350's review found one case with real units: the six `sssd-*.socket` units (Fedora leaves them off) bind in `/var/lib/sss/pipes`, and both that directory and the one above it are sssd's. That user could put a symlink in the directory's place, and root's removal of the old socket, the bind and the label followed it. The owner asked for the plan to be reviewed by three adversarial agents (security, compatibility, scope), changed and then carried out.
+
+**What the reviews changed:**
+- The directory is opened with `owndir::open_file()` (O_PATH), not `make()`: that needs read permission and makes what is missing.
+- Looking the socket up by name again after the bind isn't enough, as the directory's owner can put one of their own there. The kernel is asked for the file that was bound (`SIOCUNIXFILE`, needs CAP_NET_ADMIN; without it there is no check).
+- `lsetfilecon()` on `/proc/self/fd/N` of the socket fails, and `label_as()` ignores errors: every socket would have lost its label unnoticed. It goes through the directory's descriptor and the name.
+- `ListenFIFO=`, `ListenSpecial=` and `Symlinks=` stay as they are: no unit needs a change there.
+
+**The change** (`uinitconverter-exec/src/socket.rs`, `Held`): the stale socket, label, mode and owner, and `RemoveOnStop=` go through the open directory. A symlink above the path is followed only where it and its directory are root's, or the start fails (docs/etc pair). `RemoveOnStop=` removes only a socket or a FIFO. `bind()` still gets the path itself, as `getsockname()` shows it to the service.
+
+**Tests**, 0 failed: cargo 291 (4 new); sandbox 760, with `SANDBOX_JOURNAL=no` and dbus-broker 797; VM `BUS=broker` `default` 185. Not run: the sandbox with `SANDBOX_JOURNAL=no` and dbus-daemon, the other VM modes, the real machine, sssd's own units.
+- New in the VM: every socket unit's socket has the policy's label (26 of them another than their directory's); a unit with a socket in two directories of its user's starts, and with one swapped for a symlink neither its stop nor its start touches what is behind it.
+- Do they find it? 9 bugs put into a copy, one at a time: the unit tests find all. A build without the walk and without the label fails the VM's checks for the stop, the start, the labels and the denials.
+- The first VM run failed on its own unit: the policy lets init_t make no socket in a `var_lib_t` directory. It is in `/run` now.
+
+Seen, older than this part, not changed: the two FIFOs of `dm-event.socket` are `init_var_run_t`, the policy says `lvm_var_run_t`. FIFOs are never labelled.
+
+### Current state
+
+0.6.2 is published; 0.6.3 (094ce87) is built and tested. The real machine runs 5d49ed4 and the old s6 packages. Parts 347 to 351 are for the version after 0.6.3. Local, not pushed: 5d49ed4 to this part.
+
+### Next steps
+
+1. Owner: part 347's 1.
+2. The security plan's 6 (cargo-deny at releases); 7 is the owner's decision.
+3. The next release: the changelog with parts 347 to 351, relay 0.4.0, the VM modes not run.
+4. The label of `dm-event.socket`'s FIFOs; part 348's kinstall test; part 341's 2 to 4.
