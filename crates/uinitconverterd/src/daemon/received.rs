@@ -441,9 +441,12 @@ impl Reader {
             b'B' => Endian::Big,
             _ => Endian::Little,
         };
-        let data = Data::new(&buf[..len], Context::new_dbus(endian, 0));
-        // Not if the header is too long for `buf`.
-        let (header, _) = data.deserialize::<Header<'_>>().ok()?;
+        let data = Data::new(buf[..len].to_vec(), Context::new_dbus(endian, 0));
+        // As zbus reads it: a message that it then skips brings nothing. Not if
+        // the header is too long for `buf`.
+        // SAFETY: it checks the header; the body isn't looked at.
+        let msg = unsafe { Message::from_bytes(data) }.ok()?;
+        let header = msg.header();
         let wanted = header.message_type() == MsgType::MethodCall
             && header.member().is_some_and(|m| TAKE_FDS.contains(&&**m));
         wanted.then(|| call(&header))
@@ -778,7 +781,10 @@ mod tests {
         }
 
         fn send(&mut self, m: &Message, fds: &[BorrowedFd<'_>]) {
-            let bytes = m.data();
+            self.send_raw(m.data(), fds)
+        }
+
+        fn send_raw(&mut self, bytes: &[u8], fds: &[BorrowedFd<'_>]) {
             // One message's descriptors come with its first byte.
             let numbers: Vec<RawFd> = fds.iter().map(|f| f.as_raw_fd()).collect();
             let mut control = [0u64; 130];
@@ -885,6 +891,32 @@ mod tests {
             let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
             assert!(fd >= 0);
             OwnedFd::from_raw_fd(fd as RawFd)
+        }
+    }
+
+    /// A message that zbus skips leaves nothing behind.
+    #[tokio::test]
+    async fn a_skipped_call_brings_nothing() {
+        let (mut peer, mut reader) = Peer::new();
+        let good = Message::method_call("/a", CALL)
+            .unwrap()
+            .interface("a.bcd")
+            .unwrap()
+            .sender(":1.7")
+            .unwrap()
+            .build(&(Fd::from(peer.0.try_clone().unwrap().as_fd()),))
+            .unwrap();
+        let mut raw = good.data().to_vec();
+        let at = raw.windows(5).position(|w| w == b"a.bcd").unwrap();
+        for bad in [false, true] {
+            if bad {
+                raw[at + 2] = b'.';
+            }
+            let (r, _w) = std::io::pipe().unwrap();
+            peer.send_raw(&raw, &[r.as_fd()]);
+            reader.message().await;
+            assert_eq!(lock(&reader.arrived.0).len(), usize::from(!bad));
+            lock(&reader.arrived.0).clear();
         }
     }
 

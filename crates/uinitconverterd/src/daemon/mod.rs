@@ -753,6 +753,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
             }
             m = async { current.as_mut().unwrap().1.next().await }, if current.is_some() => {
                 let Some(m) = m else {
+                    eprintln!("initconvertd: the connection to the bus has ended");
                     break;
                 };
                 let Ok(msg) = m else { continue };
