@@ -16071,3 +16071,46 @@ The owner asked for the security plan's 6 (part 347) now, and for a plan for wha
 
 1. Owner: the plan in the local notes, and its three questions.
 2. As in part 353: the next release, part 341's 2 to 4, no restart of `journal-relay` on the real machine until that release.
+
+## 2027-01-01, part 355: 0.7.0 built and tested: the security fixes, the limits of slices, where the timers stay in SELinux
+
+**Decided by the owner:**
+- Nothing is ever reported to other projects.
+- No SELinux domain of our own for timers, path units and devices; the most suitable of the policy's own.
+- The resource limits of slices are to be applied.
+- All of it, with part 354's plan, goes into the next release, 0.7.0.
+
+**The security fixes** (branch `security` from 094ce87, merged as b4666dc; the only base for a 0.6.4 if one is ever needed):
+- 538775d: zbus 5.19.2 (RUSTSEC-2026-0724, -0740, -0741). Any local user could end initconvertd, on either system bus. As zbus now skips an invalid message instead of ending the connection, `received.rs` leaves out that message's descriptors too. The end of the bus connection is logged.
+- 352cd79: `SetUnitProperties` and `SetProperties` read the values only after the authorization. One user's calls in progress may have 16 MiB together, besides the 256 calls.
+- Known and left: messages that wait for the lookup of the caller's uid aren't counted.
+
+**SELinux: they stay in init_t** (6291747, a comment only). The domains of Fedora's policy that may start the units, reach initconvertd and watch any path were searched with setools. init_t may start every unit file type but CoreOS's four. The fitting ones by name, crond_t and udev_t (the init_t transitions to both exist), are unconfined domains: about 2.2 million permissions against init_t's 221,000, among them reading shadow_t, home directories and SSH keys, and setenforce, none of which init_t has. No other confined domain can do the work, but for sysadm_t, which is an admin's, and glusterd_t, which may start only half as many of them and is allowed more otherwise. So a move would have loosened it.
+
+**The limits of slices** (b41afa8): `cgroup::make_slice()`.
+- `MemoryMax=`, `MemoryHigh=`, `CPUQuota=`, `CPUWeight=`, `IOWeight=`, `TasksMax=` of the slice's file and drop-ins, and of the slices above it. Named units: `user-.slice.d/10-defaults.conf` (TasksMax=33%), `system-cockpithttps.slice`, `system-xfs_healer.slice`.
+- Only when the slice's cgroup is made, so that uresourced's live values on it stay. A changed limit therefore needs the slice to be made again, mostly a reboot (docs/etc pair).
+- A slice without a file is a loaded unit now, as in systemd. gen puts every slice with a file or drop-ins into the database; `user-1000.slice` is found there through `user-.slice`.
+- `TasksMax=N%` was counted from pid_max alone; now from the smallest of pid_max, threads-max and a container's limit. The property `TasksMax` shows what the cgroup has.
+- Not applied, still in the report: `DevicePolicy=`, `DeviceAllow=`, `IPAddressDeny=`, `MemorySwapMax=` of a slice. No Fedora unit sets them.
+
+**Tests**, 0 failed, on 2aae38c:
+- cargo 301, fdstore 13, relay 19. cargo-deny (yanked, advisories): core and both standalone projects clean.
+- Sandbox 765, `SANDBOX_JOURNAL=no` 803, `SANDBOX_BUS=broker` 764, both 802. `confine-vm.sh` 166.
+- VM, test RPMs of 2aae38c with the new s6 packages, SELinux enforcing: `default` 209, with `BUS=broker` 209, `upgrade` from 0.6.3 120, `rollback` 224, `update` 250, `old-config` 99, `stuck` 239; `BOOT=s6` `session` 27, `lifecycle` 75, `confined` 7. `upgrade` with `BUS=broker` was run on b41afa8's RPMs only (the same code but the version): 120.
+- New checks: an unknown header flag and calls held by a polkit that never answers (`check.sh`; both fail with 0.6.3's daemon, the second also with zbus 5.19.2 alone); limits of slices (`confine-vm.sh`, and user-1000.slice in the VM); initconvertd restarted and killed with a session, a service, a scope and a timer running; after an upgrade's `init` the new daemon runs.
+- By hand, with the real polkit in the VM: 8 calls without interaction are refused at once. 8 from the session with interaction allowed waited 12 s: the daemon stayed at 11 MiB and answered another call. The dialog itself wasn't seen on a screenshot.
+- The first VM runs failed on the test's own faults: `$u` was reused in `check.sh`'s script, unit names came twice, and the script was edited while bash was still reading it. The VM runs use a copy of `tests/` now.
+
+**The release:** 2aae38c, not pushed. `packages/github-release.sh`, exit 0: ~/uinitconverter-release/assets has 8 RPMs (core 0.7.0-1.20261231235150.g2aae38c.fc45, fdstore 0.3.1, journal-relay 0.4.0) and SHA256SUMS, all sums right; a copy is in ~/uinitconverter-vm/rpmbuild/core-0.7.0. VM with these RPMs, 0 failed: `default` 209, `upgrade` from 0.6.3 with `BUS=broker` 120.
+
+### Current state
+
+0.6.3 is published and runs on the real machine. 0.7.0 (2aae38c) is built and tested, not installed on the real machine, not pushed, not published. Not tried: the real machine, SYSLOG=syslog-ng on this commit.
+
+### Next steps
+
+1. Owner: install 0.7.0 on the real machine, `sudo initconvert init --yes`, reboot, use it. Until the reboot no restart of `journal-relay` (part 348).
+2. Then push and publish v0.7.0 on 2aae38c in one sitting. Until then main isn't pushed. If 0.7.0 fails and isn't fixed within a day: 0.6.4 from the branch `security`.
+3. After the release: the conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+
