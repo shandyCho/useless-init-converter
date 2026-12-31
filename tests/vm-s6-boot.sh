@@ -246,9 +246,9 @@ s6-rc -a list | grep -qx uinitconverter-devices && ok "uinitconverter-devices is
 until_ok 'logs | grep "wanted by device" >/dev/null' 20 && ok "units wanted by devices were started ($(logs | grep "initconvertd: .* wanted by device" | sort -u | wc -l))" || bad "no unit wanted by a device was started: $(head -3 /run/uinitconverter/devices 2>&1 | tr '\n' ' ')"
 x=$(findmnt -no FSTYPE ~tester/vm-mnt; ls -d /run/uinitconverter-fstab* 2>/dev/null)
 [ "$x" = tmpfs ] && ok "fstab's mount point in a user's home is mounted once" || bad "fstab's mount point in a user's home: $x"
-u=$(systemd-escape -p --suffix=mount ~tester/vm-unit)
-x="$(systemctl start "$u" 2>&1; findmnt -no FSTYPE ~tester/vm-unit; ls -d /run/uinitconverter/mount.* 2>/dev/null; systemctl stop "$u" 2>&1; findmnt -no TARGET ~tester/vm-unit)"
-[ "$x" = tmpfs ] && ok "a .mount unit in a user's home is mounted once, and unmounted" || bad "$u: $x"
+unit=$(systemd-escape -p --suffix=mount ~tester/vm-unit)
+x="$(systemctl start "$unit" 2>&1; findmnt -no FSTYPE ~tester/vm-unit; ls -d /run/uinitconverter/mount.* 2>/dev/null; systemctl stop "$unit" 2>&1; findmnt -no TARGET ~tester/vm-unit)"
+[ "$x" = tmpfs ] && ok "a .mount unit in a user's home is mounted once, and unmounted" || bad "$unit: $x"
 w=$(logs | grep "uinitconverter early:" | sort -u)
 [ -z "$w" ] && ok "no early-boot warnings" || bad "early-boot warnings: $(echo "$w" | head -5 | tr '\n' ' ')"
 # The system bus (BUS=): its owner of org.freedesktop.DBus, and a service
@@ -280,8 +280,8 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
     *) d=rsyslogd other=syslog-ng ;;
     esac
     x=$(exe_of syslog)
-    u=${d%d}.service
-    grep -q "/system.slice/$u" "/proc/$(s6-svstat -p /run/service/syslog)/cgroup" && ok "$d runs with $u's settings" || bad "$d isn't in $u's cgroup: $(cat "/proc/$(s6-svstat -p /run/service/syslog)/cgroup")"
+    unit=${d%d}.service
+    grep -q "/system.slice/$unit" "/proc/$(s6-svstat -p /run/service/syslog)/cgroup" && ok "$d runs with $unit's settings" || bad "$d isn't in $unit's cgroup: $(cat "/proc/$(s6-svstat -p /run/service/syslog)/cgroup")"
     [ "$x" = "$d" ] && ok "$d runs (the s6 syslog service)" || bad "the s6 syslog service runs ${x:-nothing}, not $d"
     pgrep -f "^(/usr/s?bin/)?$other( |$)" >/dev/null && bad "$other runs too" || ok "no $other"
     tag="vmtest-$$-$RANDOM"
@@ -395,6 +395,35 @@ as touch "$d/go"
 until_ok '[ -s /run/vmtest-path ]' 20 && ok "a path unit sees into a user's closed directory" || bad "vmtest-path.path didn't start its unit: $(logs | grep vmtest-path | tail -3 | tr '\n' ' ')"
 systemctl stop vmtest-timer.timer vmtest-path.path 2>/dev/null
 rm -rf "$d"
+# The slices' limits: Fedora's user-.slice.d for every user's.
+x=$(grep -h '^TasksMax=' /usr/lib/systemd/system/user-.slice.d/*.conf | tail -1)
+n=$(($(cat /proc/sys/kernel/pid_max /proc/sys/kernel/threads-max | sort -n | head -1) * 33 / 100))
+[ "$x $(cat /sys/fs/cgroup/user.slice/user-$u.slice/pids.max) $(systemctl show -P TasksMax "user-$u.slice")" = "TasksMax=33% $n $n" ] \
+    && ok "user-$u.slice has its TasksMax= ($n)" || bad "user-$u.slice: $x: $(cat /sys/fs/cgroup/user.slice/user-$u.slice/pids.max), not $n; $(systemctl show -P TasksMax "user-$u.slice")"
+# initconvertd ends, on purpose or not: s6-supervise starts it again, and what
+# runs goes on under the new one.
+restarted() { # LABEL s6-svc-OPTION
+    local p0 x= s k=vmtest-$1
+    rm -f /run/vmtest-kept
+    systemd-run -q --unit=$k sleep 600
+    systemd-run -q --scope --unit=$k sleep 600 &
+    systemd-run -q --unit=$k-timer --on-active=12 sh -c 'echo fired >/run/vmtest-kept'
+    until_ok '[ "$(systemctl is-active $k.scope)" = active ]' 5
+    p0=$(pgrep -x initconvertd)
+    s6-svc "$2" /run/service/uinitconverterd
+    until_ok 'x=$(pgrep -x initconvertd) && [ "$x" != "$p0" ] && s6-svwait -U -t 1000 /run/service/uinitconverterd' 20 \
+        && ok "initconvertd $1: a new one is ready" || { bad "initconvertd $1: PID $p0, then ${x:-none}"; return; }
+    s=$(loginctl show-user tester -p Display --value)
+    x=$(systemctl is-active "user@$u.service" "$(loginctl show-session "$s" -p Scope --value)" $k.service $k.scope $k-timer.timer 2>&1 | sort | uniq -c | xargs)
+    [ "$x" = "5 active" ] && ok "initconvertd $1: the session, user@, a service, a scope and a timer are still active" || bad "initconvertd $1: $x"
+    until_ok '[ -s /run/vmtest-kept ]' 25 && ok "initconvertd $1: the timer starts its unit" || bad "initconvertd $1: the timer didn't start its unit"
+    systemctl stop $k.service $k.scope && ! pgrep -f '^/?[a-z/]*sleep 600$' >/dev/null \
+        && ok "initconvertd $1: the service and the scope stop" || bad "initconvertd $1: $(pgrep -af 'sleep 600' | xargs)"
+    systemctl stop $k-timer.timer 2>/dev/null
+    timeout 20 loginctl list-sessions --no-legend | grep -q tester && ok "initconvertd $1: logind answers" || bad "initconvertd $1: loginctl"
+}
+restarted "restarted" -r
+restarted "killed" -k
 # The sockets and FIFOs of the socket units have the policy's label, not the directory's.
 n=0 x= fifos=0
 for p in $(sed -nE 's/^Listen(Stream|Datagram|SequentialPacket|FIFO)=(\/[^ %]*)$/\2/p' /usr/lib/systemd/system/*.socket | sort -u); do
@@ -609,9 +638,14 @@ if [ -e /home/tester/in/upgrade-hook.sh ]; then
     bash /home/tester/in/upgrade-hook.sh 2>&1 | sed 's/^/   /'
 fi
 echo "== initconvert init --yes"
+p0=$(pgrep -x initconvertd)
 timeout 600 initconvert init --yes 2>&1 | tail -15 | sed 's/^/   /'
 echo "   init: exit ${PIPESTATUS[0]}"
 daemon
+# The old program doesn't run on, without its fixes, until the reboot.
+x=$(pgrep -x initconvertd)
+[ -n "$x" ] && [ "$x" != "$p0" ] && [ "$(readlink "/proc/$x/exe")" = /usr/libexec/uinitconverter/initconvertd ] \
+    && ok "init has started the new initconvertd" || bad "initconvertd: PID $p0, then ${x:-none}, $(readlink "/proc/$x/exe")"
 s=$(timeout 30 systemctl is-system-running 2>&1)
 case $s in running | degraded) ok "is-system-running: $s" ;; *) bad "is-system-running: $s" ;; esac
 echo "   holder in the live database: $([ -e /run/s6-rc/servicedirs/uinitconverter-units ] && echo yes || echo no)"
