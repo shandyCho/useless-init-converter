@@ -173,6 +173,13 @@ for v in "" SANDBOX_JOURNAL=no SANDBOX_BUS=broker; do
 done
 ```
 
+And the dependencies' known vulnerabilities, with
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`cargo install cargo-deny`):
+
+```sh
+for m in Cargo.toml standalone/*/Cargo.toml; do cargo deny --manifest-path "$m" check -D yanked advisories; done
+```
+
 Then the VM runs from section 1 on RPMs of this tree, and at least one real
 boot when the change touches the boot.
 

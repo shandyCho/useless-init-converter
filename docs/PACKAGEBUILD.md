@@ -158,6 +158,13 @@ for v in "" SANDBOX_JOURNAL=no SANDBOX_BUS=broker; do
 done
 ```
 
+의존성의 알려진 취약점도 [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)로
+확인합니다(`cargo install cargo-deny`):
+
+```sh
+for m in Cargo.toml standalone/*/Cargo.toml; do cargo deny --manifest-path "$m" check -D yanked advisories; done
+```
+
 그다음 이 트리로 만든 RPM으로 1절의 VM 실행을 하고, 부팅에 관련된 변경이면 실제 부팅도 한 번 이상
 해 봅니다.
 
