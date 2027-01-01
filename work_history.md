@@ -16331,3 +16331,23 @@ Two open items of part 358, which the owner chose, and a bug that came up on the
 1. The next release: the changelog with this part, the VM modes, cargo-deny, `docs/code-map/render.py --check` and the document's tabs.
 2. Seen once in three VM runs (`stuck`), cause unknown: the stop of `user-runtime-dir@1000` took 2.1 s at shutdown.
 3. zbus 6 only when an advisory has no fix in 5.x. Put off by the owner: licences.
+
+## 2027-01-01, part 362: escapes in the names of `[Install]`
+
+The owner asked whether more bugs are left. Part 361's item 3 had a sibling, found by comparing with systemd 262 in scratch directories, and the owner chose to fix it.
+
+**The fix** (c33c59e): `enable` made `srv-a-b.mount.wants/` for `WantedBy=srv-a\x2db.mount`, so the mount didn't bring the service. `WantedBy=`, `RequiredBy=`, `UpheldBy=` and `Alias=` keep the escapes now and lose quotes, as `systemctl --root=DIR enable` shows. One Fedora unit here has such a name: `qemu-guest-agent.service` (a device; udev's `SYSTEMD_WANTS` names the service too).
+- **Left as they are:** `Also=` and `Sockets=`. systemd itself can't read an escaped name there (`al\x2dso` becomes `alx2dso`), so no unit can have one.
+- A link that an older version made under the wrong name stays until `disable`, which finds links by what they point to.
+
+**Not a bug:** `is-enabled qemu-guest-agent.service` says `disabled` although Fedora's link is there: the s6 set decides (`set_file_state()`).
+
+**Tests**, 0 failed: cargo core 309 (1 new, which fails without the fix); sandbox default, `SANDBOX_JOURNAL=no` and `SANDBOX_BUS=broker`, as many checks as in part 361. Not run: the VM modes, the real machine.
+
+### Current state
+
+As in part 361, with this commit besides.
+
+### Next steps
+
+As in part 361.
