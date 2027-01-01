@@ -134,7 +134,15 @@ pub fn enable(
                 make_link(&link, &fragment, force, &mut changes)?;
             }
         }
-        for alias in unit.get_words("Install", "Alias") {
+        let instance = loader::parse_name(&inst_name).and_then(|n| n.instance);
+        for mut alias in unit.get_words("Install", "Alias") {
+            // As systemd: an instance's alias that is a template's name is
+            // that template's instance (autovt@.service of getty@tty3).
+            if let (Some(p), Some(i)) = (loader::parse_name(&alias), &instance) {
+                if p.is_template {
+                    alias = format!("{}@{i}.{}", p.prefix, p.suffix);
+                }
+            }
             make_link(&dir.join(valid(alias)?), &fragment, force, &mut changes)?;
         }
         todo.extend(unit.get_words("Install", "Also"));
@@ -159,13 +167,12 @@ pub fn disable(cfg: &Config, names: &[String], runtime: bool) -> Result<Vec<Chan
             continue;
         }
         let unit = ld.load(&n);
+        // Not the unit's file nor its aliases: the one is a template's for
+        // all its instances, the others may be another unit's by now. The
+        // links to this unit are found by what they point to.
+        targets.insert(unit.id.clone());
         if unit.is_loaded() {
-            targets.extend(unit.names.iter().cloned());
-            if let Some(f) = &unit.fragment {
-                targets.insert(basename(&f.display().to_string()));
-            }
             todo.extend(unit.get_words("Install", "Also"));
-            targets.extend(unit.get_words("Install", "Alias"));
         }
     }
 
@@ -712,6 +719,54 @@ mod tests {
         }
         assert!(etc.join("ok.service.wants/want@ok.service").is_symlink());
         assert_eq!(fs::read_dir(&tmp).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// What `systemctl --root=` (262) leaves of the same links.
+    #[test]
+    fn disable_takes_the_units_own_links() {
+        let tmp = std::env::temp_dir().join(format!("uinitconverter-dis-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let (etc, lib) = (tmp.join("etc"), tmp.join("lib"));
+        for d in [&etc, &lib] {
+            fs::create_dir_all(d).unwrap();
+        }
+        for (n, install) in [
+            ("g@.service", "WantedBy=a.target\nAlias=av@.service\n"),
+            ("dm1.service", "Alias=dm.service\nAlso=dm1.socket\n"),
+            ("dm1.socket", "WantedBy=s.target\n"),
+            ("dm2.service", "Alias=dm.service\n"),
+        ] {
+            let text = format!("[Service]\nExecStart=/bin/true\n[Install]\n{install}");
+            fs::write(lib.join(n), text).unwrap();
+        }
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![etc.clone(), lib];
+        cfg.runtime_unit_dir = tmp.join("run");
+        let on = |n: &str| enable(&cfg, &[n.to_string()], false, true).unwrap();
+        let off = |n: &str| disable(&cfg, &[n.to_string()], false).unwrap();
+        let has = |p: &str| etc.join(p).is_symlink();
+        for i in [1, 2] {
+            on(&format!("g@{i}.service"));
+            assert!(has(&format!("av@{i}.service")));
+        }
+        off("g@1.service");
+        assert!(!has("a.target.wants/g@1.service") && has("a.target.wants/g@2.service"));
+        assert_eq!(
+            unit_file_state(&cfg, "g@2.service").as_deref(),
+            Ok("enabled")
+        );
+        // The template: every instance.
+        off("g@.service");
+        assert!(!has("a.target.wants/g@2.service"));
+        // Its own alias goes, one that another unit has taken stays.
+        on("dm1.service");
+        assert!(has("dm.service") && has("s.target.wants/dm1.socket"));
+        on("dm2.service");
+        off("dm1.service");
+        assert!(has("dm.service") && !has("s.target.wants/dm1.socket"));
+        off("dm2.service");
+        assert!(!has("dm.service"));
         let _ = fs::remove_dir_all(&tmp);
     }
 
