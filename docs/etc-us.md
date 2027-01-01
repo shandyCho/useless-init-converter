@@ -330,7 +330,7 @@ units give them.
 - `OnCalendar=` with the full `systemd.time(7)` syntax: weekdays, lists, ranges, `/step` repetitions, `~` (days from the end of the month), the shorthands, and `UTC` or IANA time zones. Around a DST change it elapses as systemd does (a skipped time never, a repeated time once).
 - `OnBootSec=`, `OnStartupSec=`, `OnActiveSec=`, `OnUnitActiveSec=`, `OnUnitInactiveSec=`.
 - `Persistent=` (catches up a missed run; counted from the first start, as systemd does. The missed run starts at once with the timer, `RandomizedDelaySec=` does not delay it), `RandomizedDelaySec=`, `FixedRandomDelay=`, `Unit=`.
-- `systemctl list-timers` and `systemctl status x.timer` show next and last elapse.
+- `systemctl list-timers` and `systemctl status x.timer` show next and last elapse. After a boot, `LAST` of a timer with `Persistent=yes` is its last run before it; that of any other is empty until it runs, as with systemd.
 
 **Failure semantics.** s6-rc has no soft dependencies: depending on a bundle
 means depending on every service in it, so one failing wanted unit would stop

@@ -310,7 +310,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `systemd.time(7)` 문법 전체를 지원하는 `OnCalendar=`: 요일, 목록, 범위, `/step` 반복, `~`(월말 기준 날짜), 축약형, `UTC` 또는 IANA 시간대. DST 변경 전후에는 systemd와 똑같이 동작합니다(건너뛴 시각은 실행하지 않고, 반복되는 시각은 한 번만 실행).
 - `OnBootSec=`, `OnStartupSec=`, `OnActiveSec=`, `OnUnitActiveSec=`, `OnUnitInactiveSec=`.
 - `Persistent=`(놓친 실행을 보충. systemd처럼 첫 시작 때부터 셉니다. 놓친 실행은 타이머가 시작할 때 바로 하며 `RandomizedDelaySec=`로 늦추지 않습니다), `RandomizedDelaySec=`, `FixedRandomDelay=`, `Unit=`.
-- `systemctl list-timers`와 `systemctl status x.timer`가 다음/마지막 실행 시각을 보여줍니다.
+- `systemctl list-timers`와 `systemctl status x.timer`가 다음/마지막 실행 시각을 보여줍니다. 부팅한 뒤 `Persistent=yes`인 타이머의 `LAST`는 부팅 전의 마지막 실행이고, 나머지는 systemd처럼 한 번 돌 때까지 비어 있습니다.
 
 **실패 처리 방식.** s6-rc에는 약한(soft) 의존성이 없습니다. 번들에 의존한다는 것은
 그 안의 모든 서비스에 의존한다는 뜻이므로, 요구 수준이 약한(wanted) 유닛 하나가 실패해도

@@ -22,6 +22,7 @@ struct Runner 타이머 하나의 실행 상태: 설정, 시작할 유닛, 기�
 fn persistent_stamp `Persistent=` 기록 파일의 경로.
 fn read_stamp 마지막 실행 시각을 읽는다.
 fn write_stamp 마지막 실행 시각을 쓴다.
+fn restore_last_trigger 부팅 뒤 `list-timers`의 LAST에 부팅 전의 마지막 실행을 넣는다. 미래의 시각은 쓰지 않는다.
 fn Runner::next 다음 실행 시각을 실제 시각과 단조 시각으로 구한다.
 fn Runner::random_delay `RandomizedDelaySec=`의 지연을 정한다. 같은 목표 시각에는 같은 값을 쓴다.
 fn Runner::trigger 데몬에 유닛 시작을 부탁하고, 받아들여졌을 때만 실행 기록을 남긴다.

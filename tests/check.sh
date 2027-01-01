@@ -534,7 +534,7 @@ sleep 0.5
 call StartUnit ss refused.path replace
 sleep 5
 expect_state refused.timer active/waiting
-expect_eq "a refused start is no trigger" "$(prop refused.timer Timer LastTriggerUSec) $(cat "$W/state/timers/refused.timer")" "0 1000000000000000"
+expect_eq "a refused start is no trigger" "$(prop refused.timer Timer LastTriggerUSec) $(cat "$W/state/timers/refused.timer")" "1000000000000000 1000000000000000"
 grep -q 'uinitconverter\[refused.timer\]: starting no-such-unit.service failed' "$W/svscan.log" && ok "the timer says that its start was refused" || bad "refused.timer says nothing"
 expect_eq "the path unit says it once, not at every try" "$(grep -c 'uinitconverter\[refused.path\]: .*no-such-unit.service' "$W/svscan.log")" 1
 call StopUnit ss refused.timer replace

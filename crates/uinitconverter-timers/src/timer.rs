@@ -33,6 +33,15 @@ fn write_stamp(cfg: &Config, timer: &str, usec: u64) {
     }
 }
 
+/// As systemd: a Persistent= timer's last run is known after a reboot too
+/// (`systemctl list-timers`). Not one in the future, from when the clock was
+/// wrong: next() would wait for it.
+fn restore_last_trigger(st: &UnitState, stamp: Option<u64>, now: u64) {
+    if let Some(last) = stamp.filter(|t| *t < now && st.get_u64(LAST_TRIGGER) == 0) {
+        st.set(LAST_TRIGGER, &last.to_string());
+    }
+}
+
 struct Runner {
     cfg: Config,
     timer: Unit,
@@ -211,6 +220,9 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
     st.clear(ELAPSED);
     st.stamp(crate::state::keys::ACTIVE_ENTER);
     let target_st = state::for_unit(&cfg.run_dir, &target);
+    let persistent = timer.get_bool("Timer", "Persistent", false);
+    let stamp = persistent.then(|| read_stamp(&cfg, &timer.id)).flatten();
+    restore_last_trigger(&st, stamp, util::now_realtime_usec());
 
     // From here on: its own files (root's) and the daemon.
     util::keep_capabilities(CapabilitySet::empty());
@@ -249,8 +261,8 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
         let mut conn: Option<zbus::Connection> = None;
 
         // Persistent=yes: catch up on an elapse missed while the timer was down.
-        if r.timer.get_bool("Timer", "Persistent", false) {
-            if let Some(last) = read_stamp(&r.cfg, &r.timer.id) {
+        if persistent {
+            if let Some(last) = stamp {
                 let missed = calendars(&r.timer).iter().any(|(_, s)| {
                     s.as_ref()
                         .and_then(|s| s.next_after((last / 1_000_000) as i64))
@@ -334,4 +346,28 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
             tokio::time::sleep(Duration::from_micros(wait.min(30_000_000))).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stamp_is_the_last_trigger_after_a_boot() {
+        let dir = std::env::temp_dir().join(format!("uinit-timer-{}", std::process::id()));
+        let st = state::for_unit(&dir, "x.timer");
+        st.ensure();
+        let after = |stamp, now| {
+            restore_last_trigger(&st, stamp, now);
+            st.get_u64(LAST_TRIGGER)
+        };
+        assert_eq!(after(None, 100), 0);
+        assert_eq!(after(Some(200), 100), 0, "a stamp in the future");
+        assert_eq!(after(Some(50), 100), 50);
+        // The timer restarts: what it has recorded since the boot stays.
+        st.set(LAST_TRIGGER, "70");
+        assert_eq!(after(Some(50), 100), 70);
+        assert_eq!(st.get_u64(LAST_TRIGGER_MONO), 0, "not since this boot");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
