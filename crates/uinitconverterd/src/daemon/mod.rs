@@ -61,7 +61,7 @@ const SELF_UNIT_PATH: &str = "/org/freedesktop/systemd1/unit/self";
 const JOB_PREFIX: &str = "/org/freedesktop/systemd1/job/";
 const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 
-use uinitconverter_base::config::UINITCONVERTER_IFACE;
+use uinitconverter_base::config::{SYSLOG_SERVICE, UINITCONVERTER_IFACE};
 
 use errors::*;
 use jobs::*;
@@ -112,6 +112,8 @@ pub struct Daemon {
     /// The last start job of each unit, by when it finished (start_seq),
     /// and its result: a start merged into it (execute_job) gets the same.
     last_start: Mutex<HashMap<String, (u64, &'static str)>>,
+    /// stop_dynamic_at_shutdown() has run.
+    instances_told: std::sync::atomic::AtomicBool,
     /// Finished start jobs, counted.
     start_seq: std::sync::atomic::AtomicU64,
     pub index: RwLock<Index>,
@@ -619,6 +621,7 @@ pub async fn run(cfg: Config, bus: Bus, ready_fd: Option<i32>) -> Result<(), Str
         cfg,
         conn: RwLock::new(Some(first.0.clone())),
         last_start: Mutex::new(HashMap::new()),
+        instances_told: std::sync::atomic::AtomicBool::new(false),
         start_seq: std::sync::atomic::AtomicU64::new(0),
         jobs: Mutex::new(BTreeMap::new()),
         next_job: AtomicU32::new(0),

@@ -10,6 +10,7 @@ use super::{held, Daemon};
 use crate::config::runner_cmd;
 use crate::index::{stop_atom, Kind};
 use crate::loader::Unit;
+use crate::servicedir::Timings;
 use crate::state::{self, keys};
 use crate::tools;
 use crate::util;
@@ -207,7 +208,8 @@ impl Daemon {
         old_pid: Option<u32>,
     ) -> &'static str {
         let started_at = began.at;
-        let deadline = Instant::now() + Self::start_timeout(unit);
+        let mut deadline = Instant::now() + Self::start_timeout(unit);
+        let mut ended = false;
         let st = state::for_unit(&self.cfg.run_dir, id);
         loop {
             // Ran and exited already, now waiting for socket activity again.
@@ -218,10 +220,26 @@ impl Daemon {
                 if sv.up && sv.ready && old_pid.map(|o| o != sv.pid).unwrap_or(true) {
                     return "done";
                 }
+                // The time of the start begins when the last run's `finish`
+                // has ended: its ExecStopPost= has TimeoutStopSec=.
+                let finishing = !sv.up && sv.pid != 0;
+                if finishing && !ended {
+                    deadline = Instant::now() + Self::start_timeout(unit);
+                }
+                ended |= !finishing && old_pid != Some(sv.pid);
+                // Like systemd: a service that became active during this job
+                // and died afterwards still completed its start job. Seen
+                // before its `finish` ends, unless an ExecStartPost= failed:
+                // a start meanwhile is another one.
+                let became_active = st.get_u64(keys::ACTIVE_ENTER) >= started_at;
+                let failed = || {
+                    st.get(keys::RESULT)
+                        .is_some_and(|r| state::result::is_failure(&r))
+                };
+                if finishing && became_active && !failed() {
+                    return "done";
+                }
                 if !sv.up && !sv.wanted_up {
-                    // Like systemd: a service that became active during this
-                    // job and died afterwards still completed its start job.
-                    let became_active = st.get_u64(keys::ACTIVE_ENTER) >= started_at;
                     return if st.has(keys::CONDITION_FAILED)
                         || became_active
                         || Self::exited_cleanly_during(&st, unit, started_at)
@@ -354,6 +372,8 @@ impl Daemon {
                     if matches!(unit.utype(), "mount" | "swap") {
                         let st = self.unit_status(id, &active, unit).await;
                         if st.active == "active" {
+                            // Mounted by hand since a start that failed.
+                            state::for_unit(&self.cfg.run_dir, id).clear_failed_start();
                             return "done";
                         }
                         return if self.run_runner(runner_cmd::UP, id, None).await {
@@ -554,8 +574,10 @@ impl Daemon {
         if kind == Kind::Oneshot {
             let arg = crate::index::unit_arg(id);
             let arg: Vec<&str> = arg.split(' ').collect();
-            let limit = Duration::from_micros(unit.stop_timeout_usec().min(86_400_000_000))
-                + Duration::from_secs(10);
+            let limit = match Timings::of(unit).down_ms {
+                0 => Duration::MAX,
+                ms => Duration::from_millis(ms),
+            };
             let mut told = Vec::new();
             loop {
                 let run: Vec<u32> = util::starting_oneshots(&self.cfg.live_dir)

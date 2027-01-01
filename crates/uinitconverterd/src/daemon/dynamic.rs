@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::process::Command;
@@ -18,6 +19,7 @@ use super::{held, Daemon};
 use crate::config::runner_cmd;
 use crate::index::Kind;
 use crate::loader::{self, Unit};
+use crate::servicedir::Timings;
 use crate::tools;
 
 pub struct Dynamic {
@@ -135,12 +137,9 @@ impl Daemon {
         let e = |e: std::io::Error| e.to_string();
         // The same scripts and timings as the database's longruns (gen);
         // `down`: s6-svlink -d links it down, dyn_start brings it up.
-        for (name, text, exec) in crate::servicedir::longrun_files(
-            &self.cfg,
-            id,
-            &crate::servicedir::Timings::of(unit),
-            false,
-        ) {
+        for (name, text, exec) in
+            crate::servicedir::longrun_files(&self.cfg, id, &Timings::of(unit), false)
+        {
             write(dir.join(name), &text, exec).map_err(e)?;
         }
         write(dir.join("down"), "", false).map_err(e)?;
@@ -334,7 +333,22 @@ impl Daemon {
                 || st.has(crate::state::keys::DEPENDENCY_FAILED)
                 || st.has(crate::state::keys::START_FAILED)
                 || st.has(crate::state::keys::PARKED);
-            let sv = self.svstat(id).await.unwrap_or_default();
+            let mut sv = self.svstat(id).await.unwrap_or_default();
+            // A stop gave it up, or is still at it: the process that is
+            // ending isn't this start's.
+            if sv.up && !sv.wanted_up {
+                let ms = Timings::of(unit).down_ms;
+                let _ = Command::new(tools::path("s6-svwait"))
+                    .args(["-D", "-t", &ms.to_string()])
+                    .arg(self.scandir(id))
+                    .status()
+                    .await;
+                sv = self.svstat(id).await.unwrap_or_default();
+                if sv.up && !sv.wanted_up {
+                    eprintln!("initconvertd: start {id}: its last run hasn't ended");
+                    return "timeout";
+                }
+            }
             if sv.up && parked {
                 let started_at = crate::util::now_realtime_usec();
                 let r = self.restart_longrun(id, unit, sv.pid).await;
@@ -412,7 +426,10 @@ impl Daemon {
                 continue;
             }
             let (_, du) = self.load_unit(&dep);
-            Box::pin(self.dyn_stop_seen(&dep, &du, seen)).await;
+            let r = Box::pin(self.dyn_stop_seen(&dep, &du, seen)).await;
+            if r != "done" {
+                eprintln!("initconvertd: stopping {id}: {dep} is still up ({r})");
+            }
         }
         self.dyn_stop_alone(id, unit).await
     }
@@ -422,7 +439,8 @@ impl Daemon {
         self.dyn_remove(id, unit).await
     }
 
-    /// dyn_stop() of `id` alone: its dependents stay.
+    /// dyn_stop() of `id` alone: its dependents stay. "timeout": it is still
+    /// up, and stays an instance, which another stop finds.
     async fn dyn_remove(&self, id: &str, unit: &Unit) -> &'static str {
         let Some(kind) = self.dynamic_kind(id) else {
             return "done";
@@ -447,11 +465,17 @@ impl Daemon {
             self.run_runner(runner_cmd::STOP_EXEC, id, Some(sv.pid))
                 .await;
         }
+        let ms = Timings::of(unit).down_ms;
         let stop = Command::new(tools::path("s6-svc"))
-            .args(["-wD", "-d", "-T", "120000"])
+            .args(["-wD", "-d", "-T", &ms.to_string()])
             .arg(self.scandir(id))
             .status();
-        let _ = tokio::join!(stop, self.signal_rest_at_stop(id, unit, true));
+        let (stop, _) = tokio::join!(stop, self.signal_rest_at_stop(id, unit, true));
+        // s6-svc's exit code for -T. Any other failure: nothing supervises it.
+        if stop.is_ok_and(|s| s.code() == Some(99)) {
+            eprintln!("initconvertd: stop {id}: still up after {ms} ms");
+            return "timeout";
+        }
         if let Ok(scan) = fs::canonicalize(self.cfg.live_dir.join("scandir")) {
             // With a limit: s6-svscan doesn't end the supervisors while an
             // entry of the scan directory can't be stat'ed, and this stop,
@@ -522,19 +546,32 @@ impl Daemon {
         if !self.svstat(id).await.is_some_and(|sv| down_since(&sv)) {
             return false;
         }
-        self.dyn_remove(id, unit).await;
-        true
+        self.dyn_remove(id, unit).await == "done"
     }
 
-    /// Shutdown: s6-rc doesn't know the on-demand instances, so run their
-    /// ExecStop= here, as systemd stops every unit (systemd-backlight@ saves
-    /// the brightness then): active oneshots, and longruns that have one
-    /// (the others just get the final kill). rc.shutdown asks for this first
-    /// (StopInstances), while logind and the bus still run; the SIGTERM from
-    /// s6-rc runs it again for what is left. Instances started by an earlier
-    /// daemon come from load_dynamic().
+    /// Shutdown: s6-rc doesn't know the on-demand instances, so stop them
+    /// here, as systemd stops every unit (systemd-backlight@ saves the
+    /// brightness then). rc.shutdown asks for this first (StopInstances),
+    /// while logind and the bus still run; the SIGTERM from s6-rc runs it
+    /// again for what is left, which has had its time. Instances started by
+    /// an earlier daemon come from load_dynamic(). rc.shutdown waits 120 s
+    /// for the first, and gives s6-rc 180 s for all it stops.
     pub(super) async fn stop_dynamic_at_shutdown(&self) {
-        self.stop_scopes_at_shutdown().await;
+        let again = self.instances_told.swap(true, Ordering::SeqCst);
+        let limit = Duration::from_secs(if again { 10 } else { 110 });
+        let stop = async {
+            self.stop_scopes_at_shutdown().await;
+            self.stop_instances_at_shutdown().await;
+        };
+        if tokio::time::timeout(limit, stop).await.is_err() {
+            eprintln!("initconvertd: shutdown: instances are still stopping after {limit:?}");
+        }
+    }
+
+    /// Active oneshots, and longruns but those that systemd leaves to its
+    /// final kill: mdmon@ (DefaultDependencies=no, no Conflicts= with
+    /// shutdown.target) has to outlive whatever still writes to its array.
+    async fn stop_instances_at_shutdown(&self) {
         let ids: Vec<String> = self
             .dynamic
             .lock()
@@ -542,14 +579,7 @@ impl Daemon {
             .iter()
             .filter(|(_, d)| d.kind == Kind::Longrun || d.active)
             .map(|(n, d)| (n.clone(), d.kind))
-            .filter(|(n, kind)| {
-                *kind != Kind::Longrun
-                    || !self
-                        .load_unit(n)
-                        .1
-                        .get_all("Service", "ExecStop")
-                        .is_empty()
-            })
+            .filter(|(n, kind)| *kind != Kind::Longrun || stops_at_shutdown(&self.load_unit(n).1))
             .map(|(n, _)| n)
             .collect();
         // Groups that share no dependent stop at once, as systemd stops every
@@ -630,6 +660,9 @@ impl Daemon {
                 } else {
                     Box::pin(self.do_stop(&cid, &cu)).await
                 };
+                if r != "done" {
+                    eprintln!("initconvertd: start {id}: {cid} is still up ({r})");
+                }
                 // A stop like any other: PartOf=/BindsTo= units follow (the
                 // GNOME session's logout is exactly this).
                 if r == "done" {
@@ -643,6 +676,17 @@ impl Daemon {
             }
         }
     }
+}
+
+/// Whether the shutdown stops an on-demand longrun: see
+/// stop_instances_at_shutdown(). One with an ExecStop= in any case.
+fn stops_at_shutdown(unit: &Unit) -> bool {
+    unit.get_bool("Unit", "DefaultDependencies", true)
+        || unit
+            .get_words("Unit", "Conflicts")
+            .iter()
+            .any(|c| c == "shutdown.target")
+        || !unit.get_all("Service", "ExecStop").is_empty()
 }
 
 /// Split `ids` into groups whose units (by `closure`: a unit and its

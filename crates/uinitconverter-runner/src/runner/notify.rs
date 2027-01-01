@@ -36,7 +36,17 @@ pub(super) extern "C" fn wake_signal(_: libc::c_int) {
     WOKEN.store(true, SeqCst);
 }
 
+/// KillSignal=, and whether a signal that ends the service has come: see
+/// Runner::forward_signals() and remain().
+pub(super) static KILL_SIGNAL: AtomicI32 = AtomicI32::new(libc::SIGTERM);
+pub(super) static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(super) extern "C" fn forward_signal(sig: libc::c_int) {
+    if [libc::SIGTERM, libc::SIGINT, libc::SIGQUIT].contains(&sig)
+        || sig == KILL_SIGNAL.load(SeqCst)
+    {
+        TOLD.store(true, SeqCst);
+    }
     let pid = FORWARD_PID.load(SeqCst);
     let fd = FORWARD_FD.load(SeqCst);
     let none = std::ptr::null::<libc::siginfo_t>();
@@ -668,7 +678,8 @@ impl Runner {
                 unsafe { libc::write(fd, b"\n".as_ptr() as *const libc::c_void, 1) };
             }
             if n == 0 {
-                self.after_ready(main_pid);
+                // This process's child, if it forked one.
+                self.after_ready(self.st.process(keys::MAIN_PID).unwrap_or(main_pid));
             }
         })?;
         unsafe { libc::close(r) };

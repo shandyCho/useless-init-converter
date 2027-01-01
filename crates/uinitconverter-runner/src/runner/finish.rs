@@ -23,18 +23,18 @@ impl Runner {
             }
             return 0;
         }
-        let status = if exit_code == 256 || exit_code < 0 && signum > 0 {
+        // The main process ended before, cleanly: exec_main_ended().
+        let remained = self.st.take(keys::EXITED);
+        let status = if remained {
+            Status::Exited(0)
+        } else if exit_code == 256 || exit_code < 0 && signum > 0 {
             Status::Killed(signum)
         } else {
             Status::Exited(exit_code)
         };
-        self.st.stamp(keys::EXEC_MAIN_EXIT);
-        let (code, val) = match status {
-            Status::Exited(c) => (1, c),
-            Status::Killed(s) => (2, s),
-        };
-        self.st.set(keys::EXEC_MAIN_CODE, &code.to_string());
-        self.st.set(keys::EXEC_MAIN_STATUS, &val.to_string());
+        if !remained {
+            self.exec_main_ended(status);
+        }
         self.st.stamp(keys::ACTIVE_EXIT);
 
         let requested_restart = self.st.has(keys::RESTART_REQUESTED);
@@ -169,6 +169,10 @@ impl Runner {
             self.st.set(keys::SOCKET_WAIT, "1");
             return 0;
         }
+        // A start that came while this ran: 125 would undo its `s6-svc -u`.
+        if self.st.has(keys::START_REQUESTED) {
+            return 0;
+        }
         125
     }
 
@@ -190,6 +194,16 @@ impl Runner {
             }
             std::thread::sleep(left.min(std::time::Duration::from_millis(100)));
         }
+    }
+
+    pub(super) fn exec_main_ended(&self, status: Status) {
+        self.st.stamp(keys::EXEC_MAIN_EXIT);
+        let (code, val) = match status {
+            Status::Exited(c) => (1, c),
+            Status::Killed(s) => (2, s),
+        };
+        self.st.set(keys::EXEC_MAIN_CODE, &code.to_string());
+        self.st.set(keys::EXEC_MAIN_STATUS, &val.to_string());
     }
 
     pub(super) fn is_clean(&self, status: Status) -> bool {
@@ -228,7 +242,9 @@ impl Runner {
         };
         kill_leftovers();
         if !self.never_started() {
+            self.limit_stop();
             let _ = self.run_list("ExecStopPost", &env);
+            self.deadline.set(None);
         }
         kill_leftovers();
         if let Some(sock) = self.st.get(keys::NOTIFY_SOCKET) {

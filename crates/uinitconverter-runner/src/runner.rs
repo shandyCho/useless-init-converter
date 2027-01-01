@@ -300,6 +300,7 @@ impl Runner {
             keys::DEPENDENCY_FAILED,
             keys::PARKED,
             keys::EXTEND_UNTIL,
+            keys::EXITED,
             // A new run starts with a clean result, as systemd's
             // service_start() does; otherwise the exit handler keeps a
             // previous run's failure.
@@ -569,8 +570,9 @@ impl Runner {
         if let (Some(service), true) = (self.unit.get("Service", "PAMName"), self.is_root) {
             return self.exec_with_pam(&service, &main);
         }
-        if matches!(ty.as_str(), "notify" | "notify-reload")
-            && self.unit.get("Service", "NotifyAccess").as_deref() == Some("all")
+        if self.remains()
+            || matches!(ty.as_str(), "notify" | "notify-reload")
+                && self.unit.get("Service", "NotifyAccess").as_deref() == Some("all")
         {
             return self.run_guarded(&main);
         }

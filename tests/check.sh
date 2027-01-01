@@ -174,6 +174,8 @@ expect_state sock.service inactive/dead
 [ -S "$R/test.sock" ] && ok "sock.socket listens at boot" || bad "no $R/test.sock at boot"
 [ ! -e "$R/sock.out" ] && ok "sock.service not started at boot (on demand)" || bad "sock.service ran at boot"
 
+# jobs STEP...: see tests/jobs.py.
+jobs() { python3 "$(dirname "$0")/jobs.py" "unix:path=$R/bus" "$@"; }
 section "start jobs (in parallel)"
 for u in dep.service failing.service flappy.service cond.service sock.service forking.service reloadable.service; do
     call StartUnit ss "$u" replace &
@@ -527,6 +529,8 @@ expect_state later.timer active/waiting
 next=$(prop later.timer Timer NextElapseUSecRealtime)
 [ "$next" -ge 4070800000000000 ] && ok "far-future NextElapseUSecRealtime=$next" || bad "later.timer next=$next"
 call StartUnit ss refused.timer replace
+# Apart: what two processes write to the log at once mixes within a line.
+sleep 0.5
 call StartUnit ss refused.path replace
 sleep 5
 expect_state refused.timer active/waiting
@@ -535,6 +539,19 @@ grep -q 'uinitconverter\[refused.timer\]: starting no-such-unit.service failed' 
 expect_eq "the path unit says it once, not at every try" "$(grep -c 'uinitconverter\[refused.path\]: .*no-such-unit.service' "$W/svscan.log")" 1
 call StopUnit ss refused.timer replace
 call StopUnit ss refused.path replace
+n=$(lines "$R/persist.out")
+t0=$(date +%s%6N)
+call StartUnit ss fresh.timer replace
+expect_state fresh.timer active/waiting
+x=$(cat "$W/state/timers/fresh.timer" 2>/dev/null || echo 0)
+[ "$x" -ge "$t0" ] && ok "Persistent= counts from its first start" || bad "fresh.timer: stamp $x, started at $t0"
+expect_eq "which starts nothing" "$(lines "$R/persist.out") $(prop fresh.timer Timer LastTriggerUSec)" "$n 0"
+call StopUnit ss fresh.timer replace
+call StartUnit ss atboot.timer replace
+wait_file "$R/atboot.out" ran
+sleep 1
+expect_eq "OnBootSec=0 fires once" "$(lines "$R/atboot.out")" 1
+call StopUnit ss atboot.timer replace
 
 section "on-demand instances"
 call StartUnit ss inst@a.service replace
@@ -759,6 +776,33 @@ expect_eq "OnFailure= unit ran" "$(cat "$R/cleanup.out" 2>/dev/null)" "cleaned"
 [ -e "$R/reboot-requested" ] && ok "FailureAction=reboot ran REBOOT_CMD" || bad "FailureAction did nothing"
 
 if [ $journal = no ]; then
+if [ $journal = no ]; then
+    section "the syslog daemon's unit"
+    d=$W/syslog-sv
+    mkdir -p "$d"
+    printf '#!/bin/sh\ntrap "echo hup >> %s" HUP\nwhile :; do sleep 0.1; done\n' "$R/syslog.out" > "$d/run"
+    chmod +x "$d/run"
+    pid() { s6-svstat -o pid "$d"; }
+    call ReloadUnit ss rsyslog.service replace && bad "a reload without the daemon" || ok "no reload without the daemon"
+    s6-svlink "$(readlink -f "$R/live/scandir")" "$d" syslog
+    s6-svwait -u -t 5000 "$d"
+    sleep 0.3
+    x=$(pid)
+    call ReloadUnit ss rsyslog.service replace && ok "logrotate's reload" || bad "logrotate's reload"
+    wait_file "$R/syslog.out" hup && ok "reaches the daemon" || bad "no SIGHUP for the daemon"
+    call RestartUnit ss rsyslog.service replace && bad "a restart is taken" || ok "a restart is refused"
+    call SetUnitProperties 'sba(sv)' syslog-ng.service true 1 Markers as 1 +needs-restart
+    call EnqueueMarkedJobs
+    sleep 0.5
+    expect_eq "an update of the other daemon" "$(pid)" "$x"
+    call SetUnitProperties 'sba(sv)' rsyslog.service true 1 Markers as 1 +needs-restart
+    call EnqueueMarkedJobs
+    sleep 2
+    [ "$(pid)" != "$x" ] && [ "$(s6-svstat -o up "$d")" = true ] && ok "its own update restarts it" || bad "after an update: PID $x, now $(pid)"
+    expect_eq "its unit stays inactive" "$(state rsyslog.service)" inactive/dead
+    s6-svunlink "$(readlink -f "$R/live/scandir")" syslog
+fi
+
 section "s6-log"
 expect_log hello.service "hello from"
 else
@@ -800,6 +844,14 @@ if [ -n "$SR" ]; then
     # Like systemd, a stopped transient unit is unloaded.
     $B call $MGR GetUnit s sr-long.service >/dev/null 2>&1 && bad "sr-long still loaded" || ok "stopped transient unit unloaded"
     [ ! -e "$R/transient/sr-long.service" ] && ok "transient unit file removed" || bad "transient file left behind"
+    # A stop that doesn't get it down (its supervisor is held): checked below.
+    run_sr --unit=sr-held -p TimeoutStopSec=1 /bin/sleep 1000 >/dev/null 2>&1
+    expect_state sr-held.service active/running
+    held=$(s6-svstat -o pid "$R/live/scandir/sr-held.service")
+    held_sv=$(ps -o ppid= -p "$held" | tr -d ' ')
+    kill -STOP "$held_sv"
+    jobs StopUnit:sr-held.service 10 > "$W/held.out" 2>&1 &
+    held_job=$!
     # A confinement that the unit wouldn't get fails the call, in the D-Bus
     # types systemd-run sends; what confines nothing doesn't.
     for p in SystemCallFilter=@system-service RestrictAddressFamilies=AF_UNIX RestrictNamespaces=yes \
@@ -906,6 +958,16 @@ for u in on-mount late-mount; do
     expect_state "$u.service" active/running
 done
 
+call StartUnit ss dev-shm.mount replace
+expect_state dev-shm.mount active/mounted
+for k in dependency-failed start-failed; do
+    echo x > "$R/run/units/dev-shm.mount/$k"
+    call StartUnit ss dev-shm.mount replace
+    sleep 0.3
+    [ ! -e "$R/run/units/dev-shm.mount/$k" ] && ok "a mounted unit's $k is over" || bad "$k of a mounted unit stays"
+done
+$L -b -d change dev-shm.mount || bad "s6-rc can't take dev-shm.mount down"
+
 section "conditions are re-checked on start"
 call StartUnit ss cond2.service replace
 expect_state cond2.service inactive/dead
@@ -1000,6 +1062,81 @@ wait $hold
 $L -b -d change endst-notify.service endst-oneshot.service endst-after.service
 expect_eq "stop commands ran once" "$(cat "$R/endst-notify.out" 2>/dev/null)" "post success"
 
+if [ -n "${held_job:-}" ]; then
+    section "a stop that fails"
+    wait "$held_job"
+    expect_eq "its job" "$(cat "$W/held.out")" timeout
+    expect_state sr-held.service active/running
+    [ -e "$R/transient/sr-held.service" ] && [ -e "$R/live/scandir/sr-held.service/run" ] && ok "the unit stays" || bad "sr-held.service is gone"
+    kill -CONT "$held_sv"
+    expect_eq "a start waits for the process that ends" "$(jobs StartUnit:sr-held.service)" "done"
+    x=$(s6-svstat -o pid "$R/live/scandir/sr-held.service")
+    [ "$x" -gt 0 ] && [ "$x" != "$held" ] && ok "and is a new one" || bad "PID $held before, $x now"
+    expect_eq "the next stop" "$(jobs StopUnit:sr-held.service)" "done"
+    [ ! -e "$R/transient/sr-held.service" ] && ok "removes it" || bad "sr-held.service stays"
+fi
+
+section "stops that take their time"
+call StartUnit ss slowpost.service replace &
+call StartUnit ss deaf.service replace &
+call StartUnit ss hangstop.service replace
+expect_state deaf.service active/running
+jobs StopUnit:deaf.service > "$W/deaf.out" &
+x=$!
+jobs StopUnit:hangstop.service > "$W/hangstop.out" &
+expect_eq "a start during ExecStopPost=" "$(jobs StartUnit:latestart.service 1 StartUnit:latestart.service)" "done done"
+expect_state latestart.service active/running
+wait $x $!
+expect_eq "the stop of a service that ignores SIGTERM" "$(cat "$W/deaf.out") $(cat "$R/deaf.out")" "done post"
+in_s6rc deaf.service && bad "s6-rc has it up" || ok "s6-rc has it down"
+expect_eq "TimeoutStopSec= ends the ExecStop= list" "$(cat "$W/hangstop.out") $(cat "$R/hangstop.out")" "done post"
+expect_state hangstop.service inactive/dead
+wait
+expect_state slowpost.service inactive/dead 50
+expect_eq "an ExecStopPost= of 7 s, once" "$(tr '\n' ' ' < "$R/slowpost.out")" "run post "
+
+section "RemainAfterExit= of a service that isn't a oneshot"
+for u in remain remain@a; do
+    f="$R/${u%a}.out"
+    call StartUnit ss $u.service replace
+    expect_state $u.service active/exited
+    expect_eq "no main process" "$(prop $u.service Service MainPID) $(prop $u.service Service ExecMainCode)" "0 1"
+    call KillUnit ssi $u.service main 9 && bad "main of $u" || ok "none to kill"
+    expect_eq "another start" "$(jobs StartUnit:$u.service)" "done"
+    expect_eq "reload, restart, stop" "$(jobs ReloadUnit:$u.service RestartUnit:$u.service 1.5 StopUnit:$u.service)" "done done done"
+    expect_state $u.service inactive/dead
+    expect_eq "what $u ran" "$(tr '\n' ' ' < "$f")" "run reload none stop none post success run stop none post success "
+done
+call StartUnit ss remain.service replace
+expect_state remain.service active/exited
+: > "$R/remain.out"
+$L -b -d change remain.service
+expect_eq "stopped by s6-rc" "$(tr '\n' ' ' < "$R/remain.out")" "stop none post success "
+call StartUnit ss remain-usr1.service replace
+expect_state remain-usr1.service active/running
+sleep 0.3
+x=$(date +%s)
+expect_eq "a stop with another KillSignal=" "$(jobs StopUnit:remain-usr1.service)" "done"
+expect_eq "KillSignal= reaches the main process" "$(cat "$R/remain-usr1.out")" usr1
+: > "$R/remain-usr1.quick"
+call StartUnit ss remain-usr1.service replace
+expect_state remain-usr1.service active/exited
+call StopUnit ss remain-usr1.service replace
+expect_state remain-usr1.service inactive/dead
+[ $(($(date +%s) - x)) -lt 10 ] && ok "and ends the wait after it" || bad "the stops took $(($(date +%s) - x)) s"
+call StartUnit ss remain-fork.service replace
+expect_state remain-fork.service active/running
+wait_file "$R/remain-fork.out" end
+expect_state remain-fork.service active/exited
+call StopUnit ss remain-fork.service replace
+expect_state remain-fork.service inactive/dead
+call StartUnit ss remain-bad.service replace
+expect_state remain-bad.service failed/failed
+call StartUnit ss remain-sock.socket replace
+call StartUnit ss remain-sock.service replace
+expect_state remain-sock.service active/exited
+expect_eq "LISTEN_PID is the service's own" "$(cat "$R/remain-sock.out")" "1 0"
+
 section "job queue"
 call StartUnit ss slow.service replace &
 sleep 0.3
@@ -1025,6 +1162,57 @@ if command -v dbus-send >/dev/null; then
 else
     echo "SKIP finished job's object (no dbus-send)"
 fi
+
+# The first start still ends when the last comes, which takes the waiting stop's
+# place. It merged into the first one, which the stop had canceled.
+for i in 1 2; do
+    expect_eq "a start after a stop that ended a start" \
+        "$(jobs StartUnit:requeue.service 0.3 StopUnit:requeue.service 0.4 StartUnit:requeue.service)" "canceled canceled done"
+    expect_state requeue.service active/running
+    call StopUnit ss requeue.service replace
+    expect_state requeue.service inactive/dead
+done
+expect_eq "a start after a stop that ran" \
+    "$(jobs StartUnit:requeue.service 1.5 StopUnit:requeue.service 0.3 StartUnit:requeue.service)" "done done done"
+expect_state requeue.service active/running
+call StopUnit ss requeue.service replace
+# Starts behind a running one are that one, also beside one that was canceled.
+expect_eq "starts that merge" \
+    "$(jobs StartUnit:counted.service 0.2 StartUnit:counted.service cancel:2 StartUnit:counted.service)" "done canceled done"
+expect_eq "ran once" "$(lines "$R/counted.out")" 1
+
+section "reload-or-restart"
+for u in crashed crashed@a; do
+    call StartUnit ss $u.service replace
+    expect_state $u.service active/running
+    pid=$(prop $u.service Service MainPID)
+    : > "$R/crashed.out"
+    expect_eq "reload-or-restart of $u" "$(jobs ReloadOrRestartUnit:$u.service)" "done"
+    expect_eq "reloads what runs" "$(cat "$R/crashed.out") $(prop $u.service Service MainPID)" "${u%a} $pid $pid"
+    kill -9 "$pid"
+    expect_state $u.service failed/failed
+    expect_eq "reload-or-try-restart of a crashed $u" "$(jobs ReloadOrTryRestartUnit:$u.service)" "done"
+    expect_state $u.service failed/failed
+    expect_eq "reload-or-restart of a crashed $u" "$(jobs ReloadOrRestartUnit:$u.service)" "done"
+    expect_state $u.service active/running
+    expect_eq "without a reload" "$(lines "$R/crashed.out")" 1
+done
+
+section "kill --kill-whom="
+for u in crashed crashed@a; do
+    pid=$(prop $u.service Service MainPID)
+    e=$(call KillUnit ssi $u.service nobody 9) && bad "an unknown whom kills" || expect_eq "an unknown whom" "$e" "Call failed: Invalid whom argument: nobody"
+    e=$(call KillUnit ssi $u.service control 9) && bad "control kills" || expect_eq "no control process" "$e" "Call failed: No control process to kill"
+    expect_eq "the service runs on" "$(prop $u.service Service MainPID)" "$pid"
+    call KillUnit ssi $u.service main 9 && ok "main of $u" || bad "main of $u"
+    expect_state $u.service failed/failed
+    e=$(call KillUnit ssi $u.service main 9) && bad "main of a dead service" || expect_eq "without a main process" "$e" "Call failed: No main process to kill"
+    call KillUnit ssi $u.service "" 9 && ok 'an empty whom is "all"' || bad "an empty whom"
+    call ResetFailedUnit s $u.service
+    call StopUnit ss $u.service replace
+done
+call KillUnit ssi mk-main.service main 10 && bad "main of a skipped service" || ok "a skipped service has no main process"
+expect_state mk-main.service inactive/dead
 
 section "notify socket"
 nsock_path() { cat "$R/run/units/nsock.service/notify" 2>/dev/null; }
@@ -1679,6 +1867,10 @@ s.bind(sys.argv[1]); s.listen(64); sys.stdin.read()' "$W/jmute" <"$W/jmute.in" &
 fi
 
 section "shutdown stops on-demand oneshots"
+call StartUnit ss atend@a.service replace
+call StartUnit ss outlives@a.service replace
+expect_state atend@a.service active/running
+expect_state outlives@a.service active/running
 # As rc.shutdown: the marker, then s6-rc takes initconvertd down (SIGTERM).
 : > "$R/run/shutting-down"
 # Starts are refused at once: rc.shutdown holds the s6-rc lock, and a D-Bus
@@ -1717,6 +1909,8 @@ expect_eq "prep@c's ExecStop= ran once" "$(grep -cx "down c" "$R/prep.out")" "1"
 grep -qx "down c" "$R/prep.out" && ok "prep@c's ExecStop= ran, started by an earlier daemon" || bad "prep@c not stopped at shutdown"
 [ ! -e "$R/run/dyn-oneshot/prep@c.service" ] && ok "its marker is gone" || bad "prep@c marker left"
 expect_eq "on-demand longrun's ExecStop= ran at shutdown" "$(cat "$R/prepl.out" 2>/dev/null)" "down d"
+expect_eq "one without ExecStop= is stopped too" "$(cat "$R/atend.out" 2>/dev/null)" "end"
+expect_eq "one that no shutdown conflicts with isn't" "$(s6-svstat -o up,wantedup "$R/live/scandir/outlives@a.service" 2>/dev/null)" "true true"
 rm -f "$R/run/shutting-down"
 if "$IC" rc stop-instances --bus "$BUSADDR" 2>/dev/null; then
     bad "stop-instances accepted outside a shutdown"
@@ -1736,6 +1930,7 @@ expect_eq "prep@c's ExecStop= not run again" "$(grep -cx "down c" "$R/prep.out")
 rm -f "$R/run/shutting-down"
 restart_daemon "$W/uinitconverter.conf"
 expect_state prep@c.service inactive/dead
+call StopUnit ss outlives@a.service replace
 
 section "the SELinux label the bus has of a caller"
 # As root the daemon asks for it, with the call whose reply has no descriptor

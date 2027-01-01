@@ -172,6 +172,16 @@ impl Daemon {
         )
     }
 
+    /// Whether the unit is active, whatever jobs there are for it: a job's
+    /// own question.
+    pub(super) async fn is_active(&self, id: &str, unit: &Unit) -> bool {
+        let active = self.active_atoms().await;
+        matches!(
+            self.status_with(id, &active, unit, false).await.active,
+            "active" | "reloading"
+        )
+    }
+
     async fn status_with(
         &self,
         id: &str,
@@ -232,6 +242,14 @@ impl Daemon {
             return s;
         }
 
+        // A longrun's: with RemainAfterExit= its runner may be all that is left.
+        let exited = st.has(keys::EXITED);
+        let running = if exited { "exited" } else { "running" };
+        let main_pid = |sv_pid| match exited {
+            true => 0,
+            false => st.process(keys::MAIN_PID).unwrap_or(sv_pid),
+        };
+
         if let Some(kind) = self.dynamic_kind(id) {
             if kind == Kind::Oneshot {
                 let up = self
@@ -270,9 +288,9 @@ impl Daemon {
                 return s;
             }
             if sv.up {
-                s.main_pid = st.process(keys::MAIN_PID).unwrap_or(sv.pid);
+                s.main_pid = main_pid(sv.pid);
                 (s.active, s.sub) = if sv.ready {
-                    ("active", "running")
+                    ("active", running)
                 } else {
                     ("activating", "start")
                 };
@@ -378,7 +396,7 @@ impl Daemon {
                     return s;
                 }
                 if sv.up {
-                    s.main_pid = st.process(keys::MAIN_PID).unwrap_or(sv.pid);
+                    s.main_pid = main_pid(sv.pid);
                     if sv.ready {
                         let reloading = self
                             .jobs
@@ -389,7 +407,7 @@ impl Daemon {
                         (s.active, s.sub) = if reloading {
                             ("reloading", "reload")
                         } else {
-                            ("active", "running")
+                            ("active", running)
                         };
                     } else {
                         (s.active, s.sub) = ("activating", "start");

@@ -230,7 +230,9 @@ impl Daemon {
                 .collect();
             for n in inside {
                 let (_, u) = self.load_unit(&n);
-                self.dyn_stop(&n, &u).await;
+                if self.dyn_stop(&n, &u).await != "done" {
+                    continue;
+                }
                 self.emit(
                     MANAGER_PATH,
                     MANAGER_IFACE,

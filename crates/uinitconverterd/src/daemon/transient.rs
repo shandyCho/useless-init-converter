@@ -698,7 +698,9 @@ impl Daemon {
                 && crate::util::now_realtime_usec().saturating_sub(since) >= grace
                 && !triggered.contains(&id);
             if idle || elapsed_timer {
-                self.dyn_stop(&id, &unit).await;
+                if self.dyn_stop(&id, &unit).await != "done" {
+                    continue;
+                }
                 self.remove_transient_file(&id).await;
                 last.remove(&id);
                 self.emit(

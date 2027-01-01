@@ -350,7 +350,7 @@ impl Runner {
         }
         let (result, status) = match failed {
             None => {
-                let _ = self.run_list("ExecStop", &[]);
+                let _ = self.run_stop_list(None);
                 (result::SUCCESS, Status::Exited(0))
             }
             Some(st) => {

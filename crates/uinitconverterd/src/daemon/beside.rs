@@ -9,6 +9,7 @@ use super::s6::lock_held;
 use super::Daemon;
 use crate::index::{stop_atom, Kind};
 use crate::loader::Unit;
+use crate::servicedir::Timings;
 use crate::tools;
 
 /// Whether start_beside() may start a longrun with s6-svc: only while an
@@ -272,9 +273,7 @@ impl Daemon {
     /// 340). One that gave up is down for good and up for s6-rc: only
     /// started.
     pub(super) async fn after_other_stop(&self, id: &str, unit: &Unit) {
-        let ms = (unit.stop_timeout_usec() / 1000)
-            .saturating_add(5000)
-            .min(u32::MAX as u64);
+        let ms = Timings::of(unit).down_ms;
         let _ = Command::new(tools::path("s6-svwait"))
             .args(["-D", "-t", &ms.to_string()])
             .arg(self.scandir(id))
@@ -295,8 +294,7 @@ impl Daemon {
                 return false;
             }
         }
-        let usec = unit.stop_timeout_usec();
-        let ms = (usec / 1000).saturating_add(5000).min(u32::MAX as u64);
+        let ms = Timings::of(unit).down_ms;
         let stop = Command::new(tools::path("s6-svc"))
             .args(["-wD", "-T", &ms.to_string(), "-d"])
             .arg(self.scandir(id))

@@ -586,6 +586,23 @@ most=$(cat /proc/sys/kernel/pid_max /proc/sys/kernel/threads-max | sort -n | hea
 is "TasksMax=33% of user-.slice.d" "$(cat $C/user.slice/user-7.slice/pids.max)" $((most * 33 / 100))
 kill $m
 
+echo '--- limits taken out of a unit'
+U=/usr/lib/systemd/system/in-lifted.service
+printf '[Service]\nExecStart=/bin/sleep 1000\nTasksMax=60\nMemoryMax=300M\nCPUQuota=150%%\n' >$U
+in_slice lifted
+D=$C/system.slice/in-lifted.service
+is "with its limits" "$(cat $D/pids.max $D/memory.max $D/cpu.max | tr "\n" " ")" "60 314572800 150000 100000 "
+# One that outlives it (KillMode=process) keeps the cgroup; uresourced's weight.
+sleep 1000 &
+echo $! >$D/cgroup.procs
+echo 500 >$D/cpu.weight
+kill $m
+printf '[Service]\nExecStart=/bin/sleep 1000\n' >$U
+in_slice lifted
+is "lifted at the next start" "$(cat $D/pids.max $D/memory.max $D/cpu.max | tr "\n" " ")" "max max max 100000 "
+is "what was set since stays" "$(cat $D/cpu.weight)" 500
+kill $m
+
 echo VM-DONE
 sleep 1
 echo o >/proc/sysrq-trigger

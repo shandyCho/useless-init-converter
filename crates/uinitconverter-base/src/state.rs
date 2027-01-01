@@ -98,6 +98,14 @@ impl UnitState {
         fs::remove_file(self.path(key)).is_ok()
     }
 
+    /// Forget that a start failed: of a mount, which has no start of its own
+    /// left to do so once it is mounted.
+    pub fn clear_failed_start(&self) {
+        for key in [keys::DEPENDENCY_FAILED, keys::START_FAILED, keys::PARKED] {
+            self.clear(key);
+        }
+    }
+
     pub fn has(&self, key: &str) -> bool {
         self.path(key).exists()
     }
@@ -168,6 +176,9 @@ pub mod keys {
     pub const DEPENDENCY_FAILED: &str = "dependency-failed";
     /// Set by the daemon before `s6-svc -r`, so finish restarts regardless of Restart=.
     pub const RESTART_REQUESTED: &str = "restart-requested";
+    /// RemainAfterExit=yes of a longrun: the main process ended cleanly, and
+    /// its runner stays in its place until the stop.
+    pub const EXITED: &str = "exited";
     /// The service exited and its runner waits for activity on its sockets
     /// before starting it again (systemd's socket activation, Accept=no).
     pub const SOCKET_WAIT: &str = "socket-wait";

@@ -1,6 +1,7 @@
 //! D-Bus error names and the daemon's error type.
 
 pub(super) const E_NO_UNIT: &str = "org.freedesktop.systemd1.NoSuchUnit";
+pub(super) const E_NO_PROCESS: &str = "org.freedesktop.systemd1.NoSuchProcess";
 pub(super) const E_NO_JOB: &str = "org.freedesktop.systemd1.NoSuchJob";
 pub(super) const E_MASKED: &str = "org.freedesktop.systemd1.UnitMasked";
 pub(super) const E_LOAD_FAILED: &str = "org.freedesktop.systemd1.LoadFailed";

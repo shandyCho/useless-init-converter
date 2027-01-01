@@ -127,6 +127,17 @@ impl Daemon {
                 format!("Job type reload is not applicable for unit {name}."),
             ));
         }
+        // logrotate reloads rsyslog.service, rsyslog's update restarts it.
+        match jtype {
+            "reload" if self.is_syslog(&id) => {
+                return match self.svstat(SYSLOG_SERVICE).await {
+                    Some(sv) if sv.up => Ok((id, unit)),
+                    _ => Err(err(E_INACTIVE, format!("Unit {name} is not active."))),
+                }
+            }
+            "try-restart" if self.is_syslog(&id) => return Ok((id, unit)),
+            _ => {}
+        }
         // As systemd, a reload behind a queued or running start-type job is
         // accepted and runs after it (jobs on a unit are serialized);
         // unit_status() would say "activating" for that job and refuse.
@@ -199,6 +210,44 @@ impl Daemon {
         st.has(keys::SOCKET_WAIT) || self.is_up(&id, &unit).await
     }
 
+    /// Whether `id` is the distribution's unit of the syslog daemon, which
+    /// runs as the s6 service SYSLOG_SERVICE (JOURNAL=no).
+    fn is_syslog(&self, id: &str) -> bool {
+        id.ends_with(".service")
+            && self.cfg.is_excluded(id)
+            && self.cfg.mapped_dep(id) == Some(SYSLOG_SERVICE)
+    }
+
+    /// The two jobs that SYSLOG_SERVICE takes for is_syslog() units:
+    /// `reload`, as logrotate's after it moved the log files (SIGHUP, which
+    /// is ExecReload= of both daemons), and `try-restart`, as a package
+    /// update's, for the daemon that SYSLOG= names. Every other job is
+    /// refused or does nothing, and the unit itself stays inactive.
+    async fn syslog_job(&self, id: &str, jtype: &str) -> Option<&'static str> {
+        if !matches!(jtype, "reload" | "try-restart") || !self.is_syslog(id) {
+            return None;
+        }
+        // `s6-svc -wr` would wait for one that isn't wanted up.
+        let up = self.svstat(SYSLOG_SERVICE).await.is_some_and(|sv| sv.up);
+        let args: &[&str] = match jtype {
+            "reload" if up => &["-h"],
+            "reload" => return Some("invalid"),
+            _ if up && id == format!("{}.service", self.cfg.syslog) => {
+                &["-wr", "-T", "10000", "-r"]
+            }
+            _ => return Some("done"),
+        };
+        let told = tokio::process::Command::new(crate::tools::path("s6-svc"))
+            .args(args)
+            .arg(self.scandir(SYSLOG_SERVICE))
+            .status()
+            .await;
+        Some(match told {
+            Ok(s) if s.success() => "done",
+            _ => "failed",
+        })
+    }
+
     /// A job and its side effects on other units (see relations.rs).
     pub(super) async fn run_job(
         &self,
@@ -207,6 +256,9 @@ impl Daemon {
         jtype: &str,
         mode: &str,
     ) -> &'static str {
+        if let Some(r) = self.syslog_job(id, jtype).await {
+            return r;
+        }
         // As systemd, nothing for a unit that doesn't run, nor for the
         // units bound to it. For s6-rc it may be up: a skipped or failed
         // start is.
@@ -313,6 +365,9 @@ impl Daemon {
                 "start" => self.dyn_start(id, unit).await,
                 "stop" => {
                     let r = self.dyn_stop(id, unit).await;
+                    if r != "done" {
+                        return r;
+                    }
                     if self.is_transient_file(unit) {
                         self.remove_transient_file(id).await;
                     }
@@ -334,10 +389,15 @@ impl Daemon {
                     }
                 }
                 "reload" => self.reload_if_active(id, unit).await,
+                // One that crashed may be up for s6, and still can't reload.
+                _ if Self::can_reload(unit) => match self.is_active(id, unit).await {
+                    true => self.do_reload(id).await,
+                    false if jtype == "reload-or-restart" => self.dyn_start(id, unit).await,
+                    false if active().await => self.dyn_restart(id, unit).await,
+                    false => "done",
+                },
                 _ => {
-                    if Self::can_reload(unit) && active().await {
-                        self.do_reload(id).await
-                    } else if jtype == "reload-or-restart" || active().await {
+                    if jtype == "reload-or-restart" || active().await {
                         self.dyn_restart(id, unit).await
                     } else {
                         "done"
@@ -351,16 +411,16 @@ impl Daemon {
             "restart" => self.do_restart(id, unit, false).await,
             "try-restart" => self.do_restart(id, unit, true).await,
             "reload" => self.reload_if_active(id, unit).await,
-            "reload-or-restart" => {
-                if Self::can_reload(unit) && self.active_atoms().await.contains(id) {
-                    self.do_reload(id).await
-                } else {
-                    self.do_restart(id, unit, false).await
-                }
-            }
-            // Nothing for an inactive unit (do_restart checks that too).
+            // s6-rc has a service that crashed up as well: what counts is
+            // whether it runs. Reloaded if so, otherwise started.
+            "reload-or-restart" if Self::can_reload(unit) => match self.is_active(id, unit).await {
+                true => self.do_reload(id).await,
+                false => self.do_start(id, unit, false).await,
+            },
+            "reload-or-restart" => self.do_restart(id, unit, false).await,
+            // Nothing for an inactive unit (run_job).
             "reload-or-try-restart" => {
-                if Self::can_reload(unit) && self.active_atoms().await.contains(id) {
+                if Self::can_reload(unit) && self.is_active(id, unit).await {
                     self.do_reload(id).await
                 } else {
                     self.do_restart(id, unit, true).await
@@ -449,22 +509,31 @@ impl Daemon {
                 _ => true,
             }
         };
-        let result = if canceled {
+        // rc.shutdown stops everything: one that still waited would only
+        // fail, but not the shutdown's own units.
+        let too_late =
+            jtype == "start" && self.cfg.shutting_down() && shutdown_action(id).is_none();
+        let result = if canceled || too_late {
             "canceled"
         } else if let Some(r) = merged_result {
             r
         } else {
             held::holding(id, self.run_job(id, unit, jtype, mode)).await
         };
-        if jtype == "start" {
-            let seq = self
-                .start_seq
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                + 1;
-            self.last_start
-                .lock()
-                .unwrap()
-                .insert(id.to_string(), (seq, result));
+        // For starts that wait to merge into: one that came to an end. A job
+        // that was canceled before it ran changed nothing; any other one
+        // (a stop, a start that a stop ended) leaves nothing to merge into.
+        if !canceled {
+            let mut last = self.last_start.lock().unwrap();
+            if jtype == "start" && result != "canceled" {
+                let seq = self
+                    .start_seq
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1;
+                last.insert(id.to_string(), (seq, result));
+            } else {
+                last.remove(id);
+            }
         }
         self.finish_job(job, id, result).await;
         // Only a job made before that start ended merges into it.

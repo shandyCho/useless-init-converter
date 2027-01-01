@@ -101,7 +101,7 @@ tests/check.sh ~/sdc 2>&1 | tee ~/sdc/check.out
 root만 바꿀 수 있어야 하며, 예를 들어 `/tmp` 아래의 디렉터리는 거부합니다. 인자가 없으면 `sandbox.sh`는
 `~/.cache/uinitconverter-sandbox`를 씁니다.
 
-**기대 결과:** 마지막 줄이 `passed: N  failed: 0`입니다(N은 760개 정도, `SANDBOX_JOURNAL=no`이면 조금 더 많습니다). 다음 줄은
+**기대 결과:** 마지막 줄이 `passed: N  failed: 0`입니다(N은 860개 정도, `SANDBOX_JOURNAL=no`이면 조금 더 많습니다). 다음 줄은
 정상이며 실패가 아닙니다.
 - `SKIP transient scope (needs a writable cgroup …)`. cgroup을 만들려면 root가 필요합니다.
 - `Call failed: Job type reload is not applicable …`. 오류가 제대로 반환되는지 확인하는 검사입니다.

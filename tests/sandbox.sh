@@ -110,7 +110,7 @@ EOF
 chmod +x "$W/bin/s6-rc-update-fails"
 
 # mount(8) for .mount units, which can't mount anything here: fails until
-# $R/mount-ok exists (check.sh, "a mount that failed").
+# $R/mount-ok exists (check.sh, "a mount that failed"). umount(8) can't either.
 cat > "$W/bin/mount-fails" <<EOF
 #!/bin/sh
 echo "\$*" >> "$R/mount.out"
@@ -119,7 +119,7 @@ EOF
 chmod +x "$W/bin/mount-fails"
 
 cat > "$W/uinitconverter.conf" <<EOF
-TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-update=$W/bin/s6-rc-update-fails mount=$W/bin/mount-fails"
+TOOLS="s6-svc=$W/bin/s6-svc-logged s6-rc-update=$W/bin/s6-rc-update-fails mount=$W/bin/mount-fails umount=true"
 UNIT_PATH=$U
 RUNTIME_UNIT_DIR=$R/units
 PRESET_PATH=$W/presets
@@ -307,6 +307,88 @@ ExecStart=/bin/sleep 1000
 ExecStop=/bin/sh -c 'echo down %i >> $R/prepl.out'
 EOF
 
+# Stops that take their time: an ExecStopPost= beyond the 5 s that s6 gives
+# \`finish\`, a service that SIGTERM doesn't end, and an ExecStop= that hangs.
+cat > "$U/slowpost.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'echo run >> $R/slowpost.out'
+ExecStopPost=/bin/sh -c 'sleep 7; echo post >> $R/slowpost.out'
+EOF
+cat > "$U/latestart.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c '[ ! -e $R/latestart.go ] || exec sleep 1000'
+ExecStopPost=/bin/sh -c ': > $R/latestart.go; sleep 2'
+EOF
+cat > "$U/deaf.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'trap "" TERM; while :; do sleep 0.2; done'
+ExecStopPost=/bin/sh -c 'echo post > $R/deaf.out'
+TimeoutStopSec=2
+EOF
+cat > "$U/hangstop.service" <<EOF
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/bin/sleep 1000
+ExecStop=/bin/sh -c 'echo second >> $R/hangstop.out'
+ExecStopPost=/bin/sh -c 'echo post >> $R/hangstop.out'
+TimeoutStopSec=2
+EOF
+
+# RemainAfterExit= of a longrun: in the database and on demand, stopped by
+# another signal, forking, and with a socket.
+for u in remain remain@; do
+cat > "$U/$u.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'echo run >> $R/$u.out'
+ExecReload=/bin/sh -c 'echo "reload \$\${MAINPID-none}" >> $R/$u.out'
+ExecStop=/bin/sh -c 'echo "stop \$\${MAINPID-none}" >> $R/$u.out'
+ExecStopPost=/bin/sh -c 'echo "post \$SERVICE_RESULT" >> $R/$u.out'
+RemainAfterExit=yes
+Restart=on-failure
+EOF
+done
+cat > "$U/remain-usr1.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'trap "echo usr1 >> $R/remain-usr1.out; exit 0" USR1; [ -e $R/remain-usr1.quick ] && exit 0; while :; do sleep 0.1; done'
+KillSignal=SIGUSR1
+TimeoutStopSec=20
+RemainAfterExit=yes
+EOF
+cat > "$U/remain-fork.service" <<EOF
+[Service]
+Type=forking
+ExecStart=/bin/sh -c '(sleep 1; echo end >> $R/remain-fork.out) & exit 0'
+RemainAfterExit=yes
+EOF
+cat > "$U/remain-bad.service" <<EOF
+[Service]
+ExecStart=/bin/false
+RemainAfterExit=yes
+EOF
+cat > "$U/remain-sock.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'echo "\$LISTEN_FDS \$\$((LISTEN_PID - \$\$\$\$))" > $R/remain-sock.out'
+RemainAfterExit=yes
+Sockets=remain-sock.socket
+EOF
+printf '[Socket]\nListenStream=%s\n' "$R/remain.sock" > "$U/remain-sock.socket"
+
+# At a shutdown, without an ExecStop=: one that writes at its end, and one
+# like mdmon@, which has to outlive the services.
+cat > "$U/atend@.service" <<EOF
+[Service]
+ExecStart=/bin/sh -c 'trap "sleep 0.3; echo end >> $R/atend.out; exit 0" TERM; while :; do sleep 0.1; done'
+KillMode=mixed
+EOF
+cat > "$U/outlives@.service" <<EOF
+[Unit]
+DefaultDependencies=no
+[Service]
+ExecStart=/bin/sleep 1000
+EOF
+
 # MEMORY_PRESSURE_WATCH=: /dev/null with MemoryPressureWatch=off; unset
 # by default here, as the unprivileged sandbox has no cgroup.
 cat > "$U/psi-off.service" <<EOF
@@ -490,6 +572,49 @@ ExecStart=/bin/sh -c 'trap "echo reloaded >> $R/reload.out" HUP; while :; do sle
 ExecReload=/bin/kill -HUP \$MAINPID
 EOF
 
+# A start behind a stop: ready after 1 s, and 1 s to stop. And one that
+# counts its runs.
+cat > "$U/requeue.service" <<EOF
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/bin/sh -c 'trap "sleep 1; exit 0" TERM; sleep 1; $NOTIFY --ready; while :; do sleep 0.1; done'
+EOF
+cat > "$U/counted.service" <<EOF
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo ran >> $R/counted.out; sleep 1'
+EOF
+
+# Crashes when told, and can reload.
+for u in crashed crashed@; do
+cat > "$U/$u.service" <<EOF
+[Service]
+ExecStart=/bin/sleep 1000
+ExecReload=/bin/sh -c 'echo "$u \$MAINPID" >> $R/crashed.out'
+EOF
+done
+
+# Mounted already (/dev/shm), whatever a start before that came to.
+cat > "$U/dev-shm.mount" <<EOF
+[Mount]
+What=tmpfs
+Where=/dev/shm
+Type=tmpfs
+EOF
+
+# JOURNAL=no excludes it: the s6 service "syslog" is the daemon (check.sh
+# puts a stand-in there).
+if [ "${SANDBOX_JOURNAL:-yes}" = no ]; then
+    cat > "$U/rsyslog.service" <<EOF
+[Service]
+Type=notify
+ExecStart=/usr/sbin/rsyslogd -n
+ExecReload=/bin/kill -HUP \$MAINPID
+EOF
+    cp "$U/rsyslog.service" "$U/syslog-ng.service"
+fi
+
 # Marked restarts follow After=, like tuned-ppd (needs TuneD on the bus)
 # after tuned: mk-after exits unless mk-slow is ready, and it sorts first.
 cat > "$U/mk-slow.service" <<EOF
@@ -589,6 +714,22 @@ OnCalendar=yearly
 Persistent=true
 [Install]
 WantedBy=multi-user.target
+EOF
+# Persistent= without a stamp: its first start makes one.
+cat > "$U/fresh.timer" <<EOF
+[Timer]
+OnCalendar=yearly
+Persistent=true
+Unit=persist.service
+EOF
+cat > "$U/atboot.timer" <<EOF
+[Timer]
+OnBootSec=0
+EOF
+cat > "$U/atboot.service" <<EOF
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo ran >> $R/atboot.out'
 EOF
 # The daemon refuses their unit: there is none.
 cat > "$U/refused.timer" <<EOF
