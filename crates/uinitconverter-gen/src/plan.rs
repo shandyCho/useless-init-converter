@@ -160,6 +160,27 @@ fn slice_warning(ld: &Loader, unit: &Unit) -> Option<String> {
     (!keys.is_empty()).then(|| format!("Slice={id}: its {}= not applied", keys.join("=, ")))
 }
 
+/// A unit that `name` names in Requires= and the like, but that can't be
+/// started: systemd then refuses to start the unit that requires it; here it
+/// starts. Missing ones only of the types that need a unit file: a mount or a
+/// device may exist without one. An invalid name is ignored by systemd too.
+fn unmet(ld: &Loader, name: &str) -> Option<String> {
+    loader::parse_name(name)?;
+    let needs_file = matches!(
+        loader::unit_type(name),
+        "service" | "socket" | "target" | "timer" | "path"
+    );
+    let why = match ld.load(name).load_state {
+        LoadState::Masked => "is masked",
+        LoadState::BadSetting => "can't be loaded",
+        LoadState::NotFound if needs_file => "is missing",
+        _ => return None,
+    };
+    Some(format!(
+        "requires {name}, which {why}: it starts without it, systemd would refuse"
+    ))
+}
+
 /// Ordering: After= plus reversed Before= of other units.
 fn ordering_sets(
     raw: &BTreeMap<String, Raw>,
@@ -433,6 +454,7 @@ pub fn plan(cfg: &Config) -> Plan {
         let after = after_sets.get(id).cloned().unwrap_or_default();
         let mut deps = BTreeSet::new();
         let (mut by_socket, mut by_name) = (BTreeSet::new(), BTreeSet::new());
+        let mut unmets = BTreeSet::new();
         let is_target = unit.utype() == "target";
 
         for r in requires {
@@ -444,6 +466,8 @@ pub fn plan(cfg: &Config) -> Plan {
                 }
                 .insert(d.clone());
                 deps.insert(d);
+            } else {
+                unmets.extend(unmet(&ld, r));
             }
         }
         for w in wants {
@@ -537,6 +561,7 @@ pub fn plan(cfg: &Config) -> Plan {
             warnings.extend(accept_warnings(&ld, unit));
         }
         warnings.extend(slice_warning(&ld, unit));
+        warnings.extend(unmets);
         // Accept=no sockets aren't planned on their own either.
         for sock in &sockets {
             let ignored = ignored_settings(sock).into_iter();

@@ -22,6 +22,7 @@ fn seed_names 변환을 시작할 유닛들을 모은다.
 fn raw_dependencies 유닛 파일에 적힌 의존성과 systemd가 암묵적으로 더하는 것을 모은다.
 fn private_tmp `PrivateTmp=`를 쓰는지 본다.
 fn slice_warning 슬라이스의 제한 가운데 적용되지 않는 것을 경고한다.
+fn unmet 요구하는 유닛이 마스크되었거나, 없거나, 읽을 수 없으면 경고를 만든다. systemd라면 시작을 거부한다.
 fn ordering_sets 모든 유닛의 `After=`와 뒤집은 `Before=`로 순서를 만든다.
 fn accept_warnings `Accept=yes` 소켓과 그 템플릿에 대한 경고를 모은다.
 fn plan 모든 유닛을 읽어 변환 계획을 세운다. gen의 중심 함수다.

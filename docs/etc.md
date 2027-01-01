@@ -403,7 +403,7 @@ udevd, rsyslog, earlyoom과 변환된 서비스는 Fedora의 유닛이 정한 �
 - `PathChanged=`, `PathModified=`는 그 경로 자체 대신 상위 디렉터리에서 생긴 일로도 유닛을 시작할 수 있습니다. 놓치지는 않고, 시작이 한 번 더 있을 수 있습니다.
 - `LISTEN_PID`는 `Type=forking`이나 `PAMName=`이 있는 서비스에서 서비스가 아니라 러너의 PID입니다. `sd_listen_fds()`는 그런 서비스에서 소켓을 찾지 못합니다.
 - 유닛에서 뺀 `CPUWeight=`, `IOWeight=`, `MemoryMin=`, `MemoryLow=`는 이미 있는 cgroup에 재부팅할 때까지 남습니다(uresourced가 쓴 값일 수 있어 지우지 않습니다). 뺀 `MemoryMax=`, `MemoryHigh=`, `CPUQuota=`, `TasksMax=`는 다음 시작 때 풀립니다.
-- 마스크되었거나, 없거나, 읽을 수 없는 유닛을 `Requires=`, `Requisite=`, `BindsTo=`로 요구하는 서비스: 그 유닛 없이 시작합니다. systemd는 시작을 거부합니다. 서비스가 시작하지 않게 하려면 그 서비스 자체를 비활성화하거나 마스크하세요. 마스크된 마운트를 `RequiresMountsFor=`로 요구하면 둘 다 시작합니다.
+- 마스크되었거나, 없거나, 읽을 수 없는 유닛을 `Requires=`, `Requisite=`, `BindsTo=`로 요구하는 서비스: 그 유닛 없이 시작합니다. systemd는 시작을 거부합니다. `initconvert plan`이 하나하나 경고합니다(없는 장치, 마운트, 스왑은 유닛 파일 없이도 있을 수 있어서 알리지 않습니다). 서비스가 시작하지 않게 하려면 그 서비스 자체를 비활성화하거나 마스크하세요. 마스크된 마운트를 `RequiresMountsFor=`로 요구하면 둘 다 시작합니다.
 - initconvertd가 재시작하면(`s6 process restart uinitconverterd`, 또는 끝난 뒤 s6-supervise가 다시 시작) 서비스, 스코프, 타이머는 계속 실행되고 새 데몬이 넘겨받습니다. 다만 진행 중이던 작업(시작 자체는 계속되지만 `systemctl start`는 실패합니다), 업데이트가 표시했지만 아직 처리하지 않은 `Markers=`, `systemctl set-environment`로 넣은 값, 타깃을 멈췄다는 사실은 잊습니다. 그런 타깃은 그 유닛들이 실행 중이면 다시 활성으로 보입니다.
 - `RuntimeDirectory=이름:링크`: 디렉터리는 만들고, 링크는 만들지 않는다고 로그에 남깁니다(`StateDirectory=`, `CacheDirectory=`, `LogsDirectory=`의 링크는 만듭니다). 셋째 칸(`:ro`)은 효과가 없습니다.
 - s6 부팅의 종료 때의 `KillMode=control-group`: 이때는 s6-rc가 데이터베이스의 서비스를 직접 멈추므로, 서비스의 나머지 프로세스는 주 프로세스가 끝난 뒤에야 시그널을 받습니다(데몬을 거치는 정지는 systemd처럼 함께 보냅니다).

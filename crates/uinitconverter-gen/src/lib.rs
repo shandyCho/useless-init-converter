@@ -317,6 +317,7 @@ mod tests {
         let units = tmp.join("units");
         fs::create_dir_all(&units).unwrap();
         let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        write("sysinit.target", "");
         write(
             "web.socket",
             "[Socket]\nListenStream=80\nListenDatagram=80\nBindToDevice=wg0\nFileDescriptorName=w\nIPAddressDeny=any\n",
@@ -383,6 +384,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let write = |n: &str, s: &str| fs::write(tmp.join(n), s).unwrap();
+        write("sysinit.target", "");
         write(
             "lim.slice",
             "[Slice]\nMemoryMax=1G\nIPAddressDeny=any\nCPUAccounting=yes\nMemorySwapMax=0\n",
@@ -416,6 +418,71 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// What systemd would refuse to start for, and only that.
+    #[test]
+    fn requirements_that_cannot_be_met_are_reported() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-gen-unmet-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("dir.service.requires")).unwrap();
+        let link = |to: &str, n: &str| std::os::unix::fs::symlink(to, tmp.join(n)).unwrap();
+        link("/dev/null", "masked.service");
+        link("/dev/null", "masked.mount");
+        link("multi-user.target", "default.target");
+        link("../gone.service", "dir.service.requires/gone.service");
+        let unit = |n: &str, unit: &str| {
+            let text = format!("[Unit]\n{unit}\n[Service]\nExecStart=/bin/true\n");
+            fs::write(tmp.join(n), text).unwrap();
+        };
+        unit("sysinit.target", "");
+        unit("multi-user.target", "Requires=masked.service");
+        unit("a\\x2db.service", "");
+        unit("excluded.service", "");
+        unit("dir.service", "");
+        unit(
+            "bad.service",
+            "Requires=masked.service gone.service\nBindsTo=gone.service masked.mount\nRequisite=gone.socket",
+        );
+        unit(
+            "fine.service",
+            "Requires=a\\x2db.service excluded.service \"quoted.service\"\n\
+             BindsTo=dev-x\\x2dy.device srv.mount\nWants=gone.service\nAfter=masked.service",
+        );
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![tmp.clone()];
+        cfg.exclude.push("excluded.service".into());
+        let p = plan(&cfg);
+        let _ = fs::remove_dir_all(&tmp);
+        let all = |n: &str| {
+            let named = |w: &String| {
+                let w = w.strip_prefix("requires ")?;
+                Some(w.split(':').next()?.to_string())
+            };
+            let w = p.units[n].warnings.iter().filter_map(named);
+            w.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            all("bad.service"),
+            [
+                "gone.service, which is missing",
+                "gone.socket, which is missing",
+                "masked.mount, which is masked",
+                "masked.service, which is masked",
+            ]
+        );
+        assert_eq!(all("dir.service"), ["gone.service, which is missing"]);
+        assert_eq!(
+            all("multi-user.target"),
+            ["masked.service, which is masked"]
+        );
+        assert!(
+            p.units["fine.service"].warnings.is_empty(),
+            "{:?}",
+            p.units["fine.service"].warnings
+        );
+        assert!(p.units["fine.service"].deps.contains("a\\x2db.service"));
+    }
+
     /// The setting Fedora's service.d drop-in gives every service is in the
     /// report once, and its services count as without warnings.
     #[test]
@@ -426,6 +493,7 @@ mod tests {
         let units = tmp.join("units");
         fs::create_dir_all(units.join("service.d")).unwrap();
         let write = |n: &str, s: &str| fs::write(units.join(n), s).unwrap();
+        write("sysinit.target", "");
         write("a.service", "[Service]\nExecStart=/bin/true\n");
         write(
             "b.service",
