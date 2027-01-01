@@ -16351,3 +16351,30 @@ As in part 361, with this commit besides.
 ### Next steps
 
 As in part 361.
+
+## 2027-01-01, part 363: why `user-runtime-dir@1000` sometimes stops 2 s late
+
+The owner asked for a fix of part 361's next step 2. The wait isn't ours; its log line was wrong, and that is fixed.
+
+**What waits:** GNOME's file indexer (`localsearch-3.service`, a unit of `systemd --user`). On SIGTERM it finishes writing its database, and on a busy disk its `fsync` takes seconds. `user@1000` waits for it, and `user-runtime-dir@1000` for `user@1000`.
+- **The real machine** (the user manager's log, 42 shutdowns since 2026-11-20): 7 took 1.6 to 3.3 s. In 6 of them localsearch was the last to end but for the bus. In the other (2026-12-25 21:42, 2.4 s) it ended after 1.1 s, and the log doesn't name what took the rest. That it was `fsync` there too is inferred, not traced.
+- **VM, `systemctl --user stop` under strace**, disk limited to 40 MB/s and 200 writes/s, with data waiting to be written: 2.1 and 3.7 s on the s6 boot, 6.5 and 3.8 s on the stock systemd boot, nearly all in `fsync`. Without the limit: under 0.25 s on both.
+- **VM, reboots with the same limit**, 6 each with 66 to 168 MB waiting: the s6 boot was late once (2.5 s), the systemd boot three times (0.28, 0.31, 0.77 s), the rest 0.02 to 0.04 s. It depends on whether the indexer is writing just then. Too few to compare how late each gets.
+- The two `stuck` failures (parts 298, 322) fit this but weren't caught again, so for them it stays an inference.
+
+**Not done:** ending the indexer sooner (a shorter timeout, SIGKILL). It would risk its database to save about 2 s, and systemd waits as well.
+
+**The fix:** `initconvertd: stopping ID took N s` counted the units that depend on ID, so `user@1000`'s time was logged as `user-runtime-dir@1000`'s. Each unit's own time is logged now (`dyn_stop_seen()`).
+
+**The VM's shutdown check** (`tests/vm-s6-boot.sh`) is looser for it: a `user@UID` of under 5 s is printed and allowed. Any other unit of 1 s or more still fails, `user-runtime-dir@` included. TESTING's "Previous shutdown" says the same.
+
+**Tests**, 0 failed: cargo core 309; sandbox 868, `SANDBOX_JOURNAL=no` 913, `SANDBOX_BUS=broker` 867 (3 new each); the VM's `stuck` mode with RPMs of this change. The late reboot above logged `stopping user@1000.service took 2.5 s` and nothing for `user-runtime-dir@1000`. Not run: the other VM modes, the real machine.
+
+### Current state
+
+0.7.0 is published and runs on the real machine. main has parts 361 to 363 besides, not pushed and in no release.
+
+### Next steps
+
+1. The next release: the changelog with parts 361 to 363, the VM modes, cargo-deny, `docs/code-map/render.py --check` and the document's tabs.
+2. zbus 6 only when an advisory has no fix in 5.x. Put off by the owner: licences.
