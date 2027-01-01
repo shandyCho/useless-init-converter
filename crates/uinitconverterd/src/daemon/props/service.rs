@@ -184,7 +184,7 @@ impl Daemon {
                 unit,
                 "Service",
                 &["TimeoutAbortSec", "TimeoutStopSec", "TimeoutSec"],
-                90_000_000,
+                crate::loader::DEFAULT_TIMEOUT_USEC,
             )),
         );
         p.insert("TimeoutStartFailureMode".into(), s("terminate"));

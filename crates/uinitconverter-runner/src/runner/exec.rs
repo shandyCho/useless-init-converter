@@ -548,7 +548,9 @@ impl Runner {
                 // A command that handled the SIGTERM and exited 0 didn't
                 // finish its work.
                 return match Status::from_wait(status) {
-                    st if st.ok() && stopped() => Status::Killed(libc::SIGTERM),
+                    st if st.ok() && (stopped() || killed_at.is_some()) => {
+                        Status::Killed(libc::SIGTERM)
+                    }
                     st => st,
                 };
             }
@@ -585,7 +587,9 @@ impl Runner {
         }
     }
 
-    /// Run a list of Exec*= settings in order. Returns false on a non-ignored failure.
+    /// Run a list of Exec*= settings in order, until one fails that isn't
+    /// ignored, or until the time is up: that ends the list also after a `-`
+    /// command, as systemd's start and stop.
     pub(super) fn run_list(&self, key: &str, extra_env: &[(String, String)]) -> Result<(), Status> {
         for line in self.unit.file.get_all("Service", key) {
             let cmds = match execcmd::parse(line, &self.unit) {
@@ -601,7 +605,7 @@ impl Runner {
                 // SuccessExitStatus= applies to them (not to Pre/Post).
                 let success = key == "ExecStart"
                     && status_in(&self.unit.get_words("Service", "SuccessExitStatus"), st);
-                if !st.ok() && !success && !cmd.ignore_failure {
+                if self.timed_out.get() || !st.ok() && !success && !cmd.ignore_failure {
                     log(
                         self.id(),
                         &format!("{key}={} failed: {}", cmd.path, describe(st)),
@@ -620,13 +624,7 @@ impl Runner {
         let env: Vec<(String, String)> = main_pid
             .map(|p| vec![("MAINPID".to_string(), p.to_string())])
             .unwrap_or_default();
-        let t = self.unit.stop_timeout_usec();
-        if t != u64::MAX {
-            self.deadline.set(Some(
-                std::time::Instant::now() + std::time::Duration::from_micros(t),
-            ));
-            self.deadline_what.set("stop");
-        }
+        self.limit_stop();
         self.st.set_process(keys::STOP_RUNNER, std::process::id());
         let r = self.run_list("ExecStop", &env);
         if let Some(dir) = self.cgroup_dir() {
@@ -635,7 +633,18 @@ impl Runner {
             cgroup::remove(&control);
         }
         self.st.clear(keys::STOP_RUNNER);
+        self.deadline.set(None);
         r
+    }
+
+    /// TimeoutStopSec= for the commands from here on.
+    pub(super) fn limit_stop(&self) {
+        let t = self.unit.stop_timeout_usec();
+        let end = (t != u64::MAX)
+            .then(|| std::time::Instant::now() + std::time::Duration::from_micros(t));
+        self.deadline.set(end);
+        self.deadline_what.set("stop");
+        self.timed_out.set(false);
     }
 
     /// An error for root: outside its cgroup, the service would run without

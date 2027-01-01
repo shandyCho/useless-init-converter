@@ -65,6 +65,7 @@ impl Runner {
             return 0;
         }
         if matches!(self.unit.utype(), "mount" | "swap") {
+            self.st.clear_failed_start();
             match self.evaluate() {
                 ev if !ev.conditions_ok => {
                     self.st
@@ -148,7 +149,7 @@ impl Runner {
         self.st.stamp(keys::ACTIVE_ENTER);
         if !self.unit.get_bool("Service", "RemainAfterExit", false) {
             // systemd stops a oneshot right after it finished.
-            let _ = self.run_list("ExecStop", &[]);
+            let _ = self.run_stop_list(None);
             self.cleanup(result::SUCCESS, Status::Exited(0), true);
             self.st.stamp(keys::INACTIVE_ENTER);
         }
@@ -170,7 +171,7 @@ impl Runner {
             && self.stop_runs_exec_stop()
             && !failed
         {
-            let _ = self.run_list("ExecStop", &[]);
+            let _ = self.run_stop_list(None);
             self.cleanup(result::SUCCESS, Status::Exited(0), true);
         }
         self.st.stamp(keys::ACTIVE_EXIT);

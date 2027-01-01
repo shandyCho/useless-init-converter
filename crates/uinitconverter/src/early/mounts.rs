@@ -139,6 +139,11 @@ pub(super) fn mount_fs() {
     ) {
         warn("mount -a: some filesystems did not mount");
     }
+    for (target, why) in network_lines(&fs::read("/etc/fstab").unwrap_or_default()) {
+        if !mountunit::is_mounted(&target) {
+            warn(&format!("{target} not mounted: {why}"));
+        }
+    }
     quiet("swapon", &["-a"]);
 }
 
@@ -160,7 +165,11 @@ fn mount_fstab(fstab: &Path, one: &Path) -> bool {
             owndir::open_file(&target, libc::O_PATH).and_then(|at| mount_line_at(line, one, &at))
         };
         if let Err(e) = mounted {
-            warn(&format!("{} not mounted: {e}", target.display()));
+            let why = match is_network_fs(line) {
+                true => format!("{e}; {NETWORK_LINE}"),
+                false => e.to_string(),
+            };
+            warn(&format!("{} not mounted: {why}", target.display()));
             ok = false;
         }
     }
@@ -191,19 +200,44 @@ fn fstab_fields(line: &[u8]) -> impl Iterator<Item = &[u8]> {
     line.split(|b| b" \t".contains(b)).filter(|f| !f.is_empty())
 }
 
+/// This service runs before the network, and nothing mounts them later.
+const NETWORK_LINE: &str =
+    "fstab's network mounts aren't supported, write a .mount unit (docs/etc, \"fstab\")";
+
+/// A network filesystem that the line may lack `_netdev` for (mount(8) knows
+/// them by name too).
+fn is_network_fs(line: &[u8]) -> bool {
+    let fstype = fstab_fields(line).nth(2).unwrap_or_default();
+    let names = ["nfs", "nfs4", "cifs", "smb3", "ceph", "glusterfs"];
+    names.iter().any(|n| n.as_bytes() == fstype)
+}
+
+/// The mount points of fstab's `_netdev` lines, each with what to say of it.
+pub(crate) fn network_lines(fstab: &[u8]) -> Vec<(String, &'static str)> {
+    fstab
+        .split(|&b| b == b'\n')
+        .filter_map(|l| fstab_mount(l).filter(|(_, o)| o.contains(&&b"_netdev"[..])))
+        .filter(|(_, o)| !o.contains(&&b"noauto"[..]))
+        .map(|(target, _)| (target.display().to_string(), NETWORK_LINE))
+        .collect()
+}
+
 /// The mount point of a line of fstab that `mount -a -O no_netdev` mounts.
 /// "/" is mounted already.
 fn fstab_target(line: &[u8]) -> Option<PathBuf> {
+    let (target, options) = fstab_mount(line)?;
+    let skipped = |o: &&[u8]| *o == b"noauto" || *o == b"_netdev";
+    (!options.iter().any(skipped)).then_some(target)
+}
+
+/// The mount point, not "/", and the options of a line of fstab.
+fn fstab_mount(line: &[u8]) -> Option<(PathBuf, Vec<&[u8]>)> {
     let mut fields = fstab_fields(line);
     let (what, target) = (fields.next()?, fields.next()?);
     let options = fields.nth(1).unwrap_or_default();
-    let skipped = |o: &[u8]| o == b"noauto" || o == b"_netdev";
     let target = PathBuf::from(OsString::from_vec(mountunit::decode_octal_bytes(target)));
-    (!what.starts_with(b"#")
-        && target.is_absolute()
-        && target.parent().is_some()
-        && !options.split(|&b| b == b',').any(skipped))
-    .then_some(target)
+    (!what.starts_with(b"#") && target.is_absolute() && target.parent().is_some())
+        .then(|| (target, options.split(|&b| b == b',').collect()))
 }
 
 pub(super) fn umount_fs() {
@@ -242,6 +276,26 @@ mod tests {
         ] {
             assert_eq!(t(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn network_lines_are_named() {
+        let fstab = b"srv:/a /mnt/a\\040b nfs ro,_netdev 0 0\n\
+            srv:/b /b nfs _netdev,noauto 0 0\n\
+            # srv:/c /c nfs _netdev 0 0\n\
+            srv:/d /d nfs defaults 0 0\n\
+            /dev/sdb1 /e ext4 _netdev 0 0\n\
+            /dev/sdb2 /f ext4 defaults 0 0\n\
+            /dev/sdb3 none swap _netdev 0 0\n";
+        let named: Vec<String> = network_lines(fstab).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(named, ["/mnt/a b", "/e"]);
+        // Tried without _netdev: the initramfs may have set the network up.
+        let network: Vec<bool> = fstab.split(|&b| b == b'\n').map(is_network_fs).collect();
+        assert_eq!(
+            network,
+            [true, true, false, true, false, false, false, false]
+        );
+        assert!(fstab_target(b"srv:/d /d nfs defaults 0 0").is_some());
     }
 
     /// Needs root with a second user and a mount namespace of its own:

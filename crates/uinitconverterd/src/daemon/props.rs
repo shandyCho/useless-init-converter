@@ -12,7 +12,7 @@ use crate::cgroup;
 use crate::conditions;
 use crate::execcmd;
 use crate::install;
-use crate::loader::Unit;
+use crate::loader::{Unit, DEFAULT_TIMEOUT_USEC};
 use crate::state::{self, keys};
 use crate::unit::{parse_timeout_usec, parse_timespan_usec};
 use crate::util;
@@ -210,9 +210,18 @@ impl Daemon {
         p.insert("ControlGroup".into(), s(""));
         p.insert("SystemState".into(), s(state));
         p.insert("ExitCode".into(), Value::from(0u8));
-        p.insert("DefaultTimeoutStartUSec".into(), Value::from(90_000_000u64));
-        p.insert("DefaultTimeoutStopUSec".into(), Value::from(90_000_000u64));
-        p.insert("DefaultTimeoutAbortUSec".into(), Value::from(90_000_000u64));
+        p.insert(
+            "DefaultTimeoutStartUSec".into(),
+            Value::from(DEFAULT_TIMEOUT_USEC),
+        );
+        p.insert(
+            "DefaultTimeoutStopUSec".into(),
+            Value::from(DEFAULT_TIMEOUT_USEC),
+        );
+        p.insert(
+            "DefaultTimeoutAbortUSec".into(),
+            Value::from(DEFAULT_TIMEOUT_USEC),
+        );
         p.insert("DefaultRestartUSec".into(), Value::from(100_000u64));
         p.insert(
             "DefaultStartLimitIntervalUSec".into(),

@@ -7,8 +7,8 @@
 
 ## 0.7.0 (2027-01-01)
 
-0.6.3 이후의 변경: 보안 업데이트, 슬라이스의 자원 제한, 저널 릴레이의 소켓 유지, root 프로세스의 권한 축소입니다.
-자세한 내용은 `work_history.md` 346~355부에 있습니다.
+0.6.3 이후의 변경: 보안 업데이트, 슬라이스의 자원 제한, 저널 릴레이의 소켓 유지, root 프로세스의 권한 축소, 그리고 코드
+전체 점검에서 나온 버그들의 수정입니다. 자세한 내용은 `work_history.md` 346~357부에 있습니다.
 
 ### 보안
 - **zbus 5.19.2**(RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741). 이전 버전에서는 어느 시스템 버스를 쓰든
@@ -44,7 +44,35 @@
 - 소켓 유닛의 FIFO에 SELinux 정책의 레이블을 붙입니다(`dm-event.socket`).
 - 버스 연결이 끊기면 initconvertd가 로그를 남깁니다.
 
+코드 전체 점검에서 나온 것:
+- **`JOURNAL=no`이면 logrotate 뒤에 rsyslog(syslog-ng)가 다음 부팅까지 옛 로그 파일에 계속 썼습니다.** 이제
+  `systemctl reload rsyslog.service`가 s6의 syslog 데몬에 전달되고, 그 패키지를 업데이트하면 데몬이 다시 시작합니다.
+- **`ExecStopPost=`이 5초를 넘으면 중간에 끊기고, `Restart=`와 상관없이 서비스가 다시 시작했습니다.** 이제
+  `TimeoutStopSec=`까지 기다립니다.
+- SIGTERM으로 끝나지 않는 서비스는 강제로 끝낸 뒤에도 s6-rc에 실행 중으로 남았습니다.
+- `TimeoutStopSec=`가 oneshot의 `ExecStop=`과 모든 서비스의 `ExecStopPost=`에는 적용되지 않아, 멈춘 명령이 정지를 끝없이
+  막을 수 있었습니다. `-`가 붙은 명령이 시간을 넘기면 다음 명령이 이어서 실행되던 것도 고쳤습니다.
+- **`RemainAfterExit=yes`**가 oneshot 이외의 유형에서도 동작합니다. libvirt-guests와 rpc-statd-notify 같은 서비스가
+  `active (exited)`로 남고, 정지할 때 `ExecStop=`이 실행됩니다.
+- 종료할 때 `ExecStop=`이 없는 요청 시 인스턴스는 정지 시그널 없이 마지막에 강제로 끝났습니다. 이제 먼저 멈춥니다.
+- 멈추지 못한 인스턴스의 정지가 성공으로 보고되고, 실행 중인 서비스를 관리 대상에서 잃었습니다. 이제 결과가 `timeout`입니다.
+- 정지 직후의 시작이 앞선 시작의 취소 결과를 그대로 받거나, 서비스가 정리되는 동안의 시작이 사라질 때가 있었습니다.
+- 끝났거나 죽은 서비스의 `systemctl reload-or-restart`가 시작하지 않고 실패했습니다.
+- `systemctl disable`이 유닛의 다른 이름과 `Also=`에 적힌 유닛의 링크를 남겼습니다.
+- `Persistent=` 타이머는 한 번도 실행된 적이 없으면 놓친 실행을 알지 못했습니다. 이제 첫 시작부터 셉니다. `OnBootSec=0`도
+  동작합니다.
+- 드라이버나 파일이 빠진 채로 initramfs 만들기가 성공으로 끝날 수 있었습니다. 이제 실패하며, 부팅 항목은 Fedora의
+  initramfs를 그대로 씁니다.
+- 유닛에서 뺀 `TasksMax=`, `MemoryMax=`, `MemoryHigh=`, `CPUQuota=`가 남은 cgroup에 계속 적용됐습니다.
+- `systemctl kill --kill-whom=`이 systemd처럼 답합니다. 모르는 값은 거부하고, 주 프로세스가 없으면 오류입니다.
+- 이미 마운트된 `.mount` 유닛의 시작이 이전의 실패 결과를 답할 때가 있었습니다.
+- fstab의 네트워크 파일 시스템은 마운트하지 않는데 알려 주지 않았습니다. 이제 `initconvert init`과 부팅 로그가 알려 줍니다.
+  `docs/etc.md`에 `.mount` 유닛 예시가 있습니다.
+
 ### 변경
+- **`TimeoutStartSec=`와 `TimeoutStopSec=`의 기본값이 90초에서 45초로 바뀝니다.** Fedora의 systemd와 같습니다. 더 긴
+  시간이 필요한 서비스에는 드롭인으로 적으세요. `.mount`와 `.swap`은 90초 그대로입니다.
+- 변환 보고서가 `.mount`와 `.swap`의 `TimeoutSec=`를 지원하지 않는 설정으로 표시합니다.
 - 샌드박스에 Linux 5.12 이상이 필요합니다.
 - 다른 사용자의 디렉터리에 있는 심볼릭 링크가 유닛의 소켓이나 상태 디렉터리로 이어지면 시작이 실패합니다. 링크와 그
   디렉터리가 모두 root의 것일 때만 따라갑니다.

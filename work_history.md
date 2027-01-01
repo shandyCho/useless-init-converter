@@ -16202,12 +16202,48 @@ Tests: the same, confine-vm.sh after row 3, every VM mode, `rollback` to 0.7.1. 
 **Not shown by anyone**
 A real shutdown with the new limits; 13 on real cgroup files; rsyslog's try-restart; 6 and 9 (no prototype); 12, 19, 20 as now written; 3 with KillSignal=SIGINT, on demand with a slow ExecStop=; guests; NFS v4 lines before the network.
 
+**Decided by the owner (2027-01-01), after the plan:** all of it goes into 0.7.0, not into 0.7.1 and 0.7.2. So 2aae38c isn't published, and 0.7.0 is built again. The plan's order and checks stay.
+
 ### Current state
 
 As in part 355: 0.7.0 (2aae38c) runs on the real machine; not pushed, not published. No code changed.
 
 ### Next steps
 
-1. Owner: decide on this plan (0.7.1 first). Before 0.7.0 is published, its notes get the four known issues above; the tag stays on 2aae38c.
-2. Owner: push main and publish v0.7.0 in one sitting, with ~/uinitconverter-release; then the Claude Docs say "published".
+1. Implement the plan on branch `bugfix`, in its order, then every test and a new build of 0.7.0.
+2. Owner: install it, then push main and publish v0.7.0 in one sitting; then the Claude Docs say "published".
 3. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+
+## 2027-01-01, part 357: the review's fixes in 0.7.0
+
+**Decided by the owner:** the fixes planned for 0.7.1 and 0.7.2 (part 356) all go into 0.7.0. 2aae38c isn't published; the tag goes on the new build's commit.
+
+**What changed** (branch `bugfix` from 0789858, in the plan's order):
+- 3eb9430 init names fstab's network lines. 5253e66 the initramfs build fails on a missing module or file. 57195ae disable removes the unit's own links, `Alias=` of templates. 4efe703 a stamp at a timer's first start, `OnBootSec=0`. 8e6b75c `TimeoutSec=` of mounts and swaps is reported. 553f41c limits that a unit no longer sets are lifted.
+- 14c3604 the daemon's and the runner's part: time limits from one function (`servicedir::Timings`), starts that were lost, instances that don't stop, on-demand services at a shutdown, `RemainAfterExit=` of services that aren't oneshots, reload-or-restart, KillUnit, the syslog unit's reload and try-restart with JOURNAL=no, mounts mounted by hand after a failure.
+- 873f50a 45 s as the default limit of starts and stops (mounts and swaps: 90 s). On its own, to be reverted alone if it isn't wanted.
+
+**Found on the way:**
+- A start job of a service that ends at once waited for its `finish`, so a second start during ExecStopPost= merged into the first and was lost. The job now ends, as systemd's, once the service was active, unless it failed.
+- A `.mount` left up by a check blocks later `s6-rc -up change` calls: its umount fails unprivileged, and s6-rc doesn't do the up part when the down part fails. Only the test's fault; the sandbox has a umount that works, and the check takes the mount down.
+- Checks that were wrong, not the code: two processes writing to svscan.log at once mix within a line; `Sockets=` passes only sockets that are started; a fixed `sleep` instead of waiting for the state.
+- The s6 packages in use are those of ~/rpmbuild-skarnet-static (skalibs inside). Not a leftover: give it as `SKARNET_RPMS=`.
+- The VM suite's log rotation check ran on every boot: logrotate has one file name a day, and the package update's daemon-reload made a database that mode `rollback` didn't expect. Now on the first boot only (a0fcbbb).
+
+**Tests**, 0 failed (passed checks):
+- cargo core, fdstore 13, relay 19. 14c3604 passes on its own too. Both lock files are as in 2aae38c, whose cargo-deny run (the same day) was clean.
+- Sandbox 865, `SANDBOX_JOURNAL=no` 910, `SANDBOX_BUS=broker` 864, both 909. New: `tests/jobs.py` (jobs with their results), stops that fail or take their time, `RemainAfterExit=`.
+- `confine-vm.sh` 169.
+- VM, test RPMs of 873f50a with ~/rpmbuild-skarnet-static's s6, SELinux enforcing: `default` 212, with `SYSLOG=syslog-ng` 212, `rollback` 227, `update` 253, `stuck` 242, `old-config` 102, `upgrade` from 0.6.3 124, from 0.7.0 (2aae38c) with `BUS=broker` 124; `BOOT=s6` `session` 27, `lifecycle` 75, `confined` 7.
+
+**Not shown:** libvirt's guests at a shutdown; fstab's NFS lines on a real network; a real machine's shutdown with the new limits.
+
+### Current state
+
+Everything is on `main` (local, not pushed). 0.7.0 isn't published; the real machine runs 2aae38c's build of it. The release is built from this entry's commit with `packages/github-release.sh` into ~/uinitconverter-release; its name is in the RPMs' release.
+
+### Next steps
+
+1. Owner: install the new build and reboot, then push main and publish v0.7.0 in one sitting, the tag on the built commit. Then the Claude Docs say "published", with these fixes.
+2. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+3. Put off by the owner: licences.

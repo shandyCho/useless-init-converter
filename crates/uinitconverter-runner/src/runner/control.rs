@@ -10,6 +10,7 @@ impl Runner {
         if main_pid.is_none() || !self.stop_runs_exec_stop() {
             return 0;
         }
+        let main_pid = main_pid.filter(|_| !self.st.has(keys::EXITED));
         match self.run_stop_list(main_pid) {
             Ok(()) => 0,
             Err(st) => exit_code_for(st),
@@ -32,6 +33,7 @@ impl Runner {
         // The service's own PID: under PAMName= or Type=forking the
         // supervised process is the runner around it.
         let main_pid = self.st.process(keys::MAIN_PID).or(sv_pid);
+        let main_pid = main_pid.filter(|_| !self.st.has(keys::EXITED));
         let _ = self.run_stop_list(main_pid);
         0
     }
@@ -75,6 +77,7 @@ impl Runner {
             return 1;
         }
         let env: Vec<(String, String)> = main_pid
+            .filter(|_| !self.st.has(keys::EXITED))
             .map(|p| vec![("MAINPID".to_string(), p.to_string())])
             .unwrap_or_default();
         self.deadline

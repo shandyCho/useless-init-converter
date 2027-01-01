@@ -102,7 +102,8 @@ impl Runner {
                 "OnUnitInactiveSec" if unit_inactive > 0 => unit_inactive + us,
                 _ => continue,
             };
-            mono = mono.min(at);
+            // 0 is "no elapse" (OnBootSec=0).
+            mono = mono.min(at.max(1));
         }
         (rt, if mono == u64::MAX { 0 } else { mono })
     }
@@ -259,6 +260,11 @@ pub fn cmd_timer_run(cfg: Config, name: &str) -> i32 {
                 while missed && !r.trigger(&mut conn).await {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
+            } else {
+                // As systemd: what it missed is counted from its first
+                // start. Without this a machine that is always off at that
+                // time never ran the unit (logrotate, fstrim).
+                write_stamp(&r.cfg, &r.timer.id, util::now_realtime_usec());
             }
         }
 

@@ -485,6 +485,7 @@ pub fn main(args: &[String]) -> ! {
     println!();
     check_programs(&ctx, &s);
     check_fd_store(&ctx);
+    check_fstab();
     check_luks(&ctx);
     check_root_stack(&ctx, &s);
     ctx.confirm("Continue?");

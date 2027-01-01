@@ -333,27 +333,55 @@ impl Daemon {
         // The supervised pid is a wrapper for PAMName=, Type=forking and
         // MAINPID=; the runner records the real main process.
         let kill_main = async || {
-            if self.kind_of(&id) != Some(Kind::Longrun) {
-                return false;
-            }
-            let Some(pid) = self.svstat(&id).await.map(|s| s.pid).filter(|&p| p > 0) else {
-                return false;
-            };
             let st = state::for_unit(&self.cfg.run_dir, &id);
-            st.signal_process(keys::MAIN_PID, sig) || unsafe { libc::kill(pid as i32, sig) } == 0
+            if st.signal_process(keys::MAIN_PID, sig) {
+                return true;
+            }
+            // One that waits (for its socket, or for a start after one that
+            // was skipped, or after RemainAfterExit=) isn't the service.
+            let waits = [
+                keys::SOCKET_WAIT,
+                keys::PARKED,
+                keys::CONDITION_FAILED,
+                keys::DEPENDENCY_FAILED,
+                keys::EXITED,
+            ];
+            if waits.iter().any(|k| st.has(k)) {
+                return false;
+            }
+            match self.svstat(&id).await.filter(|s| s.up && s.pid > 0) {
+                Some(s) => unsafe { libc::kill(s.pid as i32, sig) == 0 },
+                None => false,
+            }
         };
-        match whom {
-            "main" => {
-                if !kill_main().await {
-                    return Err(err(E_FAILED, format!("No main process to kill for {id}")));
-                }
-            }
-            _ => {
+        // systemd's KillWhom values. "-fail": an error if there is none.
+        let (whom, must) = match whom.strip_suffix("-fail") {
+            Some(w) => (w, true),
+            None => (whom, false),
+        };
+        let killed = match whom {
+            "main" => kill_main().await,
+            "" | "all" | "cgroup" => {
                 let dir = self.cgroup_dir_of(&id, &unit);
-                if crate::cgroup::kill_all(&dir, sig, 0, &[]) == 0 {
-                    kill_main().await;
-                }
+                crate::cgroup::kill_all(&dir, sig, 0, &[]) > 0 || kill_main().await
             }
+            // An ExecStop= or ExecReload= that runs: nobody asks for it.
+            "control" => false,
+            _ => {
+                return Err(err(
+                    E_INVALID_ARGS,
+                    format!("Invalid whom argument: {whom}"),
+                ))
+            }
+        };
+        if !killed && (must || matches!(whom, "main" | "control")) {
+            let what = if whom == "all" || whom == "cgroup" {
+                ""
+            } else {
+                whom
+            };
+            let msg = format!("No {what} process to kill").replace("  ", " ");
+            return Err(err(E_NO_PROCESS, msg));
         }
         self.reply(c, msg, &()).await
     }

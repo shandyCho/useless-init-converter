@@ -293,6 +293,24 @@ if ! grep -q '^[[:space:]]*JOURNAL=yes' /etc/uinitconverter/uinitconverter.conf;
     s6-svc -r /run/service/syslog
     until_ok '[ "$(exe_of syslog)" = "$d" ] && [ "$(s6-svstat -p /run/service/syslog)" != "$x" ]' 10
     until_ok 'logger -t "$tag" again 2>/dev/null; grep -q "$tag.*again" /var/log/messages' 10 && ok "/dev/log works after a restart of $d" || bad "/dev/log after a restart of $d: $(ls -lZ /dev/log 2>&1) $(tail -1 /run/uncaught-logs/current)"
+    # On the first boot only: logrotate has one name a day, and the reload makes
+    # another database, which mode rollback doesn't expect.
+    if [ ! -e /root/vmtest-rotated ]; then
+        touch /root/vmtest-rotated
+        # logrotate moves the files and reloads rsyslog.service, which s6's syslog
+        # takes: the daemon has to go on in the new file. A package update asks for
+        # a restart the same way.
+        x=$(s6-svstat -p /run/service/syslog) i=$(stat -c %i /var/log/messages)
+        logrotate -f /etc/logrotate.conf >/run/logrotate.out 2>&1
+        until_ok 'logger -t "$tag" rotated 2>/dev/null; grep -q "$tag.*rotated" /var/log/messages' 10 && [ "$(stat -c %i /var/log/messages)" != "$i" ] \
+            && ok "$d writes to the new file after logrotate" || bad "after logrotate: $(ls -li /var/log/messages* | xargs), $(tail -3 /run/logrotate.out | xargs)"
+        [ "$(s6-svstat -p /run/service/syslog)" = "$x" ] && ok "without a restart" || bad "logrotate restarted $d"
+        /usr/lib/systemd/systemd-update-helper mark-restart-system-units "$unit"
+        /usr/lib/systemd/systemd-update-helper system-reload-restart
+        until_ok '[ "$(exe_of syslog)" = "$d" ] && [ "$(s6-svstat -p /run/service/syslog)" != "$x" ]' 15
+        until_ok 'logger -t "$tag" updated 2>/dev/null; grep -q "$tag.*updated" /var/log/messages' 10 && [ "$(s6-svstat -p /run/service/syslog)" != "$x" ] \
+            && ok "a package update restarts $d" || bad "after an update of $unit: PID $x, now $(s6-svstat -p /run/service/syslog)"
+    fi
     # From a confined domain (sshd_session_t): "Invalid user TAG".
     ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$tag@127.0.0.1" true >/dev/null 2>&1 </dev/null
     until_ok 'grep -q "sshd.*$tag" /var/log/secure' 10 && ok "sshd's messages reach $d after its restart" || bad "sshd's messages don't reach $d after its restart"
@@ -365,10 +383,12 @@ root_with "initconvert-devices" '^/usr/libexec/uinitconverter/initconvert-device
 # None of these units has ExecStartPost=, whose commands need the rest.
 root_with "a notify helper" '^initconvert-runner notify-helper' 0000000000000020
 rm -f /run/vmtest-timer /run/vmtest-path /run/vmtest-dev /run/vmtest-post
-# As root without capabilities it still writes its state and the stamp.
+# As root without capabilities it still writes its state and the stamp, which
+# its first start makes and each run renews.
+t0=$(date +%s%6N)
 systemd-run -q --unit=vmtest-stamp --on-calendar='*:*:*' --timer-property=Persistent=yes true
-until_ok '[ -s /var/lib/uinitconverter/timers/vmtest-stamp.timer ]' 20 \
-    && [ -n "$(systemctl show -P LastTriggerUSec vmtest-stamp.timer)" ] \
+until_ok '[ -n "$(systemctl show -P LastTriggerUSec vmtest-stamp.timer)" ]' 20 \
+    && [ "$(cat /var/lib/uinitconverter/timers/vmtest-stamp.timer)" -gt "$t0" ] \
     && ok "a Persistent= timer keeps its last run" || bad "vmtest-stamp.timer: no stamp: $(logs | grep vmtest-stamp | tail -3 | tr '\n' ' ')"
 systemctl stop vmtest-stamp.timer 2>/dev/null
 rm -f /var/lib/uinitconverter/timers/vmtest-stamp.timer

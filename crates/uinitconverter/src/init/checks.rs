@@ -95,6 +95,14 @@ pub(super) fn check_programs(ctx: &Ctx, s: &Settings) {
     }
 }
 
+/// What the s6 boot leaves out of /etc/fstab: said before the first one.
+pub(super) fn check_fstab() {
+    let fstab = fs::read("/etc/fstab").unwrap_or_default();
+    for (target, why) in crate::early::network_lines(&fstab) {
+        warn(&format!("the s6 boot won't mount {target}: {why}"));
+    }
+}
+
 /// A server for the fd store: ours, or any other that keeps to
 /// docs/fdstore-protocol.md. The package only recommends one, so a machine
 /// without it ends here, before anything has changed.

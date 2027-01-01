@@ -277,7 +277,10 @@ pub mod timers_cmd {
     pub const ALL: &[&str] = &[TIMER_RUN, PATH_RUN];
 }
 
-/// Units added to EXCLUDE and mapped to the s6 "syslog" service when
+/// The s6 service that is the syslog daemon when JOURNAL=no.
+pub const SYSLOG_SERVICE: &str = "syslog";
+
+/// Units added to EXCLUDE and mapped to SYSLOG_SERVICE when
 /// JOURNAL=no: the distribution's syslog daemons, whichever SYSLOG= picks.
 const SYSLOG_UNITS: &[&str] = &["rsyslog.service", "syslog-ng.service", "syslog.service"];
 
@@ -395,8 +398,8 @@ impl Config {
                 ("systemd-udevd.service", "udevd"),
                 ("systemd-udev-trigger.service", "udev-trigger"),
                 ("systemd-udev-settle.service", "udev-trigger"),
-                ("systemd-journald.socket", "syslog"),
-                ("syslog.socket", "syslog"),
+                ("systemd-journald.socket", SYSLOG_SERVICE),
+                ("syslog.socket", SYSLOG_SERVICE),
                 ("systemd-tmpfiles-setup.service", "tmpfiles-setup"),
                 ("systemd-sysusers.service", "sysusers"),
                 ("systemd-remount-fs.service", "mount-fs"),
@@ -569,7 +572,7 @@ impl Config {
             // The s6 "syslog" daemon has no config with journald; its
             // sockets belong to journald's own translated units.
             self.dep_map.retain(|(a, b)| {
-                !(b == "syslog" && (a == "systemd-journald.socket" || a == "syslog.socket"))
+                !(b == SYSLOG_SERVICE && (a == "systemd-journald.socket" || a == "syslog.socket"))
             });
         } else {
             // The s6 "syslog" service is the syslog daemon (SYSLOG=); the
@@ -587,7 +590,8 @@ impl Config {
                     self.exclude.push(u.to_string());
                 }
                 if self.mapped_dep(u).is_none() {
-                    self.dep_map.push((u.to_string(), "syslog".to_string()));
+                    self.dep_map
+                        .push((u.to_string(), SYSLOG_SERVICE.to_string()));
                 }
             }
         }

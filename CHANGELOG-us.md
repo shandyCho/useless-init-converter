@@ -7,8 +7,9 @@ versions. Release notes: [packages/release-notes](packages/release-notes).
 
 ## 0.7.0 (2027-01-01)
 
-Changes since 0.6.3: a security update, limits of slices, the journal relay's sockets, and
-fewer rights for root's processes. Details in `work_history.md`, parts 346-355.
+Changes since 0.6.3: a security update, limits of slices, the journal relay's sockets, fewer
+rights for root's processes, and fixes for the bugs that a review of all the code found.
+Details in `work_history.md`, parts 346-357.
 
 ### Security
 - **zbus 5.19.2** (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741). With the version
@@ -49,7 +50,43 @@ fewer rights for root's processes. Details in `work_history.md`, parts 346-355.
 - The FIFOs of socket units get the SELinux policy's label (`dm-event.socket`).
 - initconvertd says so when its connection to the bus ends.
 
+From the review of all the code:
+- **With `JOURNAL=no`, rsyslog (syslog-ng) went on writing to the old log file after logrotate,
+  until the next boot.** `systemctl reload rsyslog.service` reaches s6's syslog daemon now, and
+  an update of its package restarts it.
+- **An `ExecStopPost=` that took more than 5 s was cut off, and the service was started again
+  whatever `Restart=` said.** It has `TimeoutStopSec=` now.
+- A service that SIGTERM doesn't end stayed up for s6-rc after it was killed.
+- `TimeoutStopSec=` didn't hold for a oneshot's `ExecStop=`, nor for any service's
+  `ExecStopPost=`: a command that hangs could block the stop for good. After a command with `-`
+  that ran out of time, the next one was still run.
+- **`RemainAfterExit=yes`** works for other types than oneshot: services such as
+  libvirt-guests and rpc-statd-notify stay `active (exited)`, and their `ExecStop=` runs at the stop.
+- At a shutdown, on-demand instances without an `ExecStop=` were killed at the end without a
+  stop signal. They are stopped first now.
+- The stop of an instance that didn't end was reported as done, and the running service was no
+  longer managed. Its result is `timeout` now.
+- A start right after a stop could get the canceled result of the start before it, and a start
+  while the service was being cleaned up could be lost.
+- `systemctl reload-or-restart` of a service that had ended or crashed failed instead of
+  starting it.
+- `systemctl disable` left the links of a unit's other names and of its `Also=` units.
+- A `Persistent=` timer that had never run didn't know of a missed run. It counts from its
+  first start now. `OnBootSec=0` works.
+- Building the initramfs could succeed without a driver or file that it needs. It fails now,
+  and the boot entry keeps Fedora's initramfs.
+- A `TasksMax=`, `MemoryMax=`, `MemoryHigh=` or `CPUQuota=` taken out of a unit still held on a
+  cgroup that was left.
+- `systemctl kill --kill-whom=` answers as systemd does: an unknown value is refused, and
+  without a main process it is an error.
+- The start of a `.mount` unit that was mounted already could answer with an earlier failure.
+- Network file systems in fstab aren't mounted, and nothing said so. `initconvert init` and the
+  boot's log do now; `docs/etc-us.md` has an example of a `.mount` unit.
+
 ### Changed
+- **`TimeoutStartSec=` and `TimeoutStopSec=` default to 45 s instead of 90 s**, as in Fedora's
+  systemd. Give a service that needs longer a drop-in. `.mount` and `.swap` keep 90 s.
+- The conversion report names `TimeoutSec=` of `.mount` and `.swap` units as not supported.
 - The sandbox needs Linux 5.12.
 - A start fails if a symlink in a directory of another user's leads to a unit's socket or its
   state directory. Such a symlink is followed only where it and its directory are root's.

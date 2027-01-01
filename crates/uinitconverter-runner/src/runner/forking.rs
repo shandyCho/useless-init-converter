@@ -56,22 +56,12 @@ impl Runner {
             log(self.id(), "could not determine main PID");
             self.signal_ready();
             self.after_ready(0);
+            self.remain(Status::Exited(0));
             return 0;
         };
         self.st.set_process(keys::MAIN_PID, main_pid as u32);
         forward_to(main_pid);
-        unsafe {
-            for sig in [
-                libc::SIGTERM,
-                libc::SIGINT,
-                libc::SIGHUP,
-                libc::SIGQUIT,
-                libc::SIGUSR1,
-                libc::SIGUSR2,
-            ] {
-                libc::signal(sig, forward_signal as *const () as libc::sighandler_t);
-            }
-        }
+        self.forward_signals();
         self.signal_ready();
         self.after_ready(main_pid as u32);
 
@@ -115,6 +105,7 @@ impl Runner {
                 }
             }
         }
+        self.remain(main_status.map_or(Status::Exited(0), Status::from_wait));
         match main_status.map(Status::from_wait) {
             Some(Status::Killed(sig)) => {
                 unsafe {
@@ -167,6 +158,83 @@ impl Runner {
         }
     }
 
+    /// Whether the service stays active when its main process has ended:
+    /// RemainAfterExit=yes, for the types whose runner can wait for that.
+    /// Not behind a PAM session, which ends with its process.
+    pub(super) fn remains(&self) -> bool {
+        self.unit.get_bool("Service", "RemainAfterExit", false)
+            && matches!(
+                self.service_type().as_str(),
+                "simple" | "exec" | "idle" | "forking"
+            )
+            && self.unit.get("Service", "PAMName").is_none()
+    }
+
+    /// Forward to forward_to()'s process what s6-supervise, `systemctl kill`
+    /// and `s6-svc` send; KillSignal= may be another one.
+    fn forward_signals(&self) {
+        let kill = self
+            .unit
+            .get("Service", "KillSignal")
+            .and_then(|s| util::signal_number(&s))
+            .unwrap_or(libc::SIGTERM);
+        KILL_SIGNAL.store(kill, std::sync::atomic::Ordering::SeqCst);
+        for sig in [
+            libc::SIGTERM,
+            libc::SIGINT,
+            libc::SIGHUP,
+            libc::SIGQUIT,
+            libc::SIGUSR1,
+            libc::SIGUSR2,
+            kill,
+        ] {
+            // SAFETY: a handler that only makes system calls.
+            unsafe { libc::signal(sig, forward_signal as *const () as libc::sighandler_t) };
+        }
+    }
+
+    /// RemainAfterExit=yes: after a clean end of the main process the service
+    /// stays active, as `active (exited)`, and s6 sees this process until it
+    /// is told to stop or restart. Returns at once if that came first, or if
+    /// the start failed.
+    fn remain(&self, status: Status) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let failed = self.st.has(keys::START_FAILED)
+            || self
+                .st
+                .get(keys::RESULT)
+                .is_some_and(|r| result::is_failure(&r));
+        if !self.remains() || !self.is_clean(status) || failed {
+            return;
+        }
+        // SAFETY: signal sets and dispositions of this process alone.
+        unsafe {
+            // Blocked first: a stop from here on waits for sigwait().
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigfillset(&mut set);
+            libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            if TOLD.load(SeqCst) {
+                return;
+            }
+            // What the service left behind is reaped by the kernel.
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            while libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) > 0 {}
+            self.exec_main_ended(status);
+            self.st.set(keys::EXITED, "1");
+            libc::sigemptyset(&mut set);
+            for sig in [
+                libc::SIGTERM,
+                libc::SIGINT,
+                libc::SIGQUIT,
+                KILL_SIGNAL.load(SeqCst),
+            ] {
+                libc::sigaddset(&mut set, sig);
+            }
+            let mut sig = 0;
+            libc::sigwait(&set, &mut sig);
+        }
+    }
+
     /// GuessMainPID: our (reparented) children.
     pub(super) fn guess_main_pid(&self, me: i32) -> Option<i32> {
         let mut kids = Vec::new();
@@ -190,7 +258,7 @@ impl Runner {
     /// Type=notify with NotifyAccess=all: the main process may hand over to
     /// another with MAINPID= (podman's quadlet units: `podman run -d` exits
     /// once conmon, which sent MAINPID= and READY=1, runs the container).
-    /// The runner stays as s6's process, forks the command, forwards
+    /// Also of a service that remains(). The runner stays as s6's process, forks the command, forwards
     /// signals to the current main process, and follows MAIN_PID (which
     /// the notify helper sets) instead of ending with the first process.
     pub(super) fn run_guarded(&mut self, main: &ExecCommand) -> i32 {
@@ -202,20 +270,18 @@ impl Runner {
             let mut all: libc::sigset_t = std::mem::zeroed();
             libc::sigfillset(&mut all);
             libc::sigprocmask(libc::SIG_BLOCK, &all, &mut old);
-            for sig in [
-                libc::SIGTERM,
-                libc::SIGINT,
-                libc::SIGHUP,
-                libc::SIGQUIT,
-                libc::SIGUSR1,
-                libc::SIGUSR2,
-            ] {
-                libc::signal(sig, forward_signal as *const () as libc::sighandler_t);
-            }
         }
+        self.forward_signals();
         let child = unsafe { libc::fork() };
         if child == 0 {
-            let (code, msg) = self.exec_command(main, &[]);
+            // Before the exec, for who reads it then.
+            self.st.set_process(keys::MAIN_PID, std::process::id());
+            // sd_listen_fds() compares it with the process's own PID.
+            let own: Vec<(String, String)> = (self.env.iter().any(|(k, _)| k == "LISTEN_PID"))
+                .then(|| ("LISTEN_PID".into(), std::process::id().to_string()))
+                .into_iter()
+                .collect();
+            let (code, msg) = self.exec_command(main, &own);
             log(self.id(), &msg);
             if let Some(fd) = EXEC_FAIL_PIPE.with(|c| c.get()) {
                 let b = (code as u32).to_ne_bytes();
@@ -309,6 +375,7 @@ impl Runner {
                 forward_to(p);
                 continue;
             }
+            self.remain(status.map_or(Status::Exited(0), Status::from_wait));
             return match status.map(Status::from_wait) {
                 Some(Status::Killed(sig)) => {
                     unsafe {

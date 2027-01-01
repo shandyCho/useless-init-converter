@@ -134,6 +134,14 @@ pub fn resolve_template(dep: &str, of: &str) -> String {
     format!("{}@{inst}.{}", d.prefix, d.suffix)
 }
 
+/// DefaultTimeoutStartSec=, DefaultTimeoutStopSec= and DefaultDeviceTimeoutSec=
+/// as Fedora builds systemd. The ones in system.conf aren't read.
+pub const DEFAULT_TIMEOUT_USEC: u64 = 45_000_000;
+
+/// For mounts and swaps: s6-rc ends these itself at its limit, and the boot
+/// goes on without them, so a slow disk gets longer.
+pub const MOUNT_TIMEOUT_USEC: u64 = 90_000_000;
+
 impl Unit {
     /// Dependency names under `key` in [Unit], templates resolved
     /// (resolve_template).
@@ -598,7 +606,7 @@ impl Unit {
 
     /// TimeoutStartSec= (or TimeoutSec=) in usec; u64::MAX means none. As
     /// systemd: 0 means none, and a Type=oneshot service has none unless it
-    /// sets one; otherwise DefaultTimeoutStartSec= (90 s).
+    /// sets one; otherwise the default.
     pub fn start_timeout_usec(&self) -> u64 {
         let set = self
             .get("Service", "TimeoutStartSec")
@@ -614,17 +622,24 @@ impl Unit {
         if oneshot {
             u64::MAX
         } else {
-            90_000_000
+            self.default_timeout_usec()
         }
     }
 
-    /// TimeoutStopSec= (or TimeoutSec=) in usec, DefaultTimeoutStopSec= (90 s)
-    /// if unset; u64::MAX means none.
+    fn default_timeout_usec(&self) -> u64 {
+        match self.utype() {
+            "mount" | "swap" => MOUNT_TIMEOUT_USEC,
+            _ => DEFAULT_TIMEOUT_USEC,
+        }
+    }
+
+    /// TimeoutStopSec= (or TimeoutSec=) in usec, the default if unset;
+    /// u64::MAX means none.
     pub fn stop_timeout_usec(&self) -> u64 {
         self.get("Service", "TimeoutStopSec")
             .or_else(|| self.get("Service", "TimeoutSec"))
             .and_then(|v| crate::unit::parse_timeout_usec(&v))
-            .unwrap_or(90_000_000)
+            .unwrap_or_else(|| self.default_timeout_usec())
     }
 }
 
@@ -703,7 +718,7 @@ mod tests {
         };
         assert_eq!(
             unit("[Service]\nExecStart=/bin/true\n").start_timeout_usec(),
-            90_000_000
+            45_000_000
         );
         // Type=oneshot: no start timeout unless set (fstrim, man-db-cache-update).
         assert_eq!(

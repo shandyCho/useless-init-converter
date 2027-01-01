@@ -25,7 +25,7 @@ const SHUTDOWN_MARK: &str = "uinitconverter: shutdown starts";
 /// mounted, /run relabelled.
 const MOUNT_API: &str = "mount-api";
 /// How long the boot waits for config::BEFORE_NETWORK's services in all. A
-/// firewall loads its rules within a second or a few; systemd's 90 s for a
+/// firewall loads its rules within a second or a few; systemd's 45 s for a
 /// start are long for a whole boot to wait.
 const BEFORE_NETWORK_LIMIT: Duration = Duration::from_secs(30);
 

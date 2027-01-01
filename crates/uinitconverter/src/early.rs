@@ -24,6 +24,7 @@ mod settings;
 mod zram;
 
 use devices::*;
+pub(crate) use mounts::network_lines;
 use mounts::*;
 pub(crate) use settings::*;
 use zram::*;

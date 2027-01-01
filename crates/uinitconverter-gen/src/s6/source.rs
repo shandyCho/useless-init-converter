@@ -183,15 +183,11 @@ pub(super) fn write_stop_atom(
     )?;
     // The runner ends ExecStop= at TimeoutStopSec= and always succeeds; a
     // failed down would keep s6-rc from stopping the service.
-    let down = if p.timings.down_ms == 0 {
-        0
-    } else {
-        p.timings
-            .down_ms
-            .saturating_add(10_000)
-            .min(u32::MAX as u64)
-    };
-    write_file(&sdir.join("timeout-down"), &format!("{down}\n"), false)?;
+    write_file(
+        &sdir.join("timeout-down"),
+        &format!("{}\n", p.timings.stop_atom_ms),
+        false,
+    )?;
     if plan.boot.contains(&p.id) {
         fs::write(sdir.join("flag-recommended"), "")?;
     }
