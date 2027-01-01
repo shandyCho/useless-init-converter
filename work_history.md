@@ -16266,3 +16266,23 @@ Everything is on `main` (local, not pushed). 0.7.0 isn't published; the real mac
 
 1. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
 2. Put off by the owner: licences.
+
+## 2027-01-01, part 359: the code structure document covers everything
+
+**The Claude Doc "코드 구조와 호출 관계"** (not in the repository) had the types and the main functions. It now has one more tab per crate with every function (1,394) and type (118) of the non-test code at 1ac0675: what it does, what it calls, who calls it, and which types hold which. The first tab stays the overview with the diagrams.
+
+**How:** a script read the sources for the functions, types and calls; a few calls it couldn't resolve were added after reading the source. The descriptions are written by hand. Calls into std and other crates are left out. The script and descriptions were temporary files: a later version of the document needs them written again, or the tabs edited by hand.
+
+**Checked:** each function and type has exactly one description, and each tab has as many rows as the crate has items.
+
+**Seen, not changed:** three functions are used by tests only: `put_now` (base fdstore.rs), `Units::from_database` and `Units::index` (base snapshot.rs).
+
+No source changed, so no tests were run.
+
+### Current state
+
+As in part 358: 0.7.0 is published and runs on the real machine; main is at the tag, plus parts 358 and 359 (not pushed).
+
+### Next steps
+
+As in part 358.
