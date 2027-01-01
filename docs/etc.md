@@ -618,7 +618,9 @@ s6-rc의 잠금을 잡고 있어서 나머지 서비스의 정지가 그 시작�
 initconvertd는 먼저 디스플레이 관리자(`display-manager.service`)에 멈추라고 요청해 세션이 끝날 때 새 그리터를 시작하지 않게 하고, 스코프(logind의 세션)를 멈춘 뒤 최대 11초까지 기다립니다. 그래서
 systemd에서처럼 데스크톱 세션이 사용자 매니저가 멈추기 전에 자체 종료합니다. 그다음 요청 시 시작된 인스턴스(user@UID, user-runtime-dir@UID,
 systemd-backlight@ 등)를 logind와 D-Bus가 아직 실행 중일 때 `After=`에 맞게 멈추고, 그다음에
-s6-rc가 서비스를 멈춥니다(이 첫 단계에는 따로 2분 제한이 있습니다). s6-rc는 initconvertd에 필요 없는 것을
+s6-rc가 서비스를 멈춥니다(이 첫 단계에는 따로 2분 제한이 있습니다). 멈추는 데 1초 이상 걸린 인스턴스는 콘솔 로그에
+이름이 남습니다(`initconvertd: stopping user@1000.service took 2.1 s`). 디스크가 바쁠 때 `user@UID`가 몇 초 걸리는 것은
+GNOME의 파일 색인기(`localsearch-3`)가 데이터베이스를 디스크에 쓰고 끝나기를 기다리는 경우가 많으며, systemd에서도 같습니다. s6-rc는 initconvertd에 필요 없는 것을
 먼저 모두 멈추고(`rc stop-services`, `s6-rc -u -p change uinitconverterd`), 그다음에 initconvertd와 버스, 초기 서비스를
 멈춥니다. 그래서 NetworkManager처럼 멈추는 동안 D-Bus로 다른 서비스를 호출하는 서비스는 25초 뒤가 아니라 바로 답을 받습니다.
 s6-rc가 시작하고 3분이 지나도

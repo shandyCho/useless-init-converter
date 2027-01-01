@@ -792,6 +792,18 @@ Type=notify
 ExecStart=/bin/sh -c 'echo instance %i up; exec $NOTIFY --ready --exec ";" sleep 1000'
 EOF
 
+# Like user@ with a program that ends late: its own stop takes over a second.
+cat > "$U/slowdep@.service" <<'EOF'
+[Unit]
+BindsTo=prep@%i.service
+After=prep@%i.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/bin/sleep 1.3
+EOF
+
 # quit@N exits with status N after a second (an idle-exit D-Bus service);
 # its supervisor goes then, while quitter@N, which requires it, runs on.
 cat > "$U/quit@.service" <<EOF

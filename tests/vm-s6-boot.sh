@@ -1054,6 +1054,10 @@ s=$(($(stat -c %Y "$ker" 2>/dev/null || echo 0) - $1))
 }
 grep -q 'uinitconverter: shutdown starts' "$ker" 2>/dev/null && ok "the kernel log begins at the shutdown" || bad "no 'shutdown starts' in $ker"
 x=$(grep -hE 'unable to rename|Failed to activate service .* timed out|initconvertd: stopping .* took|still not down|instances failed|s6-rc change exited' "$con" "$ker" 2>/dev/null)
+# A user manager may wait for the indexer (localsearch), which writes its
+# database to a busy disk: under systemd too (work_history part 363).
+y=$(grep -E 'stopping user@[0-9]+\.service took [1-4]\.' <<<"$x")
+[ -z "$y" ] || { echo "   under 5 s, allowed: $y" | cut -c1-240; x=$(grep -vxF "$y" <<<"$x"); }
 [ -z "$x" ] && ok "every service stopped in time" || bad "in the logs: $(echo "$x" | head -5 | cut -c1-240 | tr '\n' ' ')"
 # Stopped beside the bus's users, the daemon left NetworkManager's last call
 # to the bus's 25 s limit.

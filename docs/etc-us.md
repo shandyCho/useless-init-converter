@@ -706,6 +706,9 @@ manager is stopped, as on systemd. Then it
 stops the on-demand instances (user@UID, user-runtime-dir@UID, systemd-backlight@, ...),
 while logind and D-Bus still run, as their `After=` asks; only then does
 s6-rc stop its services (this first step has its own limit of 2 minutes).
+An instance that took 1 s or more to stop is named in the console log (`initconvertd: stopping user@1000.service took 2.1 s`).
+A `user@UID` that takes a few seconds while the disk is busy is often waiting for GNOME's file indexer
+(`localsearch-3`), which writes its database before it ends; it does so under systemd too.
 s6-rc stops all that initconvertd doesn't need first (`rc stop-services`,
 `s6-rc -u -p change uinitconverterd`), and initconvertd, the bus and the early
 services after that: a service that calls another over D-Bus while it stops, as

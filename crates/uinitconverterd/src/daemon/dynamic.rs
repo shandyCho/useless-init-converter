@@ -399,15 +399,7 @@ impl Daemon {
     }
 
     pub(super) async fn dyn_stop(&self, id: &str, unit: &Unit) -> &'static str {
-        let t = std::time::Instant::now();
-        let r = Box::pin(self.dyn_stop_seen(id, unit, &mut BTreeSet::new())).await;
-        if t.elapsed() >= std::time::Duration::from_secs(1) {
-            eprintln!(
-                "initconvertd: stopping {id} took {:.1} s",
-                t.elapsed().as_secs_f64()
-            );
-        }
-        r
+        Box::pin(self.dyn_stop_seen(id, unit, &mut BTreeSet::new())).await
     }
 
     /// dyn_stop(), dependents first. `seen`: the units this stop has taken
@@ -431,7 +423,14 @@ impl Daemon {
                 eprintln!("initconvertd: stopping {id}: {dep} is still up ({r})");
             }
         }
-        self.dyn_stop_alone(id, unit).await
+        // Each unit's own time: user@UID's was logged as user-runtime-dir@UID's.
+        let t = std::time::Instant::now();
+        let r = self.dyn_stop_alone(id, unit).await;
+        if t.elapsed() >= Duration::from_secs(1) {
+            let took = t.elapsed().as_secs_f64();
+            eprintln!("initconvertd: stopping {id} took {took:.1} s");
+        }
+        r
     }
 
     /// Stop `id` itself: its dependents are the caller's.
@@ -596,7 +595,7 @@ impl Daemon {
                 // not run its ExecStop= a second time beside us.
                 let lock = self.unit_lock(id);
                 let _guard = lock.lock().await;
-                // dyn_stop logs a slow stop (dependents like user@ included).
+                // Logs a slow stop, of a dependent like user@ too.
                 self.dyn_stop(id, &unit).await;
             }
         }))
