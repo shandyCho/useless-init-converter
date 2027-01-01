@@ -14340,7 +14340,7 @@ Part 286's next step 1: the owner rebooted at 21:57, the first shutdown of 6bc75
 
 **Tests:** cargo 179/0. Sandbox with SANDBOX_S6NET_BIN 452/0, `SANDBOX_JOURNAL=no` 466/0, `SANDBOX_FDSTORE=no` 440/0, 3 skips each. VM with 06e4ea1's core RPMs (0.5.1-1.20261225221443) and 6bc759d's standalone ones, all 0 failed: `default`, `stuck`, `upgrade` from 0.5.1, `rollback`, `update`, `old-config`, and vm-user-manager.sh `BOOT=s6` `session`, `lifecycle`, `confined`. The checked shutdowns took 5 s. The VM has no Wi-Fi, so it shows the order but not NetworkManager's call. Standalone tests not run: untouched. Not run: this build on the real machine.
 
-**Running tests side by side:** sandbox suites need an `XDG_RUNTIME_DIR` each (the runtime directory is `$XDG_RUNTIME_DIR/sdc-test`) and a PID namespace each (`unshare -U --map-current-user -p -f --mount-proc`): some checks look for supervisors by name and find the other suites'. VM runs need a directory each (links to base.qcow2 and the key) and must not start at the same moment: they pick the same VNC port.
+**Running tests side by side:** sandbox suites need an `XDG_RUNTIME_DIR` each (the runtime directory is `$XDG_RUNTIME_DIR/sdc-test`) and a PID namespace each (`unshare -U --map-current-user -p -f --mount-proc`): some checks look for supervisors by name and find the other suites'. (No namespace since part 352: see part 361.) VM runs need a directory each (links to base.qcow2 and the key) and must not start at the same moment: they pick the same VNC port.
 
 ### Current state
 
@@ -16304,3 +16304,30 @@ As in part 358.
 ### Next steps
 
 As in part 358. At the next release: `docs/code-map/render.py --check`, then the document's tabs.
+
+## 2027-01-01, part 361: the report warns of requirements that can't be met; `LAST` after a boot; escapes in unit names
+
+Two open items of part 358, which the owner chose, and a bug that came up on the way.
+
+**1. The report** (dddeb71): a unit that has `Requires=`, `Requisite=`, `BindsTo=` or a `.requires/` link to a unit that is masked, missing or can't be loaded gets a warning in `initconvert plan`. What happens stays as it is: it starts without it. systemd 262 refuses all three (`systemd-analyze verify`, a masked unit).
+- Not reported: a missing device, mount or swap (they may exist without a unit file), a unit excluded by the configuration, and a name that isn't valid (systemd ignores it).
+- A unit that only a systemd generator would make counts as missing.
+- On this machine: one, `wsdd.service` with `BindsTo=smb.service` (no samba installed).
+
+**2. `LAST` of `systemctl list-timers`** (926d35e): a timer with `Persistent=yes` takes the time of its stamp when it starts, if it has no later one from this boot. Not a stamp in the future: the next elapse would wait for it. As with systemd, other timers have none until they run, and a timer that was started but never ran shows its first start after the next boot.
+
+**3. A bug that the new warning showed** (91b0b75): the names in `After=`, `Requires=` and the other lists of units were unescaped, `a\x2db.mount` to `a-b.mount`, so such a dependency was lost. systemd 262 takes them as written, and no quotes. Of Fedora's units here only device names were affected (qemu-guest-agent, hypervkvpd, hypervvssd), which aren't translated. The units of one's own with a mount like `var-lib-my\x2ddata.mount` were. Transient units are written with plain names, so they read back right now too. `RequiresMountsFor=`, a list of paths, is as before.
+
+**Tests**, 0 failed: cargo core 308 (2 new, one extended); sandbox 865, `SANDBOX_JOURNAL=no` 910, `SANDBOX_BUS=broker` 864, side by side. check.sh's refused timer shows its old stamp as `LAST` now. Not run: the VM modes, the real machine.
+
+**Running the suites side by side:** only an `XDG_RUNTIME_DIR` each. In a user namespace (part 287's way) every `Type=notify` service fails: `/proc/self` isn't root's there, and the runner refuses such a symlink since part 352.
+
+### Current state
+
+0.7.0 is published and runs on the real machine. main has these three commits besides, not pushed and in no release.
+
+### Next steps
+
+1. The next release: the changelog with this part, the VM modes, cargo-deny, `docs/code-map/render.py --check` and the document's tabs.
+2. Seen once in three VM runs (`stuck`), cause unknown: the stop of `user-runtime-dir@1000` took 2.1 s at shutdown.
+3. zbus 6 only when an advisory has no fix in 5.x. Put off by the owner: licences.
