@@ -13,6 +13,23 @@ pub struct UnitFile {
     pub entries: Vec<(String, String, String)>,
 }
 
+/// The settings in [Unit] that list units. No quotes or escapes there: the
+/// `\x2d` of `srv-a\x2db.mount` belongs to the name.
+const UNIT_NAMES: [&str; 12] = [
+    "After",
+    "Before",
+    "BindsTo",
+    "Conflicts",
+    "JoinsNamespaceOf",
+    "OnFailure",
+    "OnSuccess",
+    "PartOf",
+    "Requires",
+    "Requisite",
+    "Upholds",
+    "Wants",
+];
+
 impl UnitFile {
     pub fn parse_file(&mut self, path: &Path) -> io::Result<()> {
         let text = fs::read_to_string(path)?;
@@ -115,9 +132,14 @@ impl UnitFile {
     }
 
     /// List setting split into whitespace-separated (optionally quoted) words.
+    /// UNIT_NAMES as they are written, as systemd does.
     pub fn get_words(&self, section: &str, key: &str) -> Vec<String> {
-        self.get_all(section, key)
-            .into_iter()
+        let values = self.get_all(section, key).into_iter();
+        if section == "Unit" && UNIT_NAMES.contains(&key) {
+            let names = values.flat_map(str::split_whitespace);
+            return names.map(String::from).collect();
+        }
+        values
             .flat_map(|v| split_words(v).unwrap_or_default())
             .collect()
     }
@@ -371,6 +393,12 @@ mod tests {
         );
         assert_eq!(u.get("Unit", "Description"), Some("Test  service"));
         assert_eq!(u.get_words("Service", "Environment"), vec!["B=2", "C=3 4"]);
+        u.parse_str("[Unit]\nAfter=srv-a\\x2db.mount  x.service\nRequiresMountsFor=\"/a b\"\n");
+        assert_eq!(
+            u.get_words("Unit", "After"),
+            ["srv-a\\x2db.mount", "x.service"]
+        );
+        assert_eq!(u.get_words("Unit", "RequiresMountsFor"), ["/a b"]);
     }
 
     #[test]
