@@ -16247,3 +16247,22 @@ Everything is on `main` (local, not pushed). 0.7.0 isn't published; the real mac
 1. Owner: install the new build and reboot, then push main and publish v0.7.0 in one sitting, the tag on the built commit. Then the Claude Docs say "published", with these fixes.
 2. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
 3. Put off by the owner: licences.
+
+## 2027-01-01, part 358: 0.7.0 published
+
+**The release:** built from 1ac0675 (main, `packages/github-release.sh`): core 0.7.0-1.20270101125533.g1ac0675.fc45, fdstore 0.3.1, journal-relay 0.4.0. VM with these RPMs, 0 failed: `default` 212, `upgrade` from 2aae38c's 0.7.0 124. A copy is in ~/uinitconverter-vm/rpmbuild/core-0.7.0, the build that wasn't published in core-0.7.0-g2aae38c. Cargo core in part 357: 306.
+
+**The real machine** (the owner installed it and rebooted, 2027-01-01 18:44): `running`, no failed unit, 45 s limits and `TasksMax=` of user-1000.slice in place, no panic, hang or timeout in the catch-all log, no core dump.
+
+**Published** by the owner, 2027-01-01 21:30 KST: tag v0.7.0 on 1ac0675, 9 files, their SHA-256 as built, the text as NOTES.md. The five Claude Docs say so and have the new figures.
+
+**Seen, not changed:** LAST of `systemctl list-timers` is empty after a boot until the timer's first run. The stamp is right and missed runs are caught up; only `LastTriggerUSec` isn't read from it.
+
+### Current state
+
+0.7.0 is published and runs on the real machine. main is at the tag, plus this entry (not pushed).
+
+### Next steps
+
+1. The conversion report should warn of requirements that can't be met; part 341's 2 to 4; zbus 6 only when an advisory has no fix in 5.x.
+2. Put off by the owner: licences.
