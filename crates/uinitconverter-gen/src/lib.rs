@@ -289,6 +289,12 @@ mod tests {
         assert!(warnings(&format!("{pam}Type=forking\n")).contains("PAMName= has no effect"));
         assert!(warnings(&format!("{pam}Type=oneshot\n")).contains("PAMName= has no effect"));
 
+        // Ignored since ever, and no s6-rc limit can stand in for it.
+        for s in ["Mount", "Swap"] {
+            let w = warnings(&format!("[{s}]\nWhat=/dev/x\nTimeoutSec=20\n"));
+            assert_eq!(w, format!("[{s}] TimeoutSec= is ignored"));
+        }
+
         let root = "[Service]\nExecStart=/bin/true\nRootDirectory=/srv/t\n";
         assert!(!warnings(&format!("{root}ProtectHome=no\n")).contains("RootDirectory"));
         let w = warnings(&format!(

@@ -62,6 +62,8 @@ const PATH_KEYS: &[&str] = &[
     "TriggerLimitBurst",
     "TriggerLimitIntervalSec",
 ];
+/// Without TimeoutSec=: s6-rc would stop what comes after a mount that
+/// exceeds it, so the limit stays that of every oneshot.
 const MOUNT_KEYS: &[&str] = &[
     "What",
     "Where",
@@ -71,10 +73,9 @@ const MOUNT_KEYS: &[&str] = &[
     "LazyUnmount",
     "ForceUnmount",
     "DirectoryMode",
-    "TimeoutSec",
     "ReadWriteOnly",
 ];
-const SWAP_KEYS: &[&str] = &["What", "Priority", "Options", "TimeoutSec"];
+const SWAP_KEYS: &[&str] = &["What", "Priority", "Options"];
 /// What the runner acts on (see socket::bind_all).
 const SOCKET_KEYS: &[&str] = &[
     "Accept",
