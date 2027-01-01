@@ -1,0 +1,16 @@
+[crates/uinitconverter-client/src/lib.rs] 데몬의 Manager 메서드를 부르는 작은 D-Bus 클라이언트.
+struct NoFds 파일 디스크립터를 받지 않는 버스 연결의 읽는 쪽. 다른 사용자가 디스크립터를 보내 프로그램을 멈추게 하지 못한다.
+fn NoFds::recvmsg 메시지를 읽고 디스크립터는 늘 빈 목록으로 준다.
+fn without_fds 디스크립터를 받지 않는 방식으로 버스에 연결한다.
+fn connect 데몬에 연결한다. 비공개 소켓을 먼저 쓰고, 안 되면 시스템 버스를 쓴다.
+fn connect_bus 시스템 버스(또는 설정의 `BUS_ADDRESS=`)에 연결한다.
+fn manager_call `org.freedesktop.systemd1.Manager`의 메서드를 부른다.
+fn answered 오류가 데몬의 대답인지, 데몬에 닿지 못한 것인지 가린다.
+
+[crates/uinitconverter-version/build.rs] 빌드할 때 버전을 정한다.
+fn git `git` 명령을 실행해 출력을 얻는다(빌드할 때).
+fn main 커밋과 빌드 시각으로 버전 글을 만들어 컴파일러에 넘긴다.
+
+[crates/uinitconverter-version/src/lib.rs] `--version`에 답한다.
+fn wanted 버전을 묻는 인자인지 본다.
+fn print `도구 버전`을 출력한다.

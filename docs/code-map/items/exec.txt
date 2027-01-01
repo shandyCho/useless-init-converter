@@ -1,0 +1,272 @@
+[crates/uinitconverter-exec/src/bpf.rs] cgroup에 붙이는 BPF 프로그램의 입구.
+fn apply 유닛의 장치 제한과 IP 제한 BPF 프로그램을 cgroup에 붙인다. 이전 것은 떼어 낸다.
+
+[crates/uinitconverter-exec/src/bpf/asm.rs] BPF 명령어와 점프를 만든다.
+struct Insn BPF 명령어 하나: 코드, 레지스터, 오프셋, 상수.
+struct Asm BPF 명령어 목록. 아직 위치를 모르는 라벨로의 앞쪽 점프를 다룬다.
+fn Insn::encode 명령어를 커널이 읽는 8바이트로 만든다.
+fn Asm::op 명령어 하나를 더한다.
+fn Asm::label 아직 위치가 없는 라벨을 만든다.
+fn Asm::bind 라벨을 지금 위치로 정한다.
+fn Asm::jump 라벨로 가는 조건 점프를 더한다.
+fn Asm::ret 값을 돌려주고 끝내는 명령을 더한다.
+fn Asm::finish 점프의 거리를 채워 완성한다. 너무 멀면 오류다.
+
+[crates/uinitconverter-exec/src/bpf/device.rs] `DevicePolicy=`와 `DeviceAllow=`.
+struct DevRule 허용할 장치 하나: 종류, 번호(없으면 전부), 접근 권한.
+fn parse_access `rwm` 글을 접근 권한 비트로 바꾼다.
+fn node_rule 장치 파일 하나를 허용 규칙으로 만든다.
+fn class_rules `char-이름` 같은 장치 묶음을 `/proc/devices`에서 찾아 규칙으로 만든다.
+fn device_rules `DevicePolicy=`와 `DeviceAllow=`에서 허용 목록을 만든다.
+fn device_program 허용 목록을 BPF 프로그램으로 만든다.
+
+[crates/uinitconverter-exec/src/bpf/firewall.rs] `IPAddressAllow=`와 `IPAddressDeny=`.
+enum Prefix IPv4 또는 IPv6 주소 범위.
+fn mask_bytes 접두사 길이를 마스크로 바꾼다.
+fn Prefix::new_v4 IPv4 범위를 만들고 호스트 비트를 지운다.
+fn Prefix::new_v6 IPv6 범위를 만들고 호스트 비트를 지운다.
+fn parse_prefixes `IPAddressAllow=` 등의 주소와 이름(`localhost` 등)을 범위로 읽는다.
+fn firewall_program IP 허용과 거부 목록을 BPF 프로그램으로 만든다.
+
+[crates/uinitconverter-exec/src/bpf/kernel.rs] `bpf` 시스템 콜.
+struct Attr 커널의 `bpf_attr` 공용체. 칸을 오프셋으로 채운다.
+fn Attr::new 빈 `bpf_attr`을 만든다.
+fn Attr::set_u32 32비트 값을 넣는다.
+fn Attr::set_u64 64비트 값을 넣는다.
+fn Attr::get_u32 32비트 값을 꺼낸다.
+fn sys_bpf `bpf` 시스템 콜을 부른다.
+fn load BPF 프로그램을 커널에 올린다.
+fn prog_name 올라간 프로그램의 이름을 읽는다.
+fn detach_named cgroup에서 그 이름의 프로그램을 뗀다.
+fn attach cgroup에 프로그램을 붙인다.
+fn open_cgroup cgroup 디렉터리를 연다.
+
+[crates/uinitconverter-exec/src/cgroup.rs] systemd와 같은 경로의 cgroup을 만들고 자원을 제한한다.
+fn base cgroup의 최상위 경로를 준다.
+fn slice_dir 슬라이스의 cgroup 경로를 준다.
+fn available cgroup v2를 쓸 수 있는지 본다.
+fn is_own cgroup 계층이 이 프로세스의 사용자 것인지 본다.
+fn slice_path 슬라이스 이름을 경로로 바꾼다(`foo-bar.slice` → `foo.slice/foo-bar.slice`).
+fn parent_slice 상위 슬라이스의 이름을 준다.
+fn slice_of 유닛이 속한 슬라이스를 준다.
+fn unit_cgroup_dir 유닛의 cgroup 경로를 준다.
+fn enable_controllers 경로를 따라 필요한 cgroup 컨트롤러를 켠다.
+fn parse_bytes `512M`, `50%`, `infinity` 같은 메모리 값을 cgroup의 값으로 바꾼다.
+fn chown_delegated 위임한 cgroup의 소유자를 바꾼다.
+fn parse_tasks `TasksMax=`를 `pids.max`의 값으로 바꾼다.
+fn tasks_max `TasksMax=`를 수로 준다.
+fn settings 유닛의 자원 설정을 (cgroup 파일, 값) 목록으로 만든다.
+fn write_settings 유닛의 자원 설정들을 cgroup에 쓴다.
+fn lift_limits 유닛이 정하지 않은 제한을 커널 기본값으로 되돌린다.
+fn make_slice 슬라이스와 상위 슬라이스의 cgroup을 만들고, 새로 만든 것에 제한을 건다.
+fn make_slice_in `make_slice`의 본체. 최상위 디렉터리를 받는다.
+fn enter 유닛의 cgroup을 만들어 자원 제한을 걸고 프로세스를 옮긴다. `Delegate=`면 사용자에게 넘긴다.
+fn live_setting 실행 중에 바꿀 수 있는 속성(가중치, 메모리 보호)을 cgroup 파일과 값으로 바꾼다.
+fn set_live 실행 중에 바꿀 수 있는 속성의 값을 cgroup에 쓴다.
+fn enter_control 프로세스를 유닛 cgroup 아래의 제어용 cgroup으로 옮긴다.
+fn reset_delegated 위임했던 cgroup의 빈 하위 그룹을 치우고 컨트롤러를 거둔다.
+fn memory_pressure_env 메모리 압력 감시용 환경 변수를 만든다.
+fn pressure_env `memory_pressure_env`의 본체. 설정값과 파일을 받는다.
+fn base64 바이트를 base64로 바꾼다.
+fn kill_all cgroup의 모든 프로세스에 신호를 보낸다. 뺄 것을 정할 수 있다.
+fn remove cgroup을 가장 아래부터 지운다.
+fn read_u64 cgroup 파일에서 수 하나를 읽는다.
+fn cpu_usage_nsec 쓴 CPU 시간을 나노초로 읽는다.
+
+[crates/uinitconverter-exec/src/conditions.rs] `Condition*=`과 `Assert*=`의 검사.
+struct CheckResult 조건 하나와 그 결과: 키, 부정 여부, 값, 결과.
+struct Evaluation 유닛의 조건과 단언을 모두 검사한 결과, 첫 실패의 이유.
+fn recorded 지난 시작 때 기록한 조건 결과를 준다. 데몬은 직접 검사하지 않고 이것을 쓴다.
+fn CheckResult::describe 조건을 설정에 적힌 모양으로 쓴다.
+fn Evaluation::record 결과를 기록용 글로 만든다.
+fn evaluate 유닛의 모든 조건과 단언을 지금 검사한다.
+fn walk 조건들을 차례로 돌며 결과를 모은다. `|`로 묶인 조건도 처리한다.
+fn check 조건 종류 하나를 검사한다.
+fn user_is `ConditionUser=`를 비교한다.
+fn group_is `ConditionGroup=`을 비교한다.
+fn access 파일 접근 권한을 확인한다.
+fn glob_any glob에 맞는 파일이 있는지 본다.
+fn is_mount_point 마운트 지점인지 본다.
+fn is_ro_mount 읽기 전용 마운트인지 본다.
+fn kernel_cmdline_has 커널 명령줄에 그 항목이 있는지 본다.
+fn security SELinux, 감사 등 보안 기능이 있는지 본다.
+fn detect_virtualization 가상 머신이나 컨테이너인지 알아낸다.
+fn virtualization `ConditionVirtualization=`을 비교한다.
+
+[crates/uinitconverter-exec/src/envfile.rs] `EnvironmentFile=`의 해석.
+fn load 환경 파일을 크기 한도 안에서 읽는다.
+fn parse 환경 파일의 글을 systemd의 규칙으로 해석한다.
+fn utf8 바이트를 UTF-8로 바꾸고, 아니면 무엇이 잘못됐는지 알린다.
+
+[crates/uinitconverter-exec/src/execcmd.rs] `ExecStart=` 같은 명령줄의 해석.
+struct ExecCommand 해석한 `Exec*=` 명령 하나: 경로, 인자, 접두사(`-`, `+`, `!`, `:`)의 뜻.
+fn parse `Exec*=` 한 줄의 명령들을 해석한다.
+fn build 단어들로 명령 하나를 만든다. 접두사를 처리한다.
+fn resolve_path 경로 없는 명령을 정해진 검색 경로에서 찾는다.
+fn value_words 변수의 값을 단어로 나눈다.
+fn expand_argv 인자의 `$VAR`와 `${VAR}`를 치환한다.
+fn expand_str 글 하나 안의 변수를 치환한다.
+
+[crates/uinitconverter-exec/src/pam.rs] `PAMName=`의 세션. libpam은 실행 중에 불러온다.
+struct PamConv PAM에 넘기는 대화 함수의 C 구조체.
+struct Lib 실행 중에 불러온 libpam의 함수들.
+struct Session 열린 PAM 세션 하나.
+fn no_conv 대화를 요구하는 PAM 모듈에 오류로 답한다.
+fn load libpam을 불러온다.
+fn Session::err PAM 오류를 글로 만든다.
+fn Session::open PAM 세션을 열고, 모듈이 내보낸 환경 변수를 준다.
+fn Session::close PAM 세션을 닫는다.
+
+[crates/uinitconverter-exec/src/sandbox.rs] 네임스페이스와 마운트로 서비스를 격리한다.
+enum ProtectHostname `ProtectHostname=`의 값.
+struct Sandbox 유닛의 네임스페이스와 마운트 격리 설정을 모두 해석한 것.
+fn cstr 글을 C 문자열로 바꾼다.
+fn path_entries 경로 목록 설정을 읽고 `-`, `+` 접두사를 뗀다.
+fn protect_hostname `ProtectHostname=`의 종류를 읽는다.
+fn hostname `ProtectHostname=`에 적힌 호스트 이름을 읽는다.
+fn Sandbox::from_unit 유닛에서 격리 설정을 모두 읽는다.
+fn Sandbox::needed 마운트 네임스페이스가 필요한지 본다.
+fn Sandbox::make_inaccessible 경로를 접근할 수 없게 가린다.
+fn Sandbox::prepare `PrivateTmp=` 등의 디렉터리를 미리 만든다.
+fn Sandbox::apply 네임스페이스에 들어가 모든 격리를 적용한다. root로 실행돼야 한다.
+
+[crates/uinitconverter-exec/src/sandbox/caps.rs] capability와 `NoNewPrivileges=`.
+struct CapHeader `capset`의 머리 구조체.
+struct CapData `capset`의 값 구조체.
+fn last_cap 커널이 아는 마지막 capability 번호를 준다.
+fn cap_number capability 이름을 번호로 바꾼다.
+fn parse_capset capability 집합 설정을 비트로 읽는다.
+fn bounding_set 남길 bounding set을 계산한다. 다른 격리 설정이 뜻하는 것도 뺀다.
+fn no_new_privileges `NoNewPrivileges`를 켜야 하는지 판단한다.
+fn drop_bounding_set bounding set에서 나머지를 버린다.
+fn raise_ambient 사용자를 바꾼 뒤 ambient capability를 올린다.
+
+[crates/uinitconverter-exec/src/sandbox/mounts.rs] 격리에 쓰는 마운트 동작.
+struct MountAttr `mount_setattr`의 C 구조체.
+struct HostFlags 호스트에서 이미 읽기 전용인 마운트들의 목록.
+fn mount `mount` 시스템 콜을 부른다.
+fn set_readonly_at 연 마운트의 읽기 전용 표시를 바꾼다.
+fn set_all_at 아래의 마운트까지 바꾸고, 안 되면 그 마운트만 바꾼다.
+fn set_readonly 경로의 마운트를 읽기 전용으로 하거나 푼다.
+fn bind 경로를 다른 경로에 바인드 마운트한다.
+fn open_place 경로가 지금 가리키는 곳을 연다. 이후 일은 이 디스크립터로 한다.
+fn open_real 링크를 따라가지 않고 이미 풀린 경로를 연다.
+fn real_path 연 디스크립터의 실제 경로를 준다.
+fn empty_dir 어디에도 붙지 않은 빈 읽기 전용 디렉터리를 만든다.
+fn remount 열어 둔 자리를 독립된 마운트로 만들고 읽기 전용 여부를 정한다.
+fn cover 다른 마운트의 사본으로 열어 둔 자리를 덮는다.
+fn bind_ro 경로와 그 아래를 읽기 전용으로 한다.
+fn bind_rw 경로를 쓸 수 있게 한다. 호스트에서 원래 읽기 전용이던 것은 그대로 둔다.
+fn warn_writable 읽기 전용으로 하지 못했다는 경고를 남긴다.
+fn HostFlags::now 지금 호스트의 마운트 표시를 기억한다.
+fn copy_mounts 마운트들의 떼어진 사본을 만든다.
+fn attach_mounts 떼어진 마운트를 열어 둔 자리에 붙인다.
+fn bind_ro_except 경로들을 읽기 전용으로 하되 예외 경로는 그대로 둔다.
+
+[crates/uinitconverter-exec/src/sandbox/private.rs] `/tmp`, `/dev`, `/sys` 등 서비스만의 공간.
+struct IfReq 네트워크 장치의 상태를 바꾸는 ioctl의 C 구조체.
+fn make_private_tmp `PrivateTmp=`의 디렉터리를 만들고, 유닛의 다른 프로세스가 찾을 링크를 둔다.
+fn open_private_tmp 링크가 가리키는 디렉터리를 연다.
+fn take_private_tmp `PrivateTmp=` 디렉터리의 기록을 지우고, 지울 디렉터리를 돌려준다.
+fn private_dev 기본 장치만 있는 `/dev`를 만든다.
+fn sys_submounts `/sys` 아래의 마운트들을 찾는다.
+fn remount_sysfs 새 네트워크 네임스페이스에 맞는 `/sys`로 바꾼다.
+fn loopback_up 새 네트워크 네임스페이스의 `lo`를 켠다.
+
+[crates/uinitconverter-exec/src/sandbox/userns.rs] `PrivateUsers=`의 사용자 네임스페이스.
+enum PrivateUsers `PrivateUsers=`의 값.
+fn private_users `PrivateUsers=`의 종류를 읽는다.
+fn id_map `uid_map` 또는 `gid_map`의 내용을 만든다.
+fn enter_user_namespace 새 사용자 네임스페이스에 들어가 매핑을 쓴다.
+
+[crates/uinitconverter-exec/src/seccomp.rs] `SystemCallFilter=`의 해석과 적용.
+enum Action 걸린 시스템 콜에 할 일: 프로세스 종료 또는 오류 반환.
+struct Filter 해석한 `SystemCallFilter=`: 허용인지 거부인지, 시스템 콜 목록, 동작, CPU 구조.
+fn groups 내장된 시스템 콜 그룹 표(`@system-service` 등)를 읽는다.
+fn expand 이름이나 그룹을 시스템 콜 이름들로 푼다.
+fn errno_by_name 오류 이름을 번호로 바꾼다.
+fn errno_by_name/strerrorname_np 오류 번호의 이름을 주는 glibc 함수의 선언.
+fn parse_action `SystemCallErrorNumber=`의 값을 읽는다.
+fn seccomp_arch CPU 구조 이름을 libseccomp의 이름으로 바꾼다.
+fn Filter::parse `SystemCallFilter=`의 줄들을 systemd의 규칙으로 합친다.
+fn Filter::from_unit 유닛에서 필터를 만든다.
+fn Filter::apply 필터를 이 프로세스에 적용한다. 실행 직전에 부른다.
+fn Filter::fill 필터의 규칙을 libseccomp에 채운다.
+
+[crates/uinitconverter-exec/src/seccomp/libseccomp.rs] 실행 중에 불러오는 libseccomp.
+struct Lib 실행 중에 불러온 libseccomp의 함수들.
+fn preload `chroot` 전에 libseccomp를 미리 불러온다.
+fn Lib::open libseccomp의 함수들을 얻는다.
+fn Lib::arch CPU 구조 이름을 libseccomp의 번호로 바꾼다.
+
+[crates/uinitconverter-exec/src/seccomp/restrictions.rs] `RestrictNamespaces=` 등 seccomp로 만드는 나머지 제한.
+struct ArgCmp 시스템 콜 인자 비교 하나의 C 구조체.
+struct Rule 인자가 모두 맞으면 시스템 콜을 오류로 만드는 규칙 하나.
+struct Restriction `RestrictAddressFamilies=` 같은 제한 하나가 만드는 규칙 묶음.
+fn arg_eq "인자가 이 값과 같다"는 비교를 만든다.
+fn arg_ne "인자가 이 값과 다르다"는 비교를 만든다.
+fn arg_gt "인자가 이 값보다 크다"는 비교를 만든다.
+fn arg_has "인자에 이 비트가 모두 있다"는 비교를 만든다.
+fn rule 규칙 하나를 만든다.
+fn parse_address_families `RestrictAddressFamilies=`를 읽는다.
+fn all_namespaces 모든 네임스페이스 표시를 합친 값을 준다.
+fn parse_namespaces `RestrictNamespaces=`에서 허용할 네임스페이스를 읽는다.
+fn restrictions 유닛이 바라는 제한들을 규칙 묶음으로 만든다.
+fn set_mdwe 커널 기능으로 쓰기와 실행이 함께 되는 메모리를 막는다.
+fn apply_restrictions 제한 필터들을 모두 적용한다.
+fn Restriction::apply 제한 묶음 하나를 적용한다.
+fn have_sys_admin 이 프로세스에 `CAP_SYS_ADMIN`이 있는지 본다.
+
+[crates/uinitconverter-exec/src/selinux.rs] SELinux 라벨과 접근 검사. libselinux는 실행 중에 불러온다.
+struct Lib 실행 중에 불러온 libselinux의 함수들.
+struct AvDecision SELinux 접근 판단의 C 구조체.
+fn lib libselinux를 한 번만 불러온다. root가 아니면 `None`.
+fn open libselinux를 불러오고 SELinux가 켜져 있는지 확인한다.
+fn take C 문자열을 가져오고 원본을 해제한다.
+fn restorecon 경로에 정책대로 라벨을 붙인다.
+fn restorecon_dir 연 디렉터리에 정책대로 라벨을 붙인다.
+fn label_as 나중에 놓일 경로의 라벨을 미리 붙인다.
+fn label_as_with `label_as`의 본체. 불러온 라이브러리를 받는다.
+fn exec_label 프로그램을 실행하면 들어갈 SELinux 도메인을 구한다.
+fn exec_label_with `exec_label`의 본체.
+fn set_socket_label 이제부터 만들 소켓의 라벨을 정한다.
+fn access_checks 접근 검사를 하는 환경인지 본다.
+fn enforcing SELinux가 강제 모드인지 본다.
+fn own_context 이 프로세스의 컨텍스트를 준다.
+fn file_context 파일의 컨텍스트를 준다.
+fn check_access 정책이 그 동작을 허용하는지 묻는다.
+fn audited SELinux의 거부가 감사 로그에 남았는지 본다.
+fn check_access_with `check_access`의 본체.
+
+[crates/uinitconverter-exec/src/socket.rs] 소켓 유닛의 소켓을 묶는다.
+struct BoundSocket 바인드한 소켓 하나: 디스크립터, 이름, 경로.
+struct Held 부모 디렉터리를 연 채로 쥐고 있는 경로. 다른 사용자가 바꿔치기해도 다른 곳으로 가지 않는다.
+fn set_opt 소켓 옵션 하나를 정한다.
+fn get_opt 소켓 옵션 하나를 읽는다.
+fn is_path 경로나 추상 이름인지 본다.
+fn fd_name `LISTEN_FDNAMES`에 들어갈 이름을 준다.
+fn bind_device `BindToDevice=`의 인터페이스를 읽고 이름을 확인한다.
+fn bind_to_device 소켓을 인터페이스에 묶는다.
+fn device_index 인터페이스의 번호를 준다.
+fn device_deadline 인터페이스를 기다릴 기한을 준다.
+fn wait_for_devices 소켓 유닛들의 인터페이스가 나타날 때까지 기다린다.
+fn held_on_devices 저장소의 소켓들이 지금 설정과 맞는지 본다.
+fn Held::open 경로의 부모 디렉터리를 안전하게 열어 쥔다.
+fn Held::remove 정한 자리의 소켓이나 FIFO만 지운다.
+fn Held::is 주어진 파일이 정한 자리의 것인지 본다.
+fn bound_file 소켓이 묶인 파일을 얻는다.
+fn remove_bound 방금 만든 소켓 파일을 지운다.
+fn bind_unix 유닉스 소켓을 만들어 묶는다.
+fn make_parent 부모 디렉터리를 정책의 라벨로 만든다.
+fn make_place 소켓의 자리를 준비한다. 디렉터리를 만들고 남은 소켓을 치운다.
+fn bind_at 소켓을 만들어 정한 자리에 묶고 권한을 준다.
+fn socket_access 소켓 파일의 권한과 소유자를 정한다.
+fn ipv6_supported 커널이 IPv6를 지원하는지 본다.
+fn inet_addr `Listen*=`의 포트나 주소를 읽는다.
+fn bind_inet TCP나 UDP 소켓을 만들어 묶는다.
+fn bind_all 소켓 유닛의 모든 `Listen*=`을 묶는다.
+fn make_link `Symlinks=`의 링크 하나를 만든다.
+fn requested_marker 따로 시작한 소켓을 적는 표시 파일의 경로.
+fn mark_requested 소켓의 시작을 부탁받았다는 표시를 남긴다.
+fn is_requested 소켓의 시작을 부탁받았다는 표시가 있는지 본다.
+fn remove_paths `RemoveOnStop=`이면 소켓 파일들을 지운다.

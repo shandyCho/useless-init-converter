@@ -1,0 +1,407 @@
+[crates/uinitconverterd/src/daemon/mod.rs] 데몬의 중심: 상태, 유닛 읽기, 신호, reload, 시작.
+struct Job 작업 하나: 번호, 유닛, 종류, 상태, 취소 여부.
+struct Peer 요청이 온 연결: 시스템 버스 또는 비공개 소켓, 그리고 상대의 자격.
+struct Transient 세션의 scope 같은 임시 유닛: 종류, cgroup, 슬라이스, 설명.
+struct Daemon 데몬 전체의 상태: 설정, 버스 연결, 색인, 작업들, 임시 유닛, 캐시. 데몬의 중심 구조체다.
+enum Bus 연결할 버스: 시스템, 세션, 주소.
+fn unit_path 유닛의 객체 경로를 만든다.
+fn job_path 작업의 객체 경로를 만든다.
+fn socket_service 소켓 유닛이 시작할 서비스를 준다.
+fn shutdown_action 전원 끄기나 재부팅을 뜻하는 유닛인지 본다.
+fn op 글을 D-Bus 객체 경로로 바꾼다.
+fn Daemon::load_unit 이름을 정식 id로 바꾸고 유닛을 읽는다.
+fn Daemon::load_snapshot 유닛의 스냅샷을 살아 있는 데이터베이스나 디스크에서 읽는다.
+fn Daemon::load_snapshot_of 읽은 유닛의 스냅샷을 준다.
+fn Daemon::refresh_runtime_snapshots reload 뒤에 데이터베이스 밖의 유닛 스냅샷을 새로 쓴다.
+fn Daemon::need_daemon_reload 유닛 파일이 읽은 뒤에 바뀌었는지 본다.
+fn Daemon::dir_deps 유닛의 `.wants/` 등의 항목을 준다.
+fn Daemon::file_state_cache_check s6 세트가 바뀌었으면 유닛 파일 상태의 캐시를 비운다.
+fn Daemon::invalidate_caches 모든 캐시를 비운다.
+fn Daemon::unit_from_path 객체 경로에서 유닛 이름을 얻는다. 올바른 이름만 받는다.
+fn Daemon::valid_name 유닛 이름이 올바른지 본다.
+fn Daemon::emit 버스와 비공개 연결들에 신호를 보낸다.
+fn Daemon::bus 지금의 버스 연결을 준다.
+fn Daemon::gen_command `initconvert-gen`을 실행할 명령을 만든다.
+fn Daemon::run_gen_reload `initconvert-gen reload --direct`를 실행하고 결과를 읽는다.
+fn Daemon::reload_db `systemctl daemon-reload`의 본체. 데이터베이스를 새로 만들고 색인을 다시 읽는다.
+fn Daemon::unit_lock 유닛마다 하나인 잠금을 준다.
+fn Daemon::handle_activation dbus-daemon이 부탁한 서비스 시작을 처리한다.
+fn connect_bus 버스에 연결하고 `org.freedesktop.systemd1` 이름을 얻는다.
+fn run 데몬의 본체. 상태를 만들고 감시와 호출 처리를 시작한다.
+
+[crates/uinitconverterd/src/main.rs] `initconvertd`의 입구.
+fn die 오류를 남기고 끝낸다.
+fn serve 인자를 읽고 비동기 런타임에서 데몬을 시작한다.
+fn main 명령을 고른다. 기본은 데몬 실행이다.
+
+[crates/uinitconverterd/src/daemon/accept.rs] `Accept=yes` 연결의 인스턴스를 유닛으로 보여 준다.
+fn Daemon::connections 지금 처리 중인 `Accept=yes` 연결들을 모은다.
+fn Daemon::connection 연결 인스턴스의 소켓과 runner PID를 찾는다.
+fn Daemon::connection_status 연결 인스턴스의 상태를 채운다.
+fn Daemon::stop_connection 연결 인스턴스를 멈춘다.
+
+[crates/uinitconverterd/src/daemon/access.rs] D-Bus 호출에 대한 SELinux 검사.
+fn job_access 작업 종류를 SELinux 권한 이름으로 바꾼다.
+fn path_below 객체 경로가 어떤 경로 아래인지 본다.
+fn unit_context 유닛 파일의 SELinux 라벨을 준다.
+fn peer_label 소켓 상대의 라벨을 준다.
+fn bus_label 버스 연결의 라벨을 버스에 묻는다.
+fn Daemon::caller_label 호출한 쪽의 라벨을 준다.
+fn Daemon::mac_check SELinux 정책이 그 동작을 허용하는지 확인한다.
+fn Daemon::mac_unit 이름으로 받은 유닛에 대해 `mac_check`를 한다.
+fn Daemon::visible_units 호출한 쪽이 볼 수 없는 유닛을 목록에서 뺀다.
+fn Daemon::mac_unit_quiet 거부 로그를 남기지 않고 유닛을 볼 수 있는지 확인한다.
+fn Daemon::job_unit 작업 번호의 유닛을 준다.
+
+[crates/uinitconverterd/src/daemon/beside.rs] s6-rc가 바쁠 때 따로 시작하고 멈추는 길.
+fn beside_allowed 다른 s6-rc 변경 중에 따로 시작해도 되는 때인지 판단한다.
+fn Daemon::may_start_beside 지금 이 유닛을 다른 s6-rc 변경 중에 따로 시작해도 되는지 본다.
+fn Daemon::s6rc_lock_held 누가 s6-rc의 잠금을 쥐고 있는지 본다.
+fn Daemon::all_dependencies s6-rc에서 서비스의 모든 의존성을 얻는다.
+fn Daemon::start_beside s6-rc가 바쁠 때 longrun을 `s6-svc`로 따로 시작한다.
+fn Daemon::start_bundle_beside 묶음 안의 longrun들을 `s6-svc`로 따로 시작한다.
+fn Daemon::reconcile_beside 따로 시작한 것들을 s6-rc에 떠 있다고 기록한다.
+fn Daemon::reconcile_beside_locked 따로 시작한 것들을 기록하는 본체. 잠금을 쥔 채로 부른다.
+fn Daemon::reconcile_stop_atoms 떠 있는 longrun의 `.stop` oneshot을 올려 둔다.
+fn Daemon::after_other_stop 다른 s6-rc가 멈추는 중인 서비스를 시작하기 전에 정리되기를 기다린다.
+fn Daemon::stop_beside 따로 시작했고 s6-rc가 아직 모르는 서비스를 멈춘다.
+
+[crates/uinitconverterd/src/daemon/caller.rs] 호출한 쪽의 확인: 인자, 자격, 권한.
+struct Calls 사용자마다 진행 중인 D-Bus 호출의 수와 크기.
+struct Held 한 사용자가 쥐고 있는 호출 수와 메시지 바이트 수.
+struct Call 진행 중인 호출 하나의 자리. 사라질 때 수를 줄인다.
+fn Calls::begin 사용자의 호출을 하나 더 받을 수 있으면 자리를 준다.
+fn Call::drop 호출이 끝나면 수를 줄인다.
+fn has_hidepid 프로세스의 `/proc`이 다른 사용자를 숨기는지 본다.
+fn hidepid 마운트 정보에서 `hidepid=`를 찾는다.
+fn Daemon::begin_call 호출의 자리를 얻는다. 너무 많으면 오류를 준다.
+fn Daemon::args 호출의 인자를 읽는다.
+fn Daemon::signed 인자의 형식이 맞는지 본다.
+fn Daemon::reply 호출에 답한다.
+fn Daemon::caller_uid 호출한 쪽의 UID를 얻는다.
+fn Daemon::caller_pid 호출한 쪽의 PID를 얻는다.
+fn Daemon::require_privileged 유닛을 관리할 권한을 요구한다.
+fn Daemon::require_unit 특정 유닛을 관리할 권한을 요구한다. polkit에 유닛 이름을 함께 넘긴다.
+fn Daemon::authorize polkit 동작 하나의 권한을 요구한다.
+fn Daemon::authorize_with 권한 확인의 본체. root와 설정의 UID는 통과하고, 나머지는 polkit에 묻는다.
+
+[crates/uinitconverterd/src/daemon/changes.rs] 변화가 있을 때만 주기 작업을 깨운다.
+struct Changes 상태 디렉터리와 s6-rc의 변화를 알려 주는 통로.
+fn Changes::start 변화 감시를 시작한다.
+fn Changes::settle 잠깐 기다려 몰린 변화를 한 번에 묶는다.
+fn Changes::wait 다음 변화까지 기다린다.
+fn watch_all 유닛 상태 디렉터리들과 s6-rc 디렉터리를 감시에 더한다.
+fn run 이벤트를 읽어 변화를 알리는 루프.
+
+[crates/uinitconverterd/src/daemon/dispatch.rs] D-Bus 호출을 경로와 인터페이스에 따라 나눈다. `Unit`의 메서드도 여기 있다.
+fn Daemon::object_props 객체 경로의 속성을 모은다.
+fn Daemon::properties `Get`, `GetAll` 등 속성 호출에 답한다.
+fn Daemon::introspect 인터페이스 설명(XML)을 답한다.
+fn Daemon::handle_call 호출 하나를 받아 처리하고, 실패하면 오류로 답한다.
+fn Daemon::dispatch 경로와 인터페이스를 보고 알맞은 처리로 보낸다.
+fn Daemon::unit_method 유닛 객체의 메서드(`Start`, `Stop` 등)를 처리한다.
+fn Daemon::reset_failed 유닛의 실패 기록을 지운다.
+fn Daemon::kill_unit 유닛의 프로세스에 신호를 보낸다.
+
+[crates/uinitconverterd/src/daemon/dynamic.rs] 데이터베이스에 없는 템플릿 인스턴스 등을 필요할 때 만든다.
+struct Dynamic 템플릿 인스턴스처럼 필요할 때 만든 유닛: 종류와 활성 여부.
+fn write 서비스 디렉터리의 파일 하나를 쓴다.
+fn Daemon::can_be_dynamic 필요할 때 만들 수 있는 유닛(템플릿 인스턴스, 임시 유닛)인지 본다.
+fn Daemon::write_runtime_snapshot runner가 읽을 유닛 스냅샷을 쓴다.
+fn Daemon::dynamic_kind 동적 유닛의 종류를 준다.
+fn Daemon::oneshot_marker 활성 oneshot을 적는 표시 파일의 경로.
+fn Daemon::set_oneshot_active oneshot이 활성이라는 표시를 남기거나 지운다.
+fn Daemon::load_dynamic 시작할 때, 이전 데몬이 만든 동적 유닛들을 이어받는다.
+fn Daemon::dyn_dir 동적 유닛의 서비스 디렉터리 경로.
+fn Daemon::write_servicedir 동적 longrun의 서비스 디렉터리를 쓴다.
+fn Daemon::start_deps 먼저 시작할 의존성과 필수 여부를 모은다.
+fn Daemon::start_any 종류에 상관없이 유닛 하나를 시작한다. 유닛의 잠금을 먼저 얻는다.
+fn Daemon::start_locked 잠금을 얻은 뒤의 시작.
+fn Daemon::dyn_start 의존성을 시작한 뒤 동적 유닛을 시작한다.
+fn Daemon::dyn_start_one 의존성을 뺀 유닛 자신의 시작.
+fn Daemon::dyn_start_longrun 동적 longrun을 s6에 등록하고 시작한다.
+fn Daemon::dyn_dependents 이 유닛을 필요로 하는 동적 유닛들을 준다.
+fn Daemon::dyn_stop 동적 유닛을 멈춘다. 오래 걸리면 로그에 남긴다.
+fn Daemon::dyn_stop_seen 의존하는 쪽부터 멈춘다. 이미 맡은 유닛을 기억해 끝없이 돌지 않는다.
+fn Daemon::dyn_stop_alone 유닛 자신만 멈춘다.
+fn Daemon::dyn_remove 유닛을 멈추고 s6에서 등록을 지운다.
+fn Daemon::collect_exited 스스로 끝난 인스턴스의 감독자를 정리한다.
+fn Daemon::stop_dynamic_at_shutdown 종료할 때 세션, 인스턴스를 차례로 멈춘다.
+fn Daemon::stop_instances_at_shutdown 종료할 때 동적 유닛들을 묶음별로 멈춘다.
+fn Daemon::dyn_dependents_closure 유닛과 그것을 직접, 간접으로 필요로 하는 동적 유닛들을 모은다.
+fn Daemon::dyn_restart 동적 유닛을 다시 시작한다.
+fn Daemon::stop_conflicts 시작 전에 `Conflicts=`로 부딪치는 유닛들을 멈춘다.
+fn stops_at_shutdown 종료할 때 멈춰야 할 동적 longrun인지 본다.
+fn shutdown_groups 함께 멈출 유닛들을 서로 겹치지 않는 묶음으로 나눈다.
+
+[crates/uinitconverterd/src/daemon/errors.rs] D-Bus 오류.
+struct DErr D-Bus 오류로 돌려줄 이름과 글.
+fn err D-Bus 오류를 만든다.
+fn zerr zbus의 오류를 D-Bus 오류로 바꾼다.
+
+[crates/uinitconverterd/src/daemon/held.rs] 작업들이 서로를 기다리며 멈추는 일을 막는다.
+struct Waits 유닛의 잠금을 기다리는 작업들: 쥐고 있는 것과 기다리는 것.
+struct Entry 기다리는 작업 하나의 기록. 사라질 때 목록에서 빠진다.
+fn is_held 지금 작업이 이미 그 유닛을 맡고 있는지 본다.
+fn depth 지금 작업이 맡은 유닛의 수를 준다.
+fn holding 유닛을 맡았다고 적고 일을 실행한다.
+fn Waits::lock 유닛의 잠금을 기다린다. 서로 기다리게 되면 `None`.
+fn closes_circle 기다리면 순환이 되는지 본다.
+fn Entry::drop 기다림이 끝나면 기록을 지운다.
+
+[crates/uinitconverterd/src/daemon/introspect.rs] 인터페이스 설명 XML.
+fn node 인터페이스 설명 XML을 만든다.
+
+[crates/uinitconverterd/src/daemon/jobs.rs] 작업의 확인, 실행, 결과 알림.
+fn apply_markers `Markers=`의 `+이름`, `-이름`을 적용한다.
+fn Daemon::new_job 작업을 등록하고 번호를 준다.
+fn Daemon::check_job 작업 요청을 확인하고 유닛을 준다. 필요하면 데이터베이스를 먼저 새로 만든다.
+fn Daemon::close_refused 열면 안 되는 소켓을 저장소에서 놓게 한다.
+fn Daemon::is_syslog s6 서비스로 대신 실행되는 syslog 데몬의 유닛인지 본다.
+fn Daemon::syslog_job syslog 데몬의 유닛에 대한 reload와 재시작을 s6 서비스에 전한다.
+fn Daemon::run_job 작업을 실행하고 관련 유닛들에도 퍼뜨린다.
+fn Daemon::bound_up `BindsTo=`로 이 유닛에 묶인 실행 중인 유닛들을 준다.
+fn Daemon::run_job_once 이 유닛에 대한 작업만 실행한다.
+fn Daemon::reload_if_active 아직 활성일 때만 reload한다.
+fn Daemon::finish_job 작업을 끝내고 `JobRemoved`와 상태 변화를 알린다.
+fn Daemon::execute_job 앞의 작업을 기다렸다가 실행한다. 기다리는 동안 취소를 받는다.
+fn Daemon::reply_job 작업 경로를 답한다. 요청한 쪽이 사라졌으면 작업을 지운다.
+fn Daemon::job_method `StartUnit` 같은 작업 메서드의 공통 처리.
+fn Daemon::not_in_database 유닛 파일이 데이터베이스보다 새것인지 본다.
+fn Daemon::may_reload 호출한 쪽의 작업이 데이터베이스를 새로 만들어도 되는지 본다.
+fn Daemon::may_flush 다른 작업을 취소하는 `flush`를 쓸 수 있는지 본다.
+fn Daemon::enqueue_marked 표시된 유닛들을 다시 시작하거나 reload한다. 패키지 업데이트가 쓴다.
+fn Daemon::apply_job_mode 작업 방식(`replace`, `fail` 등)을 기다리는 작업들에 적용한다.
+fn Daemon::cancel_job 기다리는 작업을 취소한다.
+fn not_managed_why 유닛에 s6 서비스가 없는 이유를 설명한다.
+fn Daemon::next_boot_db_differs 부팅용 데이터베이스가 실행 중인 것과 다른지 본다.
+fn check_isolate `isolate`를 쓸 수 있는 요청인지 본다.
+fn order_waves 유닛들을 순서에 따라 함께 시작할 수 있는 묶음으로 나눈다.
+
+[crates/uinitconverterd/src/daemon/manager.rs] `org.freedesktop.systemd1.Manager`의 메서드.
+struct UnitFiles 유닛 파일 목록을 한 번에 하나씩만 읽고, 함께 물은 쪽에 같은 답을 준다.
+fn changes 변경 목록을 D-Bus의 형식으로 바꾼다.
+fn UnitFiles::get 유닛 파일 목록을 준다. 함께 기다린 쪽은 같은 결과를 받는다.
+fn check_list 목록 인자가 너무 길지 않은지 본다.
+fn matching 패턴에 맞는 항목만 남긴다.
+fn env_valid 환경 변수 글이 올바른지 본다.
+fn Daemon::unit_entry `ListUnits`의 한 줄을 만든다.
+fn Daemon::list_args 목록 메서드의 인자를 크기를 확인하고 읽는다.
+fn Daemon::list_units 상태와 패턴에 맞는 유닛들의 줄을 만든다.
+fn Daemon::count_failed 실패한 유닛의 수를 센다.
+fn Daemon::list_unit_files 유닛 파일 목록을 s6 세트의 상태와 함께 준다.
+fn Daemon::file_op_done 유닛 파일이 바뀐 뒤 캐시를 비우고 알린다.
+fn Daemon::write_manager_env 매니저의 환경 변수를 파일로 저장한다.
+fn Daemon::manager_method `Manager` 인터페이스의 모든 메서드를 처리한다.
+
+[crates/uinitconverterd/src/daemon/private.rs] 버스 없이 연결하는 `/run/systemd/private` 소켓.
+enum Sasl 비공개 소켓의 인증 단계.
+fn listen 비공개 소켓을 열고 연결마다 `serve`를 시작한다.
+fn read_line 인증 단계의 한 줄을 읽는다.
+fn handshake D-Bus 인증 절차를 진행한다.
+fn serve 비공개 연결 하나를 맡는다. 허용된 UID만 받는다.
+
+[crates/uinitconverterd/src/daemon/props.rs] 매니저, 유닛, 작업 객체의 속성.
+struct OrderedProps systemd와 같은 순서로 보낼 속성 목록.
+fn OrderedProps::serialize 속성들을 정한 순서대로 보낸다.
+fn ordered 속성을 systemd의 `GetAll` 순서로 늘어놓는다.
+fn s 글을 D-Bus 값으로 바꾼다.
+fn strv 글 목록을 D-Bus 값으로 바꾼다.
+fn timespan 시간 설정을 마이크로초로 읽는다.
+fn timeout 제한 시간 설정을 읽는다. 0은 무한으로 본다.
+fn Daemon::manager_props 매니저 객체의 속성을 만든다.
+fn Daemon::unit_props 유닛 객체의 속성을 만든다. 필요한 인터페이스만 만든다.
+fn Daemon::cgroup_dir_of 유닛의 cgroup 경로를 준다.
+fn Daemon::job_props 작업 객체의 속성을 만든다.
+fn Daemon::known_units `ListUnits`에 나올 유닛들을 모은다.
+
+[crates/uinitconverterd/src/daemon/props/service.rs] 서비스와 cgroup의 속성.
+fn Daemon::cgroup_props 메모리, CPU, 태스크 등 cgroup 속성을 더한다.
+fn Daemon::exec_list `Exec*=` 명령들을 속성 값으로 만든다.
+fn Daemon::service_iface 서비스 인터페이스의 속성을 만든다.
+
+[crates/uinitconverterd/src/daemon/props/types.rs] 소켓, 타이머, 마운트, scope의 속성.
+fn Daemon::socket_iface 소켓 인터페이스의 속성을 만든다.
+fn Daemon::timer_iface 타이머 인터페이스의 속성을 만든다.
+fn Daemon::mount_iface 마운트 인터페이스의 속성을 만든다.
+fn Daemon::scope_iface scope 인터페이스의 속성을 만든다.
+
+[crates/uinitconverterd/src/daemon/props/unit.rs] 모든 유닛에 공통인 속성.
+fn Daemon::unit_iface 모든 유닛에 공통인 `Unit` 인터페이스의 속성을 만든다.
+
+[crates/uinitconverterd/src/daemon/received.rs] 메시지에 딸려 온 디스크립터를 데몬 밖의 프로세스가 대신 쥐게 한다.
+struct Got 메시지 조각을 받은 결과: 바이트 수, 디스크립터 수, 거절된 것이 있는지.
+struct Children 보관 프로세스의 수와 끝나기를 기다리는 것들.
+struct Keeper 보관 프로세스 하나. 남이 보낸 디스크립터를 데몬 대신 쥔다. 객체가 사라지면 끝난다.
+struct Arrived 아직 처리하지 않은 호출들에 딸려 온 디스크립터.
+struct Reader zbus 대신 연결을 읽는 것. 디스크립터는 보관 프로세스로 보내고 메시지만 넘긴다.
+struct Brought 호출 하나에 딸려 온 디스크립터들의, 보관 프로세스 안의 번호.
+struct Handles 디스크립터가 든 호출의 인자를 읽는 것. 진짜 디스크립터 대신 `/dev/null`을 끼운다.
+fn lock 잠금을 얻는다. 잠금을 쥔 스레드가 panic했어도 계속한다.
+fn receive 메시지 조각을 받는다. 디스크립터를 받을 자리가 없으면 열지 않는다.
+fn keeper_context 보관 프로세스의 SELinux 컨텍스트를 만든다.
+fn keep 보관 프로세스의 본체. 데몬이 연결을 닫을 때까지 디스크립터를 쥐고 부탁을 처리한다.
+fn keepers 지금 있는 보관 프로세스의 수를 센다.
+fn Keeper::start 보관 프로세스를 시작한다.
+fn Keeper::ask 보관 프로세스에 부탁을 보낸다.
+fn Keeper::answer 보관 프로세스의 답을 기다린다.
+fn Keeper::peek 다음 메시지의 디스크립터를 보관 프로세스가 갖게 한다.
+fn Keeper::drop 보관 프로세스를 끝내고 수를 줄인다.
+fn check 시스템 콜의 결과를 오류로 바꾼다.
+fn set_peek_offset 소켓을 들여다볼 위치를 정한다.
+fn peek_offset 소켓을 들여다볼 위치를 읽는다.
+fn peek 다음 바이트를 빼지 않고 보고, 디스크립터가 딸려 있는지 알린다.
+fn call 메시지를 보낸 쪽과 일련번호로 식별한다.
+fn Arrived::take 메시지에 딸려 온 디스크립터들을 꺼낸다.
+fn Reader::next 읽을 것이 올 때까지 기다려 들여다본다.
+fn Reader::wanted 다음 메시지의 디스크립터가 필요한 호출인지 본다.
+fn Reader::keep 다음 바이트의 디스크립터를 보관 프로세스에 맡긴다.
+fn Reader::read_elsewhere 거절된 디스크립터가 든 바이트를 다른 프로세스가 읽게 한다.
+fn Reader::read 다음 메시지 조각을 읽는다. 디스크립터는 데몬에 들어오지 않는다.
+fn retry 일시적인 실패를 남기고 다시 시도하게 한다.
+fn Reader::recvmsg zbus가 부르는 읽기. `read`로 넘긴다.
+fn Reader::can_pass_unix_fd 버스에 디스크립터를 받겠다고 알린다.
+fn socket 디스크립터를 보관 프로세스에 맡기며 읽는 zbus 소켓을 만든다.
+fn connect 버스에 연결한다.
+fn leave 데몬이 끝날 때 남은 메시지의 디스크립터를 보관 프로세스에 넘긴다.
+fn Brought::pid pidfd가 가리키는 프로세스의 PID를 준다.
+fn Brought::pid_arg 인자가 pidfd 하나인 호출에서 PID를 얻는다.
+fn Handles::new 호출의 본문과 디스크립터로 읽을 준비를 한다.
+fn Handles::args 인자를 읽는다.
+fn Handles::index 끼워 넣은 디스크립터가 몇 번째인지 찾는다.
+fn Handles::pid 끼워 넣은 pidfd의 PID를 준다.
+fn Handles::send 진짜 디스크립터를 다른 소켓으로 보내게 한다.
+fn Handles::drop 다 쓴 디스크립터를 보관 프로세스가 닫게 한다.
+
+[crates/uinitconverterd/src/daemon/relations.rs] 작업이 다른 유닛에 미치는 영향: `Conflicts=`, `PartOf=`, `BindsTo=` 등.
+fn dir_kind 관계 이름에 해당하는 디렉터리 종류(`.wants` 등)를 준다.
+fn Daemon::reverse 어떤 설정으로 이 유닛을 가리키는 유닛들을 찾는다.
+fn Daemon::reverse_index 여러 설정에 대해 그 색인을 한 번에 만든다.
+fn Daemon::reverse_in 미리 만든 색인에서, 이 유닛을 가리키는 유닛들을 찾는다.
+fn Daemon::unmark_stopped_targets 시작하면서 끌어오는 타깃들의 "멈춤" 표시를 지운다.
+fn Daemon::start_inactive_members 타깃을 시작할 때 끝나 있던 구성원들도 다시 시작한다.
+fn Daemon::is_up 유닛이 활성이거나 시작하는 중인지 본다.
+fn Daemon::propagate 정지와 재시작을 `PartOf=`, `BindsTo=` 등으로 이어진 유닛에 퍼뜨린다.
+fn Daemon::stop_unneeded 아무도 필요로 하지 않는 `StopWhenUnneeded=` 유닛을 멈춘다.
+fn Daemon::emit_state 유닛의 지금 상태를 `PropertiesChanged`로 알린다.
+fn Daemon::stop_stopping `STOPPING=1`을 보낸 서비스의 정지를 마무리한다.
+fn Daemon::watch_states 작업 없이 바뀐 상태를 찾아 알린다.
+
+[crates/uinitconverterd/src/daemon/s6.rs] s6 도구를 부르는 곳.
+struct State s6를 다루는 데 필요한 데몬의 상태: 잠금, 캐시, 진행 표시.
+struct ReloadingGuard 데이터베이스를 바꾸는 중이라는 표시. 사라질 때 지워진다.
+struct SvStat 서비스의 s6 상태: 실행 중, 실행하려 함, 준비됨, PID.
+fn State::clear_caches s6에 대한 캐시를 비운다.
+fn State::reloading 데이터베이스를 바꾸는 중이라고 표시한다.
+fn ReloadingGuard::drop 데이터베이스를 바꾸는 중이라는 표시를 지운다.
+fn file_ident 파일을 장치, inode, 수정 시각으로 식별한다.
+fn Daemon::runner_cmd runner를 실행할 명령을 만든다.
+fn Daemon::scandir 서비스의 s6 디렉터리 경로를 준다.
+fn Daemon::svstat_cached s6 상태를 읽는다. 상태 파일이 그대로면 기억한 값을 쓴다.
+fn Daemon::drop_stored_fds 정지한 유닛의 디스크립터와 소켓을 저장소에서 지운다.
+fn Daemon::forget_unit_state 유닛의 기억한 상태를 버린다.
+fn Daemon::svc_up `s6-svc -u`를 보내고 실제로 시작될 때까지 기다린다.
+fn Daemon::svstat s6 상태를 새로 읽는다.
+fn Daemon::s6rc 잠금을 얻고 `s6-rc change`를 실행한다.
+fn Daemon::s6rc_locked 잠금을 쥔 채로 `s6-rc change`를 실행한다.
+fn Daemon::svc_want 재시작을 기다리는 서비스를 지금 시작하거나 내린다.
+fn Daemon::s6rc_change `s6-rc` 명령을 실행하는 본체. 실행 중인 PID를 알린다.
+fn Daemon::restart_longrun 실행 중인 longrun을 `s6-svc -r`로 다시 시작한다. 안 멈추면 SIGKILL을 보낸다.
+fn Daemon::signal_rest_at_stop 정지할 때 메인이 아닌 프로세스들에도 신호를 보낸다.
+fn Daemon::run_runner runner의 명령 하나를 실행하고 기다린다.
+
+[crates/uinitconverterd/src/daemon/scopes.rs] 세션의 scope, 슬라이스, 프로세스 옮기기.
+struct AttachTurns 프로세스 옮기기 요청의 차례. 사용자마다 하나씩 처리한다.
+fn wait_cgroups_empty cgroup들이 빌 때까지 기다리고, 남은 수를 준다.
+fn subcgroup 옮길 하위 cgroup의 경로가 안전한지 확인한다.
+fn AttachTurns::of 사용자의 차례 잠금을 준다.
+fn distinct 중복을 뺀다.
+fn move_pids 프로세스들을 cgroup으로 옮긴다.
+fn is_users 프로세스의 모든 UID가 그 사용자인지 본다.
+fn move_users_pids 프로세스마다 부탁한 사용자의 것인지 확인하며 옮긴다.
+fn blocking 오래 걸릴 수 있는 일을 다른 스레드에서 한다.
+fn unit_of_cgroup cgroup 경로에서 유닛을 찾는다.
+fn pids_from_pidfds `PIDFDs` 속성의 pidfd들을 PID로 바꾼다.
+fn Daemon::set_unit_properties `SetUnitProperties`를 처리한다. 표시와 자원 가중치만 받는다.
+fn Daemon::stop_transient 임시 유닛(scope, 슬라이스)을 멈춘다.
+fn Daemon::start_transient `StartTransientUnit`을 처리한다.
+fn Daemon::start_transient_file `systemd-run`용 유닛 파일을 쓰고 시작한다.
+fn Daemon::unit_of_pid PID가 속한 유닛을 찾는다.
+fn Daemon::attach_processes `AttachProcessesToUnit`을 처리한다. 사용자는 자기 프로세스만 옮길 수 있다.
+fn Daemon::stop_scopes_at_shutdown 종료할 때 세션 scope들을 먼저 멈춘다.
+fn Daemon::stop_display_manager_at_shutdown 종료할 때 화면 관리자에 먼저 정지를 부탁한다.
+fn Daemon::gc_scopes 프로세스가 없는 scope를 치운다.
+
+[crates/uinitconverterd/src/daemon/startstop.rs] 시작, 정지, 재시작과 준비를 기다리는 일.
+struct Began 시작 직전의 시각과 재시작 횟수. 기다리는 동안 비교한다.
+fn failed_try 첫 시도가 실패했을 때의 작업 결과를 정한다.
+fn Daemon::began 시작 전의 기준값을 적는다.
+fn Daemon::start_over 준비되기 전에 시작이 이미 끝났는지 본다.
+fn Daemon::s6rc_start `s6-rc`로 시작하되, 시작이 끝났으면 기다림을 그만둔다.
+fn Daemon::start_timed_out 늘어난 시간까지 따져 시작 기한이 지났는지 본다.
+fn Daemon::start_timeout 시작을 기다릴 시간을 준다.
+fn Daemon::wake_socket_wait 소켓을 기다리는 서비스를 깨워 지금 시작하게 한다.
+fn Daemon::wait_woken 깨운 서비스가 준비될 때까지 기다린다.
+fn Daemon::wait_ready longrun이 떠서 준비될 때까지 기다린다.
+fn Daemon::exited_cleanly_during 이번 작업 동안 서비스가 정상으로 끝났는지 본다.
+fn Daemon::do_start 데이터베이스의 유닛을 시작하고 결과를 정한다.
+fn Daemon::do_start_inner 시작의 본체. 충돌을 처리하고 종류에 따라 시작한다.
+fn Daemon::job_outcome runner가 남긴 상태에서 실제 결과를 읽는다.
+fn Daemon::repair_requirements 전에 실패한 필수 유닛을 먼저 다시 시작한다.
+fn Daemon::dependency_or_failed 유닛 자신의 실패인지 의존성의 실패인지 가린다.
+fn Daemon::end_start s6-rc가 시작하는 중인 유닛을 멈춘다.
+fn Daemon::do_stop 데이터베이스의 유닛을 멈춘다.
+fn Daemon::do_restart 데이터베이스의 유닛을 다시 시작한다.
+fn Daemon::do_reload runner로 `ExecReload=`을 실행한다.
+fn Daemon::can_reload reload할 수 있는 유닛인지 본다.
+
+[crates/uinitconverterd/src/daemon/status.rs] 유닛의 상태를 구한다.
+struct Status 유닛의 상태: `ActiveState`, `SubState`, 메인 PID, 결과, 조건.
+fn Daemon::s6rc_db `s6-rc-db`에 묻는다.
+fn Daemon::atoms 살아 있는 데이터베이스의 모든 서비스를 준다.
+fn Daemon::active_atoms 떠 있는 서비스들을 준다. 따로 시작한 것도 포함한다.
+fn Daemon::active_atoms_live `s6-rc`의 목록에서 떠 있는 것을 읽는다.
+fn Daemon::bundle_atoms 묶음에 든 서비스들을 준다.
+fn Daemon::ignored_on_isolate `isolate` 때 그대로 둘 유닛들을 준다.
+fn Daemon::kind_of 유닛의 종류를 준다.
+fn Daemon::unit_status 유닛의 상태를 작업까지 넣어 구한다.
+fn Daemon::runs 실행 중이거나 시작하는 중인지 본다.
+fn Daemon::is_active 작업과 상관없이 활성인지 본다.
+fn Daemon::status_with 상태를 구하는 본체. s6와 runner의 기록을 합친다.
+fn Daemon::started_by_change 작업이 아닌 s6-rc 변경이 시작하는 중인지 본다.
+fn Daemon::shown_status 버스에 보일 상태를 준다.
+fn Daemon::default_active 부팅 뒤 떠 있는 서비스가 있는지 본다.
+
+[crates/uinitconverterd/src/daemon/stored.rs] 데몬이 저장소에 요청하는 곳. 저장소가 답하지 않아도 멈추지 않는다.
+struct State 저장소가 답하지 않는 상태인지 기억한다.
+fn State::limit 저장소를 기다릴 기한을 준다. 답이 없었으면 짧게 잡는다.
+fn State::note 저장소가 답하지 않게 됐는지 기록하고 한 번만 알린다.
+fn State::drop_keys 여러 키를 지우고 끝날 때까지 기다린다.
+fn State::put 디스크립터 하나를 저장한다.
+fn State::answer 요청에 대한 답을 기한까지 기다린다.
+fn with_room 저장소의 큐에 자리가 날 때까지 다시 시도한다.
+fn read_answer 저장소의 답을 비동기로 읽는다.
+fn drop_later 키의 삭제를 부탁만 한다. 큐가 차 있으면 빚으로 남긴다.
+
+[crates/uinitconverterd/src/daemon/transient.rs] `systemd-run`의 임시 유닛을 유닛 파일로 바꾼다.
+fn save_scope scope를 상태 디렉터리에 기록한다.
+fn load_scopes 기록된 scope들을 다시 읽는다.
+fn asks_nothing 속성 값이 아무것도 바라지 않는 것인지 본다.
+fn not_applied 적용되지 않을 제한을 요구하는지 본다.
+fn limit 제한 값을 runner가 처리하는지 본다.
+fn has_plus 경로에 `+` 접두사가 있는지 본다.
+fn ignored 무시한 속성을 알린다.
+fn quote 단어를 유닛 파일용으로 따옴표 처리한다.
+fn quote_path 경로 설정의 단어를 따옴표 처리한다. 절대 경로가 아니면 `None`.
+fn exec_line `Exec*=` 한 줄을 만든다.
+fn stdio_name 표준 입출력 설정의 짧은 이름을 준다.
+fn usec 마이크로초를 유닛 파일의 시간으로 쓴다.
+fn is_mode 8진수 권한 설정인지 본다.
+fn render 속성 하나를 유닛 파일의 줄로 바꾼다.
+fn check_line 값이 한 줄을 벗어나지 않는지 확인한다.
+fn unit_file 속성들로 유닛 파일을 만든다.
+fn Daemon::is_transient_file 임시 유닛 파일에서 읽은 유닛인지 본다.
+fn Daemon::write_transient 임시 유닛과 딸린 유닛의 파일을 쓴다.
+fn Daemon::store_stdio `systemd-run`이 넘긴 표준 입출력을 저장소에 맡긴다.
+fn Daemon::remove_transient_file 임시 유닛의 파일과 저장된 디스크립터를 지운다.
+fn Daemon::watch_dynamic 동적 유닛의 변화를 알리고, 끝난 것을 정리한다.

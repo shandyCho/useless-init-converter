@@ -1,0 +1,19 @@
+# Calls that calls.py can't resolve, found by reading the source:
+# FILE FUNCTION -> FILE FUNCTION
+crates/uinitconverter-gen/src/main.rs main -> crates/uinitconverter-base/src/genout.rs Reloaded::render
+crates/uinitconverterd/src/daemon/props/types.rs Daemon::timer_iface -> crates/uinitconverter-base/src/calendar.rs CalendarSpec::render
+crates/uinitconverter-base/src/index.rs Index::render -> crates/uinitconverter-base/src/index.rs Kind::as_str
+crates/uinitconverter-gen/src/report.rs report -> crates/uinitconverter-base/src/index.rs Kind::as_str
+crates/uinitconverter-gen/src/s6/source.rs write_source -> crates/uinitconverter-base/src/index.rs Kind::as_str
+crates/uinitconverter-runner/src/main.rs Cmd::parse -> crates/uinitconverter-runner/src/main.rs Cmd::name
+crates/uinitconverter-runner/src/main.rs main -> crates/uinitconverter-runner/src/main.rs Cmd::name
+crates/uinitconverter-runner/src/runner/exec.rs Runner::exec_with_pam -> crates/uinitconverter-exec/src/pam.rs Session::close
+standalone/uinitconverter-journal-relay/src/relay.rs Relay::start_with -> standalone/uinitconverter-journal-relay/src/relay.rs Relay::start
+crates/uinitconverter-exec/src/pam.rs Session::open -> crates/uinitconverter-exec/src/pam.rs no_conv
+crates/uinitconverterd/src/daemon/scopes.rs Daemon::start_transient -> crates/uinitconverterd/src/daemon/received.rs Handles::args
+crates/uinitconverter-runner/src/runner/exec.rs Runner::exec_command -> crates/uinitconverter-exec/src/seccomp.rs Filter::apply
+crates/uinitconverter-runner/src/runner.rs Runner::from_snapshot -> crates/uinitconverter-base/src/loader.rs LoadState::as_str
+crates/uinitconverter-runner/src/runner/connection.rs load_socket -> crates/uinitconverter-base/src/loader.rs LoadState::as_str
+crates/uinitconverter-timers/src/pathunit.rs cmd_path_run -> crates/uinitconverter-base/src/loader.rs LoadState::as_str
+crates/uinitconverter-exec/src/socket.rs remove_bound -> crates/uinitconverter-exec/src/socket.rs Held::remove
+crates/uinitconverter-exec/src/socket.rs remove_paths -> crates/uinitconverter-exec/src/socket.rs Held::remove

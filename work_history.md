@@ -16271,7 +16271,7 @@ Everything is on `main` (local, not pushed). 0.7.0 isn't published; the real mac
 
 **The Claude Doc "코드 구조와 호출 관계"** (not in the repository) had the types and the main functions. It now has one more tab per crate with every function (1,394) and type (118) of the non-test code at 1ac0675: what it does, what it calls, who calls it, and which types hold which. The first tab stays the overview with the diagrams.
 
-**How:** a script read the sources for the functions, types and calls; a few calls it couldn't resolve were added after reading the source. The descriptions are written by hand. Calls into std and other crates are left out. The script and descriptions were temporary files: a later version of the document needs them written again, or the tabs edited by hand.
+**How:** a script read the sources for the functions, types and calls; a few calls it couldn't resolve were added after reading the source. The descriptions are written by hand. Calls into std and other crates are left out. The script and descriptions are in docs/code-map since part 360.
 
 **Checked:** each function and type has exactly one description, and each tab has as many rows as the crate has items.
 
@@ -16286,3 +16286,21 @@ As in part 358: 0.7.0 is published and runs on the real machine; main is at the 
 ### Next steps
 
 As in part 358.
+
+## 2027-01-01, part 360: docs/code-map
+
+**What:** the script and the Korean descriptions behind the code structure document (part 359), at the owner's wish: `docs/code-map/render.py OUTDIR` writes one Markdown file per tab, `--check` compares the descriptions with the sources. README pair beside it.
+
+**Changed on the way in:** descriptions were tied to running numbers, which any change of the sources would have shifted. They now go by file and name (`fn UnitState::get`). The calls added by hand are in `manual-calls.txt`, also by name.
+
+**Limits:** `--check` sees names only, so a changed function's description has to be read again by a person. It isn't part of the test suites. `docs/` isn't in the RPMs' tarball.
+
+**Checked:** the tables are the published ones, but for one sentence of the client tab's lead. In a copy with a renamed function and a new file, `--check` and `render.py` name them and end with 1. No Rust source changed, so the test suites weren't run.
+
+### Current state
+
+0.7.0 is published and runs on the real machine; main is at the tag, plus parts 358 to 360 (not pushed).
+
+### Next steps
+
+As in part 358. At the next release: `docs/code-map/render.py --check`, then the document's tabs.

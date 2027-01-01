@@ -1,0 +1,24 @@
+[crates/uinitconverter-devices/src/main.rs] `initconvert-devices`. 장치가 원하는 유닛의 시작을 데몬에 부탁한다.
+fn die 오류를 남기고 끝낸다.
+fn start_wanted 데몬에 유닛 시작을 부탁한다(`StartWanted`). 데몬이 아직 없으면 잠시 다시 시도한다.
+fn main 인자를 읽고 비동기 런타임을 시작한다.
+fn run 처음에 모든 장치를 맞춘 뒤 이벤트를 계속 처리한다.
+
+[crates/uinitconverter-devices/src/devices.rs] udev 장치의 `SYSTEMD_WANTS`를 읽는다.
+struct Event 장치 하나의 상태: id, 있는지, 원하는 유닛들.
+enum Msg 감시 스레드가 보내는 것: 장치 이벤트 또는 "모두 다시 읽어라".
+fn newly_wanted 이벤트로 새로 시작할 유닛을 구하고 꽂힌 장치 목록을 고친다.
+fn sync 꽂힌 장치 목록을 udev 데이터베이스와 맞추고 시작할 유닛들을 준다.
+fn load_plugged 지난번에 저장한 장치 목록을 읽는다.
+fn save_plugged 장치 목록을 저장한다.
+fn parse_wants `SYSTEMD_WANTS` 값을 유닛 이름들로 바꾼다. 템플릿에는 장치의 경로를 넣는다.
+fn syspath_of_id udev의 장치 id로 sysfs 경로를 찾는다.
+fn has_tag 태그 목록에 그 태그가 있는지 본다.
+fn event_from_props udev 메시지의 속성에서 이벤트를 만든다.
+fn event_from_db udev 데이터베이스의 파일에서 이벤트를 만든다.
+fn scan_db `systemd` 태그가 붙은 장치를 모두 읽는다.
+fn parse_message udevd가 보낸 netlink 메시지를 속성으로 푼다.
+fn setsockopt 소켓 옵션을 정한다.
+fn open_monitor udev의 netlink 그룹을 듣는 소켓을 연다.
+fn recv_message 메시지 하나를 받고, udevd가 보낸 것이 아니면 버린다.
+fn monitor_loop 메시지를 계속 받아 본 작업으로 보낸다. 밀려서 잃었으면 다시 읽으라고 알린다.

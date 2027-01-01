@@ -1,0 +1,30 @@
+[standalone/uinitconverter-fdstore/src/main.rs] `initconvert-fdstore`의 입구.
+fn raise_fd_limit 디스크립터 한도를 올린다.
+fn die 오류를 남기고 끝낸다.
+fn main 인자를 읽고 사용자를 바꾼 뒤 서버를 시작한다.
+
+[standalone/uinitconverter-fdstore/src/store.rs] 저장소의 본체. 디스크립터를 키마다 보관한다.
+struct Inner 저장소의 내부 상태: 키마다의 디스크립터와 진행 중인 요청 수.
+struct Store 저장소 서버. 요청마다 스레드를 쓰고, 키마다 따로 잠근다.
+fn send 메시지 하나를 디스크립터와 함께 보낸다.
+fn recv 메시지 하나를 디스크립터, 보낸 쪽의 자격과 함께 받는다.
+fn recv_max 버퍼 크기를 정해 받는다.
+fn prune_hung_up 반대쪽이 끊긴 디스크립터를 목록에서 뺀다.
+fn is_kernels 소켓이나 파이프처럼 커널이 직접 답하는 디스크립터인지 본다.
+fn same_file 두 디스크립터가 같은 열린 파일인지 본다.
+fn same_inode_and_flags `kcmp`를 쓸 수 없을 때 inode와 플래그로 비교한다.
+fn same_domain 상대가 저장소와 같은 SELinux 도메인인지 확인한다.
+fn own_label 저장소 자신의 SELinux 컨텍스트를 준다.
+fn peer_label 상대의 SELinux 컨텍스트를 준다.
+fn peer_uid 상대의 UID를 준다.
+fn Store::run_as 바꿀 사용자를 정한 저장소를 만든다.
+fn Store::serve 소켓을 열고 요청마다 스레드를 시작한다.
+fn Store::handle 연결 하나의 요청을 읽어 처리하고 답한다.
+fn Store::enter 키의 진행 중인 요청 수를 센다. 너무 많으면 거절한다.
+fn Store::held 키에 저장된 것을 준다.
+fn Store::answer `PUT`, `GET`, `DEL`을 처리하고 답을 만든다.
+
+[standalone/uinitconverter-fdstore/src/user.rs] 준비가 끝나면 root 권한을 버린다.
+fn target 바꿀 사용자를 정한다. root가 아니면 바꾸지 않는다.
+fn ids 사용자의 UID와 GID를 찾는다.
+fn become_user 주어진 사용자로 영구히 바꾼다.

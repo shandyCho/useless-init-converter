@@ -1,0 +1,31 @@
+[crates/uinitconverter-install/src/lib.rs] `[Install]` 절: enable, disable, mask, preset과 유닛 파일의 상태.
+struct Change enable, disable 등이 바꾼 링크 하나.
+enum PresetAction preset이 정한 것: 켜기, 끄기, 그대로.
+struct Links 유닛 디렉터리들의 링크를 한 번에 읽은 것. 목록을 만들 때 유닛마다 다시 읽지 않게 한다.
+fn change 변경 하나를 만든다.
+fn config_dirs 링크를 두는 디렉터리들(영구, 실행 중)을 준다.
+fn install_info `[Install]` 절에 쓸 내용이 있는지 본다.
+fn make_link 링크를 만든다. 이미 다른 링크가 있으면 `force`일 때만 바꾼다.
+fn install_name 켤 이름을 정한다. 템플릿이면 `DefaultInstance=`를 쓴다.
+fn enable 유닛들을 켠다. `WantedBy=`, `Alias=`, `Also=`의 링크를 만든다.
+fn basename 경로의 마지막 부분을 준다.
+fn disable 유닛들의 켜기 링크를 모두 지운다.
+fn link_matches 링크가 주어진 유닛들 중 하나의 것인지 본다.
+fn remove_links 디렉터리 안에서 주어진 유닛들을 가리키는 링크를 지운다.
+fn mask 유닛을 `/dev/null` 링크로 막는다.
+fn unmask 유닛을 막은 `/dev/null` 링크를 지운다.
+fn any_link_to 디렉터리 안에 유닛을 가리키는 링크가 있는지 본다.
+fn unit_file_state 유닛 파일의 상태(`enabled`, `static`, `masked` 등)를 구한다.
+fn state_with `unit_file_state`의 본체. 링크를 찾는 방법을 넘겨받는다.
+fn set_rx s6 세트가 서비스에 준 등급(`always`, `active`, `usable`, `masked`)을 파일에서 읽는다.
+fn set_file_state 유닛 파일의 상태에 s6 세트의 상태를 반영한다.
+fn is_enabled 켜져 있는지 본다.
+fn preset_for preset 파일들에서 유닛에 대한 규칙을 찾는다.
+fn preset preset대로 유닛들을 켜거나 끈다. 끄기를 모두 먼저 한다.
+fn preset_state preset의 결과를 글로 준다.
+fn list_unit_files 모든 유닛 파일과 상태를 준다.
+fn Links::read 모든 유닛 디렉터리의 링크를 읽는다.
+fn Links::scan 디렉터리 하나의 링크를 색인에 더한다.
+fn Links::any 색인에서 유닛을 가리키는 링크가 있는지 본다.
+fn get_default_target `default.target`이 가리키는 타깃을 준다.
+fn set_default_target `default.target`을 바꾼다.

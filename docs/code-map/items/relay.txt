@@ -1,0 +1,44 @@
+[standalone/uinitconverter-journal-relay/src/main.rs] `initconvert-journal-relay`의 입구.
+fn die 오류를 남기고 끝낸다.
+fn main 인자를 읽고 중계를 시작한다.
+
+[standalone/uinitconverter-journal-relay/src/relay.rs] journald의 두 소켓에 온 것을 syslog로 보낸다.
+struct Relay 중계기: 저널 소켓들의 위치, syslog로 가는 소켓, 사용자별 제한.
+struct Limits 사용자마다 일정 시간에 보낸 메시지 수와 잃은 수.
+struct Streams 사용자마다 열려 있는 스트림 수.
+struct Stream 스트림 하나의 자리. 사라질 때 수를 줄인다.
+struct Entry syslog로 보낼 메시지 하나.
+struct StreamHeader 스트림 연결의 머리: 이름, 유닛, 로그 수준.
+fn Limits::take 이 사용자의 메시지를 더 받을지 정하고, 버린 수를 알린다.
+fn Streams::begin 새 스트림의 자리를 준다. 한도를 넘으면 `None`.
+fn Stream::drop 스트림이 끝나면 자리를 돌려준다.
+fn parse_native 저널의 고유 형식 메시지를 칸들로 푼다.
+fn native_entry 저널 메시지의 칸들에서 syslog로 보낼 메시지를 만든다.
+fn StreamHeader::from_lines 스트림의 머리 줄들을 읽는다.
+fn StreamHeader::entry 스트림의 한 줄을 메시지로 만든다.
+fn level_prefix 줄 앞의 `<N>` 로그 수준을 읽는다.
+fn format_syslog 메시지를 syslog 형식으로 만든다.
+fn comm 프로세스의 이름을 준다.
+fn peer_cred 상대의 자격을 준다.
+fn unlink_socket 쓰지 않는 소켓 파일만 지운다. 누가 듣고 있으면 거절한다.
+fn passed_sockets 시작한 쪽이 넘겨준 소켓 두 개를 받는다.
+fn refuse_fds 디스크립터가 든 메시지를 커널이 거절하게 한다.
+fn own 중계기 자신의 메시지를 만든다.
+fn Relay::new 중계기를 만든다.
+fn Relay::send 사용자의 제한을 확인하고 메시지를 보낸다.
+fn Relay::forward syslog로 보내고, 못 보낸 수를 센다.
+fn Relay::start 소켓을 묶고 스레드들을 시작한다.
+fn Relay::start_with `start`의 본체. 디스크립터를 막는 옵션을 받는다.
+fn Relay::serve_stream 스트림 연결 하나를 줄 단위로 읽어 보낸다.
+fn raise_fd_limit 디스크립터 한도를 올린다.
+fn raise_thread_limit 스레드 한도를 올린다.
+fn serve_forever 사용자를 바꿔 끝날 때까지 중계한다.
+fn read_from_start memfd에 담긴 큰 메시지를 처음부터 읽는다.
+
+[standalone/uinitconverter-journal-relay/src/scm.rs] 메시지를 디스크립터, 자격과 함께 받는다.
+fn recv_max 메시지 하나를 디스크립터와 자격까지 받는다.
+
+[standalone/uinitconverter-journal-relay/src/user.rs] 준비가 끝나면 root 권한을 버린다.
+fn target 바꿀 사용자를 정한다. root가 아니면 바꾸지 않는다.
+fn ids 사용자의 UID와 GID를 찾는다.
+fn become_user 주어진 사용자로 영구히 바꾼다.

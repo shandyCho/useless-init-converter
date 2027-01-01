@@ -1,0 +1,195 @@
+[crates/uinitconverter-runner/src/main.rs] `initconvert-runner`의 명령들.
+enum Cmd runner의 명령들(`run`, `finish`, `up`, `down` 등).
+struct Internal 해석한 명령 인자: 유닛, 메인 PID, 소켓 대기 여부.
+fn die 오류를 남기고 끝낸다.
+fn Cmd::name 명령의 이름을 준다.
+fn Cmd::parse 이름을 명령으로 읽는다.
+fn parse_internal 명령 뒤의 인자를 해석한다.
+fn setup_failed 유닛을 준비하지 못한 것을 실패로 기록하고 s6에 알맞게 답한다.
+fn main 명령을 골라 실행한다.
+
+[crates/uinitconverter-runner/src/runner.rs] 유닛 하나의 실행 준비와 `run` 명령.
+struct Runner 유닛 하나를 실행하는 데 필요한 모든 것: 설정, 유닛, 상태, 사용자, 환경 변수, 소켓. runner의 중심 구조체다.
+fn cstr 글을 C 문자열로 바꾼다.
+fn ready_and_wait s6에 준비됐다고 알리고 기다린다. 실패한 시작이 계속 되풀이되지 않게 한다.
+fn log 로그와 syslog에 한 줄을 남긴다.
+fn Runner::new 이름으로 유닛을 찾아 실행 준비를 한다.
+fn Runner::for_connection `Accept=yes` 연결 하나의 인스턴스를 준비한다.
+fn Runner::new_from_disk 디스크의 유닛 파일을 읽어 준비한다. `confine`이 쓴다.
+fn Runner::from_snapshot 스냅샷에서 `Runner`를 만드는 공통 부분.
+fn Runner::id 유닛의 id를 준다.
+fn Runner::dir_deps `.wants/` 같은 디렉터리의 항목을 준다.
+fn Runner::setenv 환경 변수를 정한다.
+fn Runner::start_timeout 시작 제한 시간을 준다.
+fn Runner::failed_requirement 필요로 하는 유닛 가운데 실패한 것을 찾는다.
+fn Runner::soft_fail 시작 실패를 기록하고, 다른 유닛이 막히지 않게 s6에는 준비됐다고 알린다.
+fn Runner::signal_ready s6에 준비 완료를 알린다.
+fn Runner::take_notify_fd s6가 준 알림 파이프를 3번에서 다른 번호로 옮긴다.
+fn Runner::prepare_start 지난 실행의 상태를 지우고 새 실행을 기록한다.
+fn Runner::never_started 지난 시작이 서비스의 명령까지 가지 못했는지 본다.
+fn Runner::stop_runs_exec_stop 정지할 때 `ExecStop=`을 실행해야 하는지 본다.
+fn Runner::evaluate 조건을 검사하고 결과를 기록한다.
+fn Runner::check_conditions 조건과 `ExecCondition=`을 확인한다.
+fn Runner::service_type 서비스의 종류를 준다.
+fn Runner::main_command `ExecStart=`의 메인 명령을 해석한다.
+fn Runner::park 시작 도중에 멈추라는 요청을 받았을 때, 준비됐다고 알리고 기다린다.
+fn Runner::cmd_run longrun의 `run` 스크립트 본체. 준비, 격리를 거쳐 서비스로 바뀐다.
+fn Runner::start_units_detached 데몬에 유닛들의 시작을 부탁하는 일을 따로 떼어 실행한다.
+fn Runner::start_waiting_requirements 소켓 대기를 끝낼 때 필요로 하는 유닛들도 시작한다.
+fn Runner::on_result `OnSuccess=`, `OnFailure=`와 그에 따른 동작을 실행한다.
+fn Runner::after_ready 준비된 뒤 시각을 기록하고 `ExecStartPost=`를 실행한다.
+
+[crates/uinitconverter-runner/src/runner/connection.rs] `Accept=yes` 소켓과 연결마다의 인스턴스.
+fn socket_state 소켓 유닛의 상태 디렉터리를 준다.
+fn load_socket `Accept=yes` 소켓 유닛을 읽는다.
+fn accept_main `Accept=yes` 소켓의 `run`. 소켓을 열고 s6 서버로 바뀐다.
+fn exec_argv 프로그램으로 바뀐다. 실패하면 이유를 준다.
+fn accept_finish `Accept=yes` 소켓의 `finish`. 서버가 멈췄을 때 정리한다.
+fn peer_cred 유닉스 연결 상대의 PID와 UID를 준다.
+fn inet_addrs TCP 연결의 양쪽 주소를 준다.
+fn next_number 다음 연결 번호를 잠금 아래에서 센다.
+fn own_cgroup 이 프로세스의 cgroup을 준다.
+fn connection_main 연결 하나를 처리하는 명령. 인스턴스를 만들어 실행한다.
+fn Runner::run_connection 연결 하나의 모든 `Exec*=`을 차례로 실행하고 정리한다.
+fn Runner::close_conn 연결을 닫는다.
+fn Runner::main_conn 메인 명령에 넘길 연결을 준다.
+
+[crates/uinitconverter-runner/src/runner/control.rs] 실행 중인 서비스의 `ExecStop=`과 `ExecReload=`.
+fn Runner::cmd_stop_exec longrun의 `ExecStop=`을 실행한다.
+fn Runner::cmd_stop_atom `.stop` oneshot의 본체. 서비스가 떠 있을 때만 `ExecStop=`을 실행한다.
+fn Runner::cmd_reload `ExecReload=`을 실행하거나 reload 신호를 보낸다.
+
+[crates/uinitconverter-runner/src/runner/environment.rs] 환경 변수와 `RuntimeDirectory=` 계열의 디렉터리.
+struct EarlyFile 격리와 사용자 전환 전에 읽어 둔 환경 파일.
+fn EarlyFile::skipped 선택 환경 파일을 건너뛴 이유를 만든다.
+fn dirs `RuntimeDirectory=` 등의 기준 경로와 환경 변수를 준다.
+fn directories 설정에 적힌 디렉터리들과 링크를 읽는다.
+fn env_set 환경 변수 목록에서 값을 바꾸거나 더한다.
+fn Runner::build_env 매니저가 주는 환경 변수를 만든다.
+fn Runner::early_env_files 환경 파일들을 미리 읽는다.
+fn Runner::unit_env 명령 하나의 환경을 systemd의 순서대로 만든다.
+fn Runner::create_directories `StateDirectory=` 등의 디렉터리를 만들고 소유자를 정한다.
+fn Runner::remove_runtime_dirs `RuntimeDirectory=`를 지운다.
+fn Runner::memory_pressure_env 메모리 압력 환경 변수를 정하고 파일 권한을 준다.
+
+[crates/uinitconverter-runner/src/runner/exec.rs] `fork`와 `exec` 사이의 일: 사용자, 한도, 격리, PAM.
+fn group_list 사용자의 보조 그룹을 준다.
+fn resolve_credentials `User=`, `Group=`, `SupplementaryGroups=`를 번호로 바꾼다.
+fn ensure_system_user `DynamicUser=`용 시스템 사용자를 만든다.
+fn expanded 명령의 인자에 환경 변수를 넣는다.
+fn Runner::exec_command 모든 설정을 적용한 뒤 명령으로 바뀐다. 실패하면 systemd의 종료 코드를 준다.
+fn Runner::switch_groups 그룹을 바꾼다.
+fn Runner::enter_user_namespace 사용자 네임스페이스에 들어간다.
+fn Runner::switch_user 사용자를 바꾸고 ambient capability를 올린다.
+fn Runner::cmd_confine 손으로 쓴 s6 서비스에 유닛의 격리를 적용하는 `confine` 명령.
+fn Runner::own_command 유닛의 `ExecStart=`을 실행할 인자로 만든다.
+fn Runner::confine `confine`의 본체. cgroup, 격리, 한도, 사용자를 차례로 적용한다.
+fn Runner::apply_limits umask, nice, rlimit 등의 한도를 적용한다.
+fn Runner::spawn_wait 명령을 자식으로 실행하고 끝날 때까지 기다린다.
+fn Runner::run_list `Exec*=` 목록을 차례로 실행한다.
+fn Runner::run_stop_list `ExecStop=` 목록을 따로 기록하며 실행한다.
+fn Runner::limit_stop 이제부터의 명령에 종료 제한 시간을 건다.
+fn Runner::enter_cgroup 유닛의 cgroup에 들어간다.
+fn Runner::join_cgroup 밖에서 실행한 명령을 유닛의 제어용 cgroup에 넣는다.
+fn Runner::cgroup_dir 기록된 cgroup 경로를 준다.
+fn Runner::exec_with_pam PAM 세션을 열고 서비스를 자식으로 실행한 뒤, 끝나면 세션을 닫는다.
+
+[crates/uinitconverter-runner/src/runner/finish.rs] 서비스가 끝난 뒤의 정리와 `Restart=`.
+fn Runner::cmd_finish longrun의 `finish` 본체. 정리하고 결과와 `Restart=`를 처리한다.
+fn Runner::wait_for_restart `RestartSec=` 동안 기다린다. 정지나 시작 요청이 오면 일찍 끝낸다.
+fn Runner::exec_main_ended 메인 프로세스의 종료 코드와 시각을 기록한다.
+fn Runner::is_clean 성공으로 볼 종료인지 판단한다.
+fn Runner::cleanup `ExecStopPost=`를 실행하고 남은 것을 치운다.
+fn Runner::kill_leftovers cgroup에 남은 프로세스를 끝낸다.
+fn Runner::remove_private_tmp `PrivateTmp=` 디렉터리를 지운다.
+
+[crates/uinitconverter-runner/src/runner/forking.rs] `Type=forking`, 그리고 runner가 남아서 지켜보는 서비스.
+fn read_pid_file PID 파일을 읽고, 믿을 수 있는 사람이 썼는지도 알린다.
+fn Runner::run_forking `Type=forking` 서비스를 실행하고 데몬이 된 프로세스를 지켜본다.
+fn Runner::wait_pid_file PID 파일이 생길 때까지 기다린다.
+fn Runner::remains 메인 프로세스가 끝나도 활성으로 남는 서비스인지 본다.
+fn Runner::forward_signals 받은 신호를 메인 프로세스로 넘기도록 준비한다.
+fn Runner::remain `RemainAfterExit=yes`인 서비스로 남아 정지를 기다린다.
+fn Runner::guess_main_pid 자식들 중에서 메인 프로세스를 짐작한다.
+fn Runner::run_guarded runner가 남아서 메인 프로세스를 지켜보는 실행 방식.
+
+[crates/uinitconverter-runner/src/runner/notify.rs] 준비 완료를 알아내는 도우미: `Type=notify`, `dbus`, `exec`.
+struct NotifyHelper `Type=notify`의 도우미: 알림 소켓을 받아 준비 완료와 상태를 기록한다.
+fn forward_to 신호를 넘길 대상을 바꾼다.
+fn wake_signal 깨우는 신호를 받았다고 적는 처리기.
+fn forward_signal 받은 신호를 대상에게 넘기는 처리기.
+fn stop_up oneshot의 시작을 멈추라고 적고 신호를 넘기는 처리기.
+fn take_elsewhere 디스크립터가 든 메시지를 다른 프로세스에서 읽어, 도우미가 막히지 않게 한다.
+fn exited pidfd의 프로세스가 끝났는지 본다.
+fn NotifyHelper::to_args 도우미의 설정을 명령 인자로 만든다.
+fn NotifyHelper::from_args 도우미에게 넘긴 인자를 다시 읽는다.
+fn NotifyHelper::exec runner를 `notify-helper`로 다시 실행한다.
+fn NotifyHelper::run 알림 메시지를 계속 받아 처리하는 루프.
+fn remove_notify_socket 알림 소켓과 그 디렉터리를 지운다.
+fn notify_helper_main `notify-helper` 명령의 입구.
+fn double_fork 서비스의 자식이 되지 않도록 손자 프로세스에서 함수를 실행한다.
+fn notify_socket_label 알림 소켓에 붙일 SELinux 라벨을 만든다.
+fn notify_sender_ok 알림을 보낸 프로세스를 믿을지 판단한다.
+fn in_unit_cgroup 프로세스가 유닛의 cgroup에 있는지 본다.
+fn main_pid_ok `MAINPID=`로 지정된 프로세스를 받아들일지 판단한다.
+fn Runner::start_exec_helper `Type=simple`과 `exec`의 준비 완료를 실행 성공으로 알아낸다.
+fn Runner::bind_notify_socket 알림 소켓을 만든다. 경로는 다른 사용자에게 보이지 않는다.
+fn Runner::start_notify_helper `Type=notify`의 도우미를 시작한다.
+fn Runner::start_dbus_helper `Type=dbus`의 도우미를 시작한다. 버스 이름이 나타나면 준비 완료다.
+
+[crates/uinitconverter-runner/src/runner/oneshot.rs] oneshot 서비스와 마운트 유닛의 `up`과 `down`.
+fn Runner::mount_job 마운트와 스왑 유닛의 시작과 정지를 처리한다.
+fn Runner::stop_on_sigterm oneshot을 시작하는 중에 SIGTERM을 받으면 깨끗이 멈추게 한다.
+fn Runner::cmd_up oneshot의 `up` 본체.
+fn Runner::cmd_down oneshot의 `down` 본체.
+
+[crates/uinitconverter-runner/src/runner/sockets.rs] 소켓 활성화: 소켓을 묶고, 기다리고, 넘긴다.
+fn Runner::socket_units 이 서비스에 소켓을 넘기는 소켓 유닛들을 찾는다.
+fn Runner::socket_units_in 소켓 유닛을 찾는 본체. 주어진 유닛 모음에서 찾는다.
+fn Runner::bind_sockets 소켓들을 열고 저장소에 맡긴다.
+fn Runner::is_late 시작 기한이 지났는지 본다.
+fn Runner::held_sockets 저장소가 가진 소켓을 가져오고, 지금 설정과 맞지 않으면 버린다.
+fn Runner::close_sockets 정지한 뒤 소켓 파일과 저장소의 소켓을 치운다.
+fn Runner::should_wait_on_demand 소켓이 처음 쓰일 때까지 기다려야 하는지 판단한다.
+fn Runner::hold_sockets 저장소가 소켓을 갖고 있게 한다.
+fn Runner::setup_listen_fds 소켓과 저장된 디스크립터를 3번부터 놓고 `LISTEN_FDS`를 정한다.
+fn Runner::wait_for_sockets 소켓에 연결이 올 때까지 기다렸다가 서비스를 시작한다.
+fn Runner::has_held_sockets 저장소에 이 서비스의 소켓이 있는지 본다.
+
+[crates/uinitconverter-runner/src/runner/status.rs] 자식 프로세스가 끝난 방식과 종료 코드.
+enum Status 프로세스가 끝난 방식: 종료 코드 또는 신호.
+fn Status::from_wait `wait`의 값을 종료 방식으로 바꾼다.
+fn Status::ok 성공인지 본다.
+fn wait_pid 자식이 끝날 때까지 기다린다.
+fn status_in 종료 방식이 목록(번호, 이름, 신호)에 있는지 본다.
+fn exit_status_number 종료 코드의 이름을 번호로 바꾼다.
+fn describe 종료 방식을 글로 만든다.
+fn result_for 종료 방식을 `result` 값으로 바꾼다.
+fn exit_code_for 종료 방식을 runner의 종료 코드로 바꾼다.
+
+[crates/uinitconverter-runner/src/runner/stdio.rs] 표준 입출력과 저널 스트림.
+fn Runner::uses_tty 터미널을 쓰는 서비스인지 본다.
+fn Runner::tty_path 터미널의 경로를 준다.
+fn Runner::journal_stream 표준 출력을 journald의 스트림에 연결한다.
+fn Runner::setup_stdio `StandardInput=`과 `StandardOutput=`대로 표준 입출력을 정한다.
+fn Runner::open_tty 터미널을 제어 터미널로 연다.
+
+[crates/uinitconverter-runner/src/runner/tty.rs] 로그인 콘솔의 초기화와 utmp 기록.
+fn Runner::tty_settings_path 설정을 되돌릴 터미널의 경로를 준다.
+fn Runner::tty_start 시작 전에 터미널을 초기화하고 utmp에 기록한다.
+fn Runner::tty_finish 끝난 뒤 utmp에 기록하고 터미널을 되돌린다.
+fn open_tty_nonblock 기다리지 않고 터미널을 연다.
+fn reset_terminal 터미널의 모드와 줄 설정을 초기화한다.
+fn sane_termios 정상적인 줄 설정을 채운다.
+fn vhangup_path 터미널을 쥔 다른 프로세스들을 끊는다.
+fn vt_number 가상 터미널의 번호를 준다.
+fn vt_disallocate 가상 터미널을 비운다.
+fn copy_field C 배열에 글을 복사한다.
+fn ut_id utmp의 id 칸을 만든다.
+fn now_tv utmp 기록에 지금 시각을 넣는다.
+fn write_both utmp와 wtmp에 함께 쓴다.
+fn utmp_init 시작 기록(로그인 프로세스)을 쓴다.
+fn utmp_dead 끝남 기록을 쓴다.
+
+[crates/uinitconverter-runner/src/supervisor.rs] s6-supervise에게 서비스의 상태를 묻는다.
+fn up_pid s6가 서비스를 띄워 두었는지와 그 PID를 준다.

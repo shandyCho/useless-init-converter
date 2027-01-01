@@ -1,0 +1,80 @@
+[crates/uinitconverter-gen/src/lib.rs] 변환의 입구.
+struct GenResult 변환의 결과: 새 데이터베이스, 계획, 실행 중인 시스템에 반영했는지, 세트 변경.
+fn regenerate 계획을 세우고 s6 쪽으로 넘겨 설치까지 한다. 변환의 입구다.
+
+[crates/uinitconverter-gen/src/main.rs] `initconvert-gen`의 명령들.
+fn die 오류를 남기고 끝낸다.
+fn print_changes 만들고 지운 링크를 systemctl처럼 출력한다.
+fn reload_via_daemon 실행 중인 데몬에 `Manager.Reload`를 부탁한다.
+fn main 명령(`reload`, `report`, `enable` 등)을 골라 실행한다.
+
+[crates/uinitconverter-gen/src/keys.rs] 변환하는 설정의 목록과, 처리하지 않는 설정의 경고.
+fn outside_root `RootDirectory=`를 쓰는 서비스에서 경로 보호가 호스트에만 적용된다는 경고를 만든다.
+fn ignored_settings 유닛에 있지만 uinitconverter가 처리하지 않는 설정들을 경고로 모은다.
+
+[crates/uinitconverter-gen/src/plan.rs] 유닛들을 읽어 무엇을 어떤 순서로 데이터베이스에 넣을지 정한다.
+struct Planned 유닛 하나의 변환 계획: 종류, 의존성, 로그와 `.stop` 서비스, 경고, 시간 값.
+struct Plan 전체 변환 계획: 유닛들, 별명, 건너뛴 것, 기본 타깃, 끊은 순환.
+enum Mark 순환을 찾을 때 유닛에 붙이는 표시: 새것, 방문 중, 끝남.
+fn longrun_type 계속 실행되는 서비스인지(oneshot이 아닌지) 본다.
+fn extra_names 손으로 쓴 s6 서비스들의 이름을 모은다.
+fn seed_names 변환을 시작할 유닛들을 모은다.
+fn raw_dependencies 유닛 파일에 적힌 의존성과 systemd가 암묵적으로 더하는 것을 모은다.
+fn private_tmp `PrivateTmp=`를 쓰는지 본다.
+fn slice_warning 슬라이스의 제한 가운데 적용되지 않는 것을 경고한다.
+fn ordering_sets 모든 유닛의 `After=`와 뒤집은 `Before=`로 순서를 만든다.
+fn accept_warnings `Accept=yes` 소켓과 그 템플릿에 대한 경고를 모은다.
+fn plan 모든 유닛을 읽어 변환 계획을 세운다. gen의 중심 함수다.
+fn order_before_network 네트워크보다 먼저 시작해야 하는 서비스들의 순서를 정한다.
+fn mark_on_demand 소켓이 처음 쓰일 때 시작할 서비스들을 표시한다.
+fn closure 주어진 유닛들이 끌어오는 모든 유닛을 모은다.
+fn resolve_conflicts 부팅 때 `Conflicts=`로 부딪치는 유닛 중 하나를 뺀다.
+fn uses_tty_or_file 표준 입출력이 터미널이나 파일인지 본다.
+fn break_cycles 의존성 순환을 찾아 끊고 기록한다.
+fn break_cycles/visit 순환을 찾는 깊이 우선 탐색 한 걸음.
+
+[crates/uinitconverter-gen/src/report.rs] 변환 보고서.
+fn everywhere 거의 모든 서비스에 나오는 경고인지 본다.
+fn report 변환 보고서의 글을 만든다.
+
+[crates/uinitconverter-gen/src/s6.rs] 계획을 s6-rc로 컴파일하고 설치한다.
+fn run 명령을 실행하고 출력 또는 오류를 준다.
+fn private 이 명령이 만드는 파일을 root만 읽게 한다.
+fn swap_symlink 심볼릭 링크를 원자적으로 바꾼다.
+fn commit_and_install 세트를 확정하고 부팅용과 실행 중인 데이터베이스로 설치한다.
+fn finish_linking 링크 단계에서 실패한 `s6-rc-update`를 마무리한다.
+fn regenerate 소스를 쓰고 저장소를 맞춘 뒤 설치한다.
+
+[crates/uinitconverter-gen/src/s6/live.rs] reload하는 동안 실행 중인 시스템을 다룬다.
+fn running_restarts 설치하면 멈추게 될 실행 중인 서비스들을 미리 구한다.
+fn runs 서비스를 멈추는 것이 실제로 무언가를 멈추는지 본다.
+fn dry_run_stops 시험 실행의 출력에서 멈출 서비스들을 읽는다.
+fn update_stops 실제 업데이트의 출력에서 멈춘 서비스들을 읽는다.
+fn up_services `s6-rc` 목록에서 떠 있는 서비스들을 읽는다.
+fn relink_supervised 감독자가 남아 있는 서비스의 링크를 되돌린다.
+fn update 내려가 있는 서비스를 떼어 낸 뒤 `s6-rc-update`를 실행한다.
+fn detach_down 내려가 있는 서비스들의 감독자를 먼저 끝낸다.
+fn down_supervised 할 일이 없는 감독자들을 찾는다.
+fn relink_all 업데이트가 실패한 뒤 모든 서비스의 링크를 다시 만든다.
+fn pipe_repairs 로그용 파이프 가운데 모자란 것과 남는 것을 구한다.
+fn repair_pipes 로그 파이프들을 채우고 지운다.
+fn wait_supervised 모든 서비스에 감독자가 생길 때까지 기다린다.
+
+[crates/uinitconverter-gen/src/s6/set.rs] s6-rc 저장소와 서비스 세트를 맞춘다.
+fn stores s6 저장소에 연결할 서비스 소스들을 준다.
+fn repo_stores 지금 저장소에 연결된 소스들을 준다.
+fn repo_sync 저장소를 만들거나 소스와 맞춘다.
+fn close_lock 잠금 파일을 소유자만 열 수 있게 한다.
+fn status 세트의 서비스와 등급을 `s6-rc-set-status`로 읽는다.
+fn parse_status `s6-rc-set-status`의 출력을 해석한다.
+fn change 서비스들의 등급을 바꾼다.
+fn sync_essentials 부팅 초기에 필요한 서비스들을 `always`로 맞춘다.
+fn sync_loggers 로그 서비스의 등급을 쓰는 서비스에 맞춘다.
+fn sync_stop_atoms `.stop` 서비스의 등급을 원래 서비스에 맞춘다.
+fn sync_holder 유닛 정보를 담은 서비스를 `usable`로 둔다.
+
+[crates/uinitconverter-gen/src/s6/source.rs] 계획을 s6-rc 소스 디렉터리로 쓴다.
+fn write_file 파일을 쓰고, 필요하면 실행 권한을 준다.
+fn write_source 계획의 모든 유닛을 s6-rc 소스 디렉터리로 쓴다.
+fn write_holder 유닛 스냅샷과 색인을 담은 서비스를 쓴다.
+fn write_stop_atom `ExecStop=`을 실행할 `.stop` oneshot을 쓴다.
