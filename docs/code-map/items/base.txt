@@ -294,7 +294,7 @@ fn UnitFile::parse_line 한 줄을 절 제목 또는 설정으로 읽는다.
 fn UnitFile::imply_dynamic_user `DynamicUser=yes`가 뜻하는 설정들을 덧붙인다.
 fn UnitFile::get 설정의 마지막 값을 준다.
 fn UnitFile::get_all 목록 설정의 값들을 준다. 빈 값은 앞의 것을 지운다.
-fn UnitFile::get_words 목록 설정을 단어로 나눠 준다. 유닛 이름의 목록은 따옴표와 `\x2d`를 풀지 않는다.
+fn UnitFile::get_words 목록 설정을 단어로 나눠 준다. 유닛 이름의 목록은 `\x2d`를 풀지 않는다.
 fn UnitFile::get_bool 설정을 불리언으로 읽는다.
 fn UnitFile::keys_in 절에 있는 키들을 준다.
 fn UnitFile::sections 절의 이름들을 준다.

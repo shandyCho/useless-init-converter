@@ -660,6 +660,38 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    /// The links that `systemctl enable` of systemd 262 makes for this unit.
+    #[test]
+    fn links_keep_the_escapes_of_names() {
+        let tmp =
+            std::env::temp_dir().join(format!("uinitconverter-escapes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let text = "[Service]\nExecStart=/bin/true\n[Install]\n\
+                    WantedBy=srv-a\\x2db.mount \"w\\x2dq.target\"\n\
+                    RequiredBy='r\\x2dy.target'\nAlias=s\\x2dq.service\n";
+        fs::write(tmp.join("u.service"), text).unwrap();
+        let mut cfg = Config::defaults();
+        cfg.unit_path = vec![tmp.clone()];
+        cfg.runtime_unit_dir = tmp.join("run");
+        let links = [
+            "srv-a\\x2db.mount.wants/u.service",
+            "w\\x2dq.target.wants/u.service",
+            "r\\x2dy.target.requires/u.service",
+            "s\\x2dq.service",
+        ];
+        let names = ["u.service".to_string()];
+        assert_eq!(enable(&cfg, &names, false, false).unwrap().1.len(), 4);
+        for l in links {
+            assert!(tmp.join(l).is_symlink(), "{l}");
+        }
+        assert_eq!(disable(&cfg, &names, false).unwrap().len(), 4);
+        for l in links {
+            assert!(!tmp.join(l).is_symlink(), "{l}");
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn file_state_follows_the_set() {
         let tmp =

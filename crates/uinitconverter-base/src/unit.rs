@@ -30,6 +30,10 @@ const UNIT_NAMES: [&str; 12] = [
     "Wants",
 ];
 
+/// Those in [Install]: quotes, but no escapes. systemd can't read an escaped
+/// name in Also= either, so that one is as any list.
+const INSTALL_NAMES: [&str; 4] = ["Alias", "RequiredBy", "UpheldBy", "WantedBy"];
+
 impl UnitFile {
     pub fn parse_file(&mut self, path: &Path) -> io::Result<()> {
         let text = fs::read_to_string(path)?;
@@ -132,12 +136,16 @@ impl UnitFile {
     }
 
     /// List setting split into whitespace-separated (optionally quoted) words.
-    /// UNIT_NAMES as they are written, as systemd does.
+    /// Names of units keep their escapes, as with systemd.
     pub fn get_words(&self, section: &str, key: &str) -> Vec<String> {
         let values = self.get_all(section, key).into_iter();
         if section == "Unit" && UNIT_NAMES.contains(&key) {
             let names = values.flat_map(str::split_whitespace);
             return names.map(String::from).collect();
+        }
+        if section == "Install" && INSTALL_NAMES.contains(&key) {
+            let names = values.flat_map(str::split_whitespace);
+            return names.map(|n| n.trim_matches(['"', '\'']).into()).collect();
         }
         values
             .flat_map(|v| split_words(v).unwrap_or_default())
