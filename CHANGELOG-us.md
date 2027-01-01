@@ -84,6 +84,8 @@ From the review of all the code:
   boot's log do now; `docs/etc-us.md` has an example of a `.mount` unit.
 
 ### Changed
+- **`TimeoutStartSec=` and `TimeoutStopSec=` default to 45 s instead of 90 s**, as in Fedora's
+  systemd. Give a service that needs longer a drop-in. `.mount` and `.swap` keep 90 s.
 - The conversion report names `TimeoutSec=` of `.mount` and `.swap` units as not supported.
 - The sandbox needs Linux 5.12.
 - A start fails if a symlink in a directory of another user's leads to a unit's socket or its

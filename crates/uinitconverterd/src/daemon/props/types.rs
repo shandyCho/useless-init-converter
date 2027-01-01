@@ -161,7 +161,12 @@ impl Daemon {
         );
         p.insert(
             "TimeoutUSec".into(),
-            Value::from(timeout(unit, "Mount", &["TimeoutSec"], 90_000_000)),
+            Value::from(timeout(
+                unit,
+                "Mount",
+                &["TimeoutSec"],
+                crate::loader::MOUNT_TIMEOUT_USEC,
+            )),
         );
         p.insert("ControlPID".into(), Value::from(0u32));
         p.insert("DirectoryMode".into(), Value::from(0o755u32));
@@ -193,7 +198,10 @@ impl Daemon {
         let (_, unit) = self.load_unit(id);
         p.insert("Controller".into(), s(""));
         p.insert("Result".into(), s("success"));
-        p.insert("TimeoutStopUSec".into(), Value::from(90_000_000u64));
+        p.insert(
+            "TimeoutStopUSec".into(),
+            Value::from(crate::loader::DEFAULT_TIMEOUT_USEC),
+        );
         p.insert("RuntimeMaxUSec".into(), Value::from(u64::MAX));
         p.insert("KillMode".into(), s("control-group"));
         p.insert("KillSignal".into(), Value::from(libc::SIGTERM));

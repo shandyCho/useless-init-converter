@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use uinitconverter_base::owndir;
 
-use crate::loader::Unit;
+use crate::loader::{Unit, DEFAULT_TIMEOUT_USEC};
 use crate::util::{self, errno};
 
 pub struct BoundSocket {
@@ -110,7 +110,7 @@ fn device_index(dev: &str) -> io::Result<i32> {
 /// How long a start waits for BindToDevice='s interface: systemd's
 /// DefaultDeviceTimeoutSec=, within the start timeout of `unit`.
 pub fn device_deadline(unit: &Unit) -> Instant {
-    Instant::now() + Duration::from_micros(unit.start_timeout_usec().min(90_000_000))
+    Instant::now() + Duration::from_micros(unit.start_timeout_usec().min(DEFAULT_TIMEOUT_USEC))
 }
 
 /// Wait for the interfaces the units are limited to, as systemd's sockets
