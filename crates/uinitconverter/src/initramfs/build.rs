@@ -56,6 +56,24 @@ impl Builder {
             .unwrap_or(false)
     }
 
+    /// The kernel modules and their firmware. dracut-install exits 0 also
+    /// for one that it couldn't write, or only in part (a full /boot or
+    /// /tmp), and only its "ERROR" line tells; a module that this kernel
+    /// doesn't have is no error and has none.
+    fn modules(&self, args: &[String]) -> Result<(), String> {
+        let out = Command::new(DI)
+            .arg("-D")
+            .arg(&self.root)
+            .args(args)
+            .env("PATH", &self.path)
+            .stdout(Stdio::inherit())
+            .output()
+            .map_err(|e| e.to_string())?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        eprint!("{said}");
+        copied(out.status.success(), &said)
+    }
+
     /// One program or file with its libraries. A symlink to a multicall
     /// binary (execline's programs, kmod's modprobe) is copied as the link
     /// plus its target: dracut-install mixes such links up when given many.
@@ -106,6 +124,33 @@ impl Builder {
                 die(&format!("dracut-install couldn't copy {name}"));
             }
         }
+    }
+}
+
+/// Whether dracut-install copied everything, by its exit and its stderr.
+fn copied(success: bool, stderr: &str) -> Result<(), String> {
+    match stderr.lines().find(|l| l.contains("ERROR")) {
+        Some(l) => Err(l.trim().to_string()),
+        None if !success => Err("dracut-install failed".into()),
+        None => Ok(()),
+    }
+}
+
+/// Whether there is a kernel module in `dir` or below it.
+fn has_module(dir: &Path) -> bool {
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().into_owned();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => has_module(&e.path()),
+            _ => n.ends_with(".ko") || n.contains(".ko."),
+        }
+    })
+}
+
+/// fs::copy(), which has to work.
+fn copy(from: &Path, to: &Path) {
+    if let Err(e) = fs::copy(from, to) {
+        die(&format!("copying {} failed: {e}", from.display()));
     }
 }
 
@@ -414,7 +459,17 @@ fn build(b: &Builder, a: &BuildArgs) {
         b.inst(f);
     }
     if Path::new(a.crypttab).exists() {
-        let _ = fs::copy(a.crypttab, r.join("etc/crypttab"));
+        match fs::copy(a.crypttab, r.join("etc/crypttab")) {
+            // Root's alone: an image that someone else builds is a test's.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && unsafe { libc::geteuid() } != 0 =>
+            {
+                eprintln!("mkinitramfs: {} left out: {e}", a.crypttab)
+            }
+            Err(e) => die(&format!("copying {} failed: {e}", a.crypttab)),
+            Ok(_) => {}
+        }
     }
     // Kernel modules: what can sit between the CPU and the root filesystem
     // or the keyboard. mdevd loads only those the hardware asks for.
@@ -469,9 +524,13 @@ fn build(b: &Builder, a: &BuildArgs) {
         "-m".into(),
     ];
     di.extend(modules);
-    let dia: Vec<&str> = di.iter().map(String::as_str).collect();
-    b.di(&dia);
+    if let Err(e) = b.modules(&di) {
+        die(&format!("copying the kernel modules failed: {e}"));
+    }
     let mdir = r.join(format!("usr/lib/modules/{kv}"));
+    if has_module(a.kdir) && !has_module(&mdir) {
+        die("no kernel module was copied");
+    }
     let _ = fs::create_dir_all(&mdir);
     for f in [
         "modules.builtin",
@@ -480,14 +539,16 @@ fn build(b: &Builder, a: &BuildArgs) {
     ] {
         let s = a.kdir.join(f);
         if s.exists() {
-            let _ = fs::copy(&s, mdir.join(f));
+            copy(&s, &mdir.join(f));
         }
     }
-    Command::new("depmod")
+    let depmod = Command::new("depmod")
         .args(["-b", &r.to_string_lossy(), kv])
         .env("PATH", &b.path)
-        .status()
-        .ok();
+        .status();
+    if !depmod.is_ok_and(|s| s.success()) {
+        die("depmod failed");
+    }
     // Early microcode.
     let mut early = None;
     if a.microcode {
@@ -498,7 +559,7 @@ fn build(b: &Builder, a: &BuildArgs) {
                 let e = r.parent().unwrap().join("early");
                 let d = e.join("kernel/x86/microcode");
                 let _ = fs::create_dir_all(&d);
-                let _ = fs::copy(&uc, d.join(format!("{vendor}.bin")));
+                copy(Path::new(&uc), &d.join(format!("{vendor}.bin")));
                 early = Some(e);
             }
         }
@@ -532,6 +593,25 @@ fn build(b: &Builder, a: &BuildArgs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lines are dracut-install 111's.
+    #[test]
+    fn a_module_that_was_not_copied() {
+        assert_eq!(copied(true, ""), Ok(()));
+        let said = "cp: cannot create regular file '/r/xfs.ko.xz': Permission denied\n\
+            dracut-install: ERROR: 'cp --reflink=auto -fLp /m/xfs.ko.xz /r/xfs.ko.xz' failed with 1\n";
+        let e = copied(true, said).unwrap_err();
+        assert!(e.starts_with("dracut-install: ERROR: 'cp"), "{e}");
+        assert!(copied(false, "").is_err());
+        let d = std::env::temp_dir().join(format!("uinitconverter-hasmod-{}", std::process::id()));
+        fs::create_dir_all(d.join("kernel/fs")).unwrap();
+        fs::write(d.join("modules.order"), "").unwrap();
+        let none = has_module(&d);
+        fs::write(d.join("kernel/fs/xfs.ko.xz"), "").unwrap();
+        let one = has_module(&d);
+        fs::remove_dir_all(&d).unwrap();
+        assert!(!none && one);
+    }
 
     #[test]
     fn microcode_names() {
