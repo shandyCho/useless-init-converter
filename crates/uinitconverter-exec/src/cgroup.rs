@@ -196,6 +196,29 @@ fn write_settings(unit: &Unit, dir: &Path) {
     }
 }
 
+/// The kernel's default for the limits that the unit doesn't set. Its cgroup
+/// may be there from before, with processes that outlived the last run
+/// (KillMode=process), and with a limit taken out of the unit since.
+/// uresourced's weights and protection, maybe written already, stay.
+fn lift_limits(unit: &Unit, dir: &Path) {
+    let set = settings(unit);
+    for (file, none) in [
+        ("memory.max", "max"),
+        ("memory.high", "max"),
+        ("cpu.max", "max 100000"),
+        ("pids.max", "max"),
+    ] {
+        if !set.iter().any(|(f, _)| *f == file) {
+            // Not there without its controller.
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(dir.join(file))
+                .and_then(|mut f| std::io::Write::write_all(&mut f, none.as_bytes()));
+        }
+    }
+}
+
 /// The slice's cgroup, made with those of its parents where they are missing.
 /// Each new one gets the limits of its unit, which `load` gives; one that is
 /// there keeps what it has, as uresourced may have changed it since
@@ -239,6 +262,7 @@ pub fn enter(
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     enable_controllers(&dir);
 
+    lift_limits(unit, &dir);
     write_settings(unit, &dir);
 
     let sec = unit.type_section();
@@ -530,6 +554,35 @@ mod tests {
         assert_eq!(asked.borrow().len(), 3);
         assert_eq!(make("-.slice"), root);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_limit_taken_out_is_lifted() {
+        let d = std::env::temp_dir().join(format!("uinitconverter-lift-{}", std::process::id()));
+        fs::create_dir(&d).unwrap();
+        for f in ["memory.max", "cpu.max", "pids.max", "cpu.weight"] {
+            fs::write(d.join(f), "1234").unwrap();
+        }
+        lift_limits(&unit("a.service", "[Service]\nTasksMax=9\n"), &d);
+        let has = |f: &str| fs::read_to_string(d.join(f)).ok();
+        let now = [
+            "memory.max",
+            "cpu.max",
+            "pids.max",
+            "cpu.weight",
+            "memory.high",
+        ]
+        .map(has);
+        fs::remove_dir_all(&d).unwrap();
+        // pids.max is write_settings()'s, and no file is made.
+        let want = [
+            Some("max"),
+            Some("max 100000"),
+            Some("1234"),
+            Some("1234"),
+            None,
+        ];
+        assert_eq!(now.each_ref().map(|v| v.as_deref()), want);
     }
 
     #[test]
